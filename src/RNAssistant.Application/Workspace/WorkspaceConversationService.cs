@@ -530,7 +530,7 @@ namespace RNAssistant.Runtime
 
         private WorkspaceOfficeCapabilitySet OfficeFor(WorkspaceDescriptor workspace, WorkspaceOfficeRunTarget target,
             ChatSession session, AppSettings settings, string runId)
-        { return IsPluginSource(workspace) || target == null || _officeCapabilities == null ? null :
+        { return target == null || _officeCapabilities == null || IsPluginSource(workspace) ? null :
             _officeCapabilities.ForTarget(target, session, settings, runId); }
 
         private async Task<WorkspaceRunResult> ExecuteInputAsync(WorkspaceDescriptor workspace,
@@ -541,10 +541,16 @@ namespace RNAssistant.Runtime
             if (workspace == null) throw new ArgumentNullException(nameof(workspace));
             if (queuedInput == null) ValidateInput(request);
             if (request.SteerRunId != null || request.Enqueue) throw new ArgumentException("Use active-run intake.");
-            var duplicate = queuedInput == null ? FindAcceptedInput(workspace, request) : null;
-            if (duplicate != null) return WorkspaceRunResult.AlreadyAccepted(duplicate);
             var fingerprint = queuedInput?.RequestFingerprint ?? InputFingerprint(request);
             var sessionId = request.SessionId;
+            var createSession = string.IsNullOrWhiteSpace(sessionId);
+            var address = createSession ? null : ReadSessionMetadata(workspace, sessionId);
+            if (!createSession && address == null) throw new InvalidOperationException("Workspace session was not found.");
+            if (queuedInput == null && request.RequestId != null)
+            {
+                var acceptedInput = Receipt(_conversationInbox.ReadAccepted(address, request.RequestId, fingerprint));
+                if (acceptedInput != null) return WorkspaceRunResult.AlreadyAccepted(acceptedInput);
+            }
             var message = request.Message;
             var mode = request.Mode == null ? null : ChatModes.Require(request.Mode);
             var answers = request.Answers;
@@ -554,15 +560,12 @@ namespace RNAssistant.Runtime
             ValidateMessageRoles(settings);
             RegisterAgentScope(workspace, settings, apiKeyProvider);
             var acceptedContract = PrepareAcceptance(request.Acceptance);
-            var session = string.IsNullOrWhiteSpace(sessionId)
-                ? _workspaces.CreateSession(_conversationStore, workspace, "Workspace chat")
-                : _workspaces.LoadSession(_conversationStore, workspace, sessionId);
-            if (session == null) throw new InvalidOperationException("Workspace session was not found.");
-            using (var runReservation = ReserveRun(session.Id, wait: waitForLease,
+            var session = createSession ? _workspaces.CreateSession(_conversationStore, workspace, "Workspace chat") : null;
+            using (var runReservation = ReserveRun(address?.Id ?? session.Id, wait: waitForLease,
                 cancellationToken: cancellationToken))
             {
                 // Another process may have finished after the initial lookup.
-                if (!string.IsNullOrWhiteSpace(sessionId))
+                if (!createSession)
                     session = _workspaces.LoadSession(_conversationStore, workspace, sessionId);
                 if (session == null) throw new InvalidOperationException("Workspace session was removed.");
                 if (queuedInput != null)
@@ -572,7 +575,7 @@ namespace RNAssistant.Runtime
                 }
                 if (queuedInput == null && request.RequestId != null)
                 {
-                    duplicate = FindAcceptedInput(session, request.RequestId, fingerprint);
+                    var duplicate = FindAcceptedInput(session, request.RequestId, fingerprint);
                     if (duplicate != null) return WorkspaceRunResult.AlreadyAccepted(duplicate);
                 }
                 ConversationRunPolicy.RequireCurrentSession(session);
@@ -671,7 +674,7 @@ namespace RNAssistant.Runtime
                     _conversationInbox.ReadAccepted(session, input.OperationId, fingerprint)?.Event;
                 if (accepted == null)
                 {
-                    duplicate = FindAcceptedInput(session, input.OperationId, fingerprint);
+                    var duplicate = FindAcceptedInput(session, input.OperationId, fingerprint);
                     if (duplicate != null) return WorkspaceRunResult.AlreadyAccepted(duplicate);
                     throw new InvalidOperationException("Accepted input has no durable receipt.");
                 }

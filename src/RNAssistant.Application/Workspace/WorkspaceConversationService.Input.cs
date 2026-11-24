@@ -44,8 +44,9 @@ namespace RNAssistant.Runtime
             if (request.SteerRunId == null && !request.Enqueue) throw new ArgumentException("An active input delivery is required.");
             var duplicate = FindAcceptedInput(workspace, request);
             if (duplicate != null) return duplicate;
-            var session = GetSession(workspace, request.SessionId);
-            if (session?.LastRun == null || !request.Enqueue && session.LastRun.RunId != request.SteerRunId ||
+            var session = _conversationRouter.ReadStateWindow("Workspace", workspace.WorkspaceId, request.SessionId, 1)?.Session;
+            if (session?.LastRun == null || session.WorkspaceId != workspace.WorkspaceId ||
+                !request.Enqueue && session.LastRun.RunId != request.SteerRunId ||
                 (session.LastRun.KernelState?.Summary.Lifecycle != RunLifecycle.Running && session.LastRun.KernelState?.Summary.Lifecycle != RunLifecycle.Waiting))
                 throw new InvalidOperationException("Запуск уже завершён или изменился. Обновите чат перед отправкой уточнения.");
             cancellationToken.ThrowIfCancellationRequested();

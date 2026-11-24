@@ -107,10 +107,15 @@
         var owner = view.projection(), selected = owner && owner.snapshot();
         if (!view.matches(conversationTarget(selected)) || !target || target.workspaceId !== field(payload, "workspaceId") ||
             target.sessionId !== field(payload, "sessionId")) return;
+        var phase = field(payload, "phase"), receipt = field(payload, "inputReceipt");
+        // The initial reservation has no visible message. The applied receipt or
+        // the next session invalidation refreshes the durable transcript.
+        if (phase === "input_receipt" && field(receipt, "deliveryRecorded") === false &&
+            !field(receipt, "steering") && !field(receipt, "queued")) return;
         var preview = field(payload, "modelProgress"), activity = field(payload, "activity"), state = field(selected, "state");
         // A chat invalidation may announce the next queued run. Only its canonical
         // snapshot can replace the current run; model progress stays run-scoped.
-        if (field(payload, "phase") === "session_changed") {
+        if (phase === "session_changed") {
           lastPushAt = Date.now();
           if (field(payload, "cursor") !== field(state, "cursor")) observer.refresh();
           return;
@@ -190,7 +195,8 @@
   }
   function createPanelAdapter(component) {
     var target = component.target, node = component.node, composer = component.composer;
-    var owner = component.view.bindProjection(snapshotSource(target), latestSnapshot), uploading = false, cancelling = false, pageRead = null, historyGeneration = 0;
+    var source = snapshotSource(target), owner = component.view.bindProjection(source, latestSnapshot);
+    var uploading = false, cancelling = false, pageRead = null, historyGeneration = 0;
     var unavailable = false;
     function snapshot() { return owner.snapshot() || { sessionId: target.sessionId, project: { workspaceId: target.workspaceId }, messages: [], state: {} }; }
     function state() { return field(snapshot(), "state") || {}; }
@@ -202,9 +208,8 @@
     }); }
     function edit() { return composer.edit(target); }
     function running() { return runStatus(state()) === "running"; }
-    function pluginBusy() { return window.RNAssistantPlugins && RNAssistantPlugins.isChatBusy(target); }
     function pending() { return uploading || RNAssistantConversationInput.isPending("workspace", target); }
-    function sendBlocked() { return pluginBusy() || snapshot().project && snapshot().project.available === false ||
+    function sendBlocked() { return snapshot().project && snapshot().project.available === false ||
       !!snapshot().pendingId || running() && !field(state(), "canSteer"); }
     function accept(value, options) {
       if (!component.isCurrent()) return false;
@@ -219,7 +224,7 @@
       if (window.RNAssistantActiveRuns && ["completed", "failed", "cancelled"].indexOf(lifecycle) >= 0)
         RNAssistantActiveRuns.terminal(target, field(state(), "runId"));
       RNAssistantProjectChats.refreshTree();
-      if (selected() === component) { if (window.RNAssistantPlugins) RNAssistantPlugins.onChatSnapshot(snapshot()); RNAssistantChatInspector.render(); }
+      if (selected() === component) RNAssistantChatInspector.render();
       return true;
     }
     function readFailed(error) {
@@ -268,15 +273,21 @@
       var release = RNAssistantConversationInput.begin("workspace", target);
       if (!release) return false;
       component.controls(); observer.select(snapshot(), true);
-      try { var response = await snapshotSource(target).read(action); if (component.isCurrent()) { accept(response); component.notice(""); } return true; }
-      catch (error) { component.notice(error); if (reportFailure) throw error; return false; }
-      finally {
-        release();
-        if (component.isCurrent()) { observer.select(snapshot(), pending()); component.render(); }
-        else {
-          var mounted = RNAssistantConversationPanel.find(target);
-          if (mounted) mounted.controls();
-        }
+      try {
+        var response = await source.read(action).finally(function () {
+          release();
+          if (!component.isCurrent()) {
+            var mounted = RNAssistantConversationPanel.find(target);
+            if (mounted) mounted.controls();
+          }
+        });
+        if (component.isCurrent()) { component.error = ""; accept(response); }
+        return true;
+      } catch (error) {
+        observer.select(snapshot(), pending());
+        component.notice(error); component.render();
+        if (reportFailure) throw error;
+        return false;
       }
     }
     async function submit(answers, requestId) {
@@ -310,7 +321,7 @@
                 acceptReceipt(progress.inputReceipt);
             }); }, function (value) { return value.inputReceipt; });
       }, !!answers);
-      if (editing) editing.busy = false; component.render();
+      if (editing) { editing.busy = false; if (edit() === editing) component.controls(); }
       return accepted;
     }
     var commands = {
@@ -330,7 +341,7 @@
       preferences: function () { var saved = draft(); return { selected: field(state(), "model") || "", mode: saved && saved.mode || "agent",
         reasoning: !!(saved && saved.reasoning), runningModel: running() ? field(field(state(), "modelConfiguration"), "model") : null,
         disabled: component.loading || !!component.loadError || readOnly(snapshot()) ||
-          running() || pending() || pluginBusy() || !!edit() || !!snapshot().pendingId || window.state.bridgeUnavailable }; },
+          running() || pending() || !!edit() || !!snapshot().pendingId || window.state.bridgeUnavailable }; },
       preferenceService: function () { return {
         write: function (change) {
           if (change.name === "model") return send("setProjectChatModel", { workspaceId: target.workspaceId, sessionId: target.sessionId, model: change.value });
@@ -441,7 +452,6 @@
       activate: function () { observer.select(snapshot(), pending()); }, progress: observer.acceptProgress,
       focus: function () {
         rememberSession(target.workspaceId, target.sessionId); RNAssistantProjectChats.focus(target);
-        if (window.RNAssistantPlugins) RNAssistantPlugins.onChatSnapshot(snapshot());
       }
     };
   }

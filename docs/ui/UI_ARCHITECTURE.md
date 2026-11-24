@@ -917,6 +917,10 @@ storage contracts остаются в domain docs из [README](../README.md).
 
 ## Единый чат: обязательная целевая граница
 
+Workspace/plugin обновляют ленту при применённом вводе или новой ревизии чата.
+Барьер отправки закреплён за точным чатом. Общий адаптер освобождает его перед
+отрисовкой принятого снимка. Операциями каталога владеет менеджер плагинов.
+
 Срез 2026-11-03, In Review: Workspace/plugin используют общий staged attachment
 upload, CAS и renderer карточек. Прежний upload файла в папку проекта с вставкой
 пути в composer удалён. Exact workspace/chat входит в lease owner; message event

@@ -54,7 +54,6 @@
     window.RNAssistantProjectChats.render();controls();
     var snapshot=RNAssistantProjectChats.snapshot();
     if(!snapshot||!snapshot.project||snapshot.project.workspaceId!==workspaceId||!snapshot.sessionId||sessionId&&snapshot.sessionId!==sessionId)return false;
-    RNAssistantPlugins.onChatSnapshot(snapshot);
     return true;
   }
   async function select(id,sessionId,placement){
@@ -176,7 +175,5 @@
   window.RNAssistantPlugins={bind:bind,refresh:refresh,show:function(){el('Manager').hidden=false;},select:select,item:item,
 
     openSourceChat:openSourceChat,
-    onChatSnapshot:function(){},
-    isChatBusy:function(){return busy;},
     sourceWorkspaceId:function(){var source=sourcePlugin();return source&&source.sourceWorkspaceId;},selectedId:selectedId};
 })();

@@ -36,6 +36,16 @@ function setup(initial) {
   return { view, observer, select, pending, accepted, errors, paints, paintModes, snapshot: () => owner.snapshot() };
 }
 (async () => {
+  const submitting = setup(snapshot("submit", null, "idle", 1));
+  const accepted = { workspaceId: "workspace", sessionId: "submit", phase: "input_receipt", runId: "new-run",
+    inputReceipt: { DeliveryRecorded: false } };
+  submitting.observer.acceptProgress(accepted); await tick();
+  assert.equal(submitting.pending.length, 0, "reserving input does not read the unchanged transcript");
+  submitting.observer.acceptProgress({ ...accepted, inputReceipt: { DeliveryRecorded: true } }); await tick();
+  assert.equal(submitting.pending.length, 1, "applied input refreshes its durable message");
+  submitting.pending[0].resolve(snapshot("submit", "new-run", "running", 2)); await tick();
+  submitting.view.dispose();
+
   const current = setup(snapshot("chat", "finished-run", "completed", 1));
   assert.equal(timers.size, 0, "a completed chat does not poll");
   current.observer.acceptProgress(notice("chat", "queued-run", "cursor-2")); await tick();

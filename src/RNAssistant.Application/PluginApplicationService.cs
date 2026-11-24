@@ -1077,7 +1077,7 @@ namespace RNAssistant.Application
             var workspace = RequireProjectWorkspace(request?.WorkspaceId);
             if (request.Input == null || request.Input.SessionId != request.SessionId)
                 throw new PluginException("project_chat_invalid", "The submitted chat identity changed.");
-            if (Conversations.GetSession(workspace, request.SessionId) == null)
+            if (Conversations.ReadSessionMetadata(workspace, request.SessionId) == null)
                 throw new PluginException("project_chat_missing", "The chat is not in this workspace.");
             RNAssistant.Runtime.Contracts.WorkspaceInputReceipt receipt;
             try

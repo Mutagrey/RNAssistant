@@ -102,7 +102,7 @@ namespace RNAssistant.Runtime
                 ConversationPolicy = session.LastRun?.ConversationPolicy,
                 Status = session.LastRun?.Status, ModelConfiguration = session.LastRun?.ModelConfiguration,
                 RunViewState = RunViewStateProjector.Create(session),
-                Office = IsPluginSource(workspace) || session.LastRun?.OfficeTarget == null ? null : new WorkspaceOfficeContext {
+                Office = session.LastRun?.OfficeTarget == null || IsPluginSource(workspace) ? null : new WorkspaceOfficeContext {
                     Host = session.LastRun.OfficeTarget.Host,
                     DocumentTitle = session.LastRun.OfficeTarget.DocumentTitle },
                 CanSteer = preview.CanSteer, HasPendingWait = ConversationInboxService.HasPendingWait(session), PendingInputs = ReadPendingInputs(session),
@@ -148,7 +148,7 @@ namespace RNAssistant.Runtime
             if (limit < 1 || limit > 100) throw new ArgumentException("Event page limit must be 1–100.");
             try
             {
-                var session = _workspaces.ReadSessionMetadata(_conversationStore, workspace, sessionId);
+                var session = ReadSessionMetadata(workspace, sessionId);
                 if (session == null) return new ConversationEventPage { SessionId = sessionId, After = after,
                     Reason = ConversationResyncReason.HistoryUnavailable };
                 return new ConversationEventFeed(_eventStore).Read(session, after, through, limit);
@@ -165,7 +165,7 @@ namespace RNAssistant.Runtime
             if (limit < 1 || limit > 100) throw new ArgumentException("Event page limit must be 1–100.");
             cancellationToken.ThrowIfCancellationRequested();
             ConversationMetadata session = null;
-            try { session = _workspaces.ReadSessionMetadata(_conversationStore, workspace, sessionId); }
+            try { session = ReadSessionMetadata(workspace, sessionId); }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is InvalidOperationException || ex is JsonException || ex is UnauthorizedAccessException) { }
             if (session == null)
             {
@@ -177,13 +177,21 @@ namespace RNAssistant.Runtime
                 .SubscribeAsync(session, after, onPage, limit, cancellationToken).ConfigureAwait(false);
         }
 
+        internal ConversationMetadata ReadSessionMetadata(WorkspaceDescriptor workspace, string sessionId)
+        {
+            if (workspace == null) throw new ArgumentNullException(nameof(workspace));
+            if (string.IsNullOrWhiteSpace(sessionId)) return null;
+            var address = new ConversationMetadata(sessionId, 0, "Workspace", workspace.WorkspaceId, workspace.WorkspaceId);
+            return _workspaces.ReadSessionMetadata(_conversationRouter.ForAddress(address), workspace, sessionId);
+        }
+
         public WorkspaceInputReceipt FindAcceptedInput(WorkspaceDescriptor workspace, WorkspaceSubmitInputRequest request)
         {
             ValidateInput(request);
             if (request.RequestId == null) return null;
-            var session = GetSession(workspace, request.SessionId);
-            if (session == null) throw new ArgumentException("Session not found.");
-            return FindAcceptedInput(session, request.RequestId, InputFingerprint(request));
+            var address = ReadSessionMetadata(workspace, request.SessionId);
+            if (address == null) throw new ArgumentException("Session not found.");
+            return Receipt(_conversationInbox.ReadAccepted(address, request.RequestId, InputFingerprint(request)));
         }
 
         internal WorkspaceInputReceipt ReadInputReceipt(ChatSession session, string requestId)
@@ -196,11 +204,10 @@ namespace RNAssistant.Runtime
         }
 
         private WorkspaceInputReceipt FindAcceptedInput(ChatSession session, string requestId, string fingerprint)
-        {
-            var accepted = _conversationInbox.ReadAccepted(session, requestId, fingerprint);
-            return accepted == null ? null : Receipt(accepted.Event, accepted.Initial,
-                accepted.Current.Status == ConversationInputStatus.Applied);
-        }
+        { return Receipt(_conversationInbox.ReadAccepted(session, requestId, fingerprint)); }
+
+        private static WorkspaceInputReceipt Receipt(ConversationInboxService.AcceptedInput accepted)
+        { return accepted == null ? null : Receipt(accepted.Event, accepted.Initial, accepted.Current.Status == ConversationInputStatus.Applied); }
 
         private static WorkspaceInputReceipt Receipt(SessionEvent fact, ConversationInput input, bool delivered)
         { return new WorkspaceInputReceipt { SessionId = fact.SessionId, RequestId = input.OperationId,

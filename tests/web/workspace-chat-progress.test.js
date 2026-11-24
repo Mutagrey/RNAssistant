@@ -73,7 +73,8 @@ const { chromium } = require('playwright');
       const activityWithDraft = liveActivityList.querySelectorAll('article.agent-run').length === 1 &&
         !!liveActivityList.querySelector('.agent-tool-card, .agent-transcript-entry') &&
         liveActivityList.textContent.includes('Формирую ответ.') &&
-        liveActivityList.textContent.includes('Источник прочитан.');
+        liveActivityList.textContent.includes('Получен текстовый ответ') &&
+        !liveActivityList.textContent.includes('Источник прочитан.');
       activeChat.state.executionQueued = true;
       renderWorkspaceFixture(activeList, activeChat);
       const queued = activeList.querySelectorAll('article.agent-run').length === 1 &&
@@ -340,6 +341,47 @@ const { chromium } = require('playwright');
       });
       assert.deepEqual(terminal, { stopHidden: true, runningBadge: false },
         owner + ': terminal snapshot clears Stop and the tree running badge');
+      if (owner === 'plugin') {
+        await page.setViewportSize({ width: 420, height: 800 });
+        const submission = await page.evaluate(async () => {
+          document.documentElement.style.zoom = '1.25';
+          const panel = RNAssistantConversationPanel.selected(), input = panel.node('chatInput');
+          const text = 'Запрос во время обновления каталога';
+          const originalSend = window.send, originalRender = panel.render;
+          let finishCatalog, sends = 0, renders = 0;
+          panel.render = function (...args) { renders++; return originalRender.apply(this, args); };
+          window.send = async function (type, payload, progress) {
+            if (type === 'getPluginVendors') return new Promise(resolve => { finishCatalog = resolve; });
+            if (type === 'submitProjectChat') {
+              sends++;
+              const chat = panel.snapshot();
+              return Object.assign({}, chat, { messages: chat.messages.concat({ Id: 'second-input', Role: 'user', Content: payload.input.message }),
+                messageTotalCount: chat.messageTotalCount + 1,
+                state: Object.assign({}, chat.state, { revision: (chat.state.revision || 0) + 1 }),
+                inputReceipt: { SessionId: payload.sessionId,
+                RequestId: payload.input.requestId, InputId: 'second-input', AcceptedCursor: 'accepted',
+                AcceptedSequence: 1, RunId: 'second-run', DeliveryRecorded: true } });
+            }
+            return originalSend(type, payload, progress);
+          };
+          try {
+            document.getElementById('pluginVendorsRefresh').click();
+            if (!finishCatalog) throw new Error('Plugin catalog request did not start.');
+            input.focus();
+            input.value = text;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            const enabled = !panel.node('sendButton').disabled;
+            const accepted = await panel.composer.dispatch('submit');
+            return { enabled, accepted, sends, renders, draftCleared: input.value === '', focused: document.activeElement === input,
+              visible: panel.node('messages').textContent.includes(text) };
+          } finally {
+            if (finishCatalog) finishCatalog({ items: [] });
+            window.send = originalSend; panel.render = originalRender;
+          }
+        });
+        assert.deepEqual(submission, { enabled: true, accepted: true, sends: 1, renders: 1, draftCleared: true, focused: true, visible: true },
+          'the plugin manager does not block submission and the admission reply renders the transcript once');
+      }
     }
     assert.deepEqual(errors, []);
     console.log('PASS workspace progress: project/plugin bridge events, scoped live preview, retry reset, accepted reasoning and stable DOM');

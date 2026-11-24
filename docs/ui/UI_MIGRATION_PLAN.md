@@ -136,6 +136,17 @@ bridge case passes. Chromium/WebView2 wide/narrow/125% and real Workspace tool/m
 visual acceptance remain open. Rollback is this scoped adapter/bridge diff; no durable
 cache, data migration or second store is introduced.
 
+### Отправка Workspace/plugin — In Review, 2026-11-20
+
+Срез затрагивает общий Workspace-адаптер, существующие квитанции и открытие
+подключённого проекта. Проверки в Chromium покрывают отправку во время
+обновления каталога плагина при 420 px и 125%, один проход отрисовки ответа,
+фокус ввода и живую ленту. Harness проверяет новый ввод, повтор по квитанции,
+очередь, уточнение и отмену. Отдельная проба подтверждает восстановление
+по квитанции после потери ответа bridge.
+На исходном коде `workspace-chat-races` и `workspace-chat-layout` останавливаются
+на прежних селекторах дерева и панели. Задержки в Windows/WebView2 открыты.
+
 ## Browser single-row header and native visibility — In Review, 2026-11-18
 
 Scope: existing `MaterialSurface`, `PreviewSurface`, Browser version menu and

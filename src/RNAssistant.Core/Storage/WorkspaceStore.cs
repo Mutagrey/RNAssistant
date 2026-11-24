@@ -112,8 +112,8 @@ namespace RNAssistant.Core.Storage
                     HiddenFromProjectTree = !showInProjects &&
                         (initiallyHidden || (previous != null && previous.HiddenFromProjectTree) || (saved != null && saved.HiddenFromProjectTree))
                 };
-                StorageFileSystem.WriteAllTextAtomic(IdPath(id), JsonConvert.SerializeObject(association), Utf8);
-                StorageFileSystem.WriteAllTextAtomic(byPath, JsonConvert.SerializeObject(association), Utf8);
+                SaveAssociationIfChanged(IdPath(id), saved, association);
+                SaveAssociationIfChanged(byPath, previous, association);
                 return new WorkspaceDescriptor
                 {
                     WorkspaceId = id, Name = name, RootPath = root, HtmlEntryPath = manifest?.HtmlProject?.EntryPath ?? manifest?.HtmlEntryPath,
@@ -291,6 +291,14 @@ namespace RNAssistant.Core.Storage
         private string AssociationPath(string root)
         {
             return Path.Combine(_paths.WorkspaceDirectory, "path-" + RNAssistant.Core.Tools.TextPatternEngine.Sha256(root) + ".json");
+        }
+
+        private static void SaveAssociationIfChanged(string path, WorkspaceAssociation previous, WorkspaceAssociation current)
+        {
+            if (previous != null && previous.WorkspaceId == current.WorkspaceId && previous.RootPath == current.RootPath &&
+                previous.Name == current.Name && previous.ManifestStored == current.ManifestStored &&
+                previous.HiddenFromProjectTree == current.HiddenFromProjectTree) return;
+            StorageFileSystem.WriteAllTextAtomic(path, JsonConvert.SerializeObject(current), Utf8);
         }
 
         private static WorkspaceAssociation ReadAssociation(string path)

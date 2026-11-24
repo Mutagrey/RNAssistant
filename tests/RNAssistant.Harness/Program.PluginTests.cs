@@ -167,8 +167,34 @@ namespace RNAssistant.Harness
                     var request = new ProjectChatRequest { WorkspaceId = plugin.SourceWorkspaceId, SessionId = chat.SessionId,
                         Input = new WorkspaceSubmitInputRequest { SessionId = chat.SessionId, RequestId = "receipt-once",
                             Message = "Read this message", Mode = ChatModes.Agent } };
+                    var workspace = new WorkspaceStore(paths).OpenConnected(request.WorkspaceId);
+                    var session = service.Conversations.GetSession(workspace, request.SessionId);
+                    var store = service.Conversations.ConversationStore;
+                    var journal = ((ConversationJournalRouter)store).ForAddress(ConversationMetadata.From(session));
+                    const int historySize = 256;
+                    while (session.Messages.Count < historySize)
+                    {
+                        var start = session.Messages.Count;
+                        var batch = Enumerable.Range(start, Math.Min(80, historySize - start)).Select(index =>
+                            new ChatMessage { Role = "assistant", Content = "Previous reply " + index }).ToArray();
+                        session.Messages.AddRange(batch);
+                        store.Commit(session, new ConversationCommit(batch));
+                    }
+                    var associationFiles = new[] {
+                        Path.Combine(paths.WorkspaceDirectory, workspace.WorkspaceId + ".json"),
+                        Path.Combine(paths.WorkspaceDirectory, "path-" + TextPatternEngine.Sha256(workspace.RootPath) + ".json") };
+                    var stamp = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                    foreach (var file in associationFiles) File.SetLastWriteTimeUtc(file, stamp);
                     var wire = new System.Collections.Concurrent.ConcurrentQueue<string>();
-                    using (var bridge = new AssistantWebBridge(new AssistantController(paths), wire.Enqueue) { Plugins = service })
+                    var bodiesBeforeSubmit = journal.ChatBodyReads;
+                    long bodiesBeforeReceipt = -1;
+                    long duplicateBodies;
+                    using (var bridge = new AssistantWebBridge(new AssistantController(paths), json => {
+                        wire.Enqueue(json);
+                        var receipt = JObject.Parse(json)["payload"]?["inputReceipt"];
+                        if ((bool?)receipt?["DeliveryRecorded"] == false)
+                            Interlocked.CompareExchange(ref bodiesBeforeReceipt, journal.ChatBodyReads - bodiesBeforeSubmit, -1);
+                    }) { Plugins = service })
                     {
                         var pending = bridge.HandleMessageAsync(JsonConvert.SerializeObject(new { contractVersion = 2,
                             id = "receipt-submit", type = "submitProjectChat", bridgeToken = BridgeToken(bridge), payload = request }));
@@ -194,7 +220,9 @@ namespace RNAssistant.Harness
                                 (bool)receipts[1]["payload"]["inputReceipt"]["DeliveryRecorded"], "admission and history delivery are distinct");
                             AssertEqual("receipt-submit", (string)receipts[1]["id"], "receipt keeps the transport request identity");
                             AssertEqual(chat.SessionId, (string)receipts[1]["payload"]["inputReceipt"]["SessionId"], "receipt keeps session identity");
+                            var bodiesBeforeDuplicate = journal.ChatBodyReads;
                             var duplicate = WorkspaceBridgeCall(bridge, BridgeToken(bridge), "submitProjectChat", request);
+                            duplicateBodies = journal.ChatBodyReads - bodiesBeforeDuplicate;
                             AssertTrue((bool)duplicate["ok"] && JToken.DeepEquals(terminal["payload"]["inputReceipt"], duplicate["payload"]["inputReceipt"]),
                                 "retry while running returns the same receipt without another model request");
                             bridge.Dispose();
@@ -214,6 +242,13 @@ namespace RNAssistant.Harness
                             "admission response repeats the exact delivered receipt");
                         AssertEqual("completed", service.ProjectChat(request).State.Status, "run completes after admission and bridge disposal");
                         AssertEqual(1, service.ProjectChat(request).Messages.Count(item => item.Role == "user"), "one persisted input");
+                        var changedAssociations = associationFiles.Count(file => File.GetLastWriteTimeUtc(file) != stamp);
+                        Console.WriteLine("H={0} submit bodies before receipt={1}; duplicate bodies={2}; association files rewritten={3}",
+                            historySize, bodiesBeforeReceipt, duplicateBodies, changedAssociations);
+                        AssertTrue(bodiesBeforeReceipt >= 0 && bodiesBeforeReceipt < historySize + 32,
+                            "new admission reads at most one history before the receipt");
+                        AssertTrue(duplicateBodies < historySize, "duplicate admission reads only its receipt and the bounded reply window");
+                        AssertEqual(0, changedAssociations, "opening an unchanged workspace does not rewrite its associations");
                         var fixture = Environment.GetEnvironmentVariable("RNA_WORKSPACE_RECEIPT_FIXTURE");
                         if (!string.IsNullOrWhiteSpace(fixture))
                         {

@@ -449,12 +449,23 @@ namespace RNAssistant.Application.Conversations
         internal AcceptedInput ReadAccepted(ChatSession session, string operationId,
             string fingerprint = null, bool requireRunId = false)
         {
-            // Read-only receipts must use the same event prefix as the supplied
-            // message projection. Another worker may append Applied after it loaded.
-            var bounded = _events as IConversationInputReadStore;
-            var records = bounded != null ? bounded.ReadInputReceipt(ConversationMetadata.From(session), operationId, session.Revision)
-                : new ConversationInputJournal(_events).Read(session, false, session.Revision)
-                    .Where(record => record.Change.Input?.OperationId == operationId).ToArray();
+            if (_events is IConversationInputReadStore)
+                return ReadAccepted(ConversationMetadata.From(session), operationId, fingerprint, requireRunId);
+            var records = new ConversationInputJournal(_events).Read(session, false, session.Revision)
+                .Where(record => record.Change.Input?.OperationId == operationId).ToArray();
+            return ProjectAccepted(records, fingerprint, requireRunId);
+        }
+
+        internal AcceptedInput ReadAccepted(ConversationMetadata address, string operationId,
+            string fingerprint = null, bool requireRunId = false)
+        {
+            // Another worker may append Applied after the caller observes this revision.
+            var records = ((IConversationInputReadStore)_events).ReadInputReceipt(address, operationId, address.Revision);
+            return ProjectAccepted(records, fingerprint, requireRunId);
+        }
+
+        private static AcceptedInput ProjectAccepted(IReadOnlyList<ConversationInputRecord> records, string fingerprint, bool requireRunId)
+        {
             return records.Count == 0 ? null : ProjectAccepted(records[0].Event,
                 records[0].Change.Input, records[records.Count - 1].Change.Input, fingerprint, requireRunId);
         }
