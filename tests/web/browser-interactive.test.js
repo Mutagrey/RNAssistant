@@ -59,6 +59,9 @@ const { chromium } = require('playwright');
       await evaluate(`__rnaLocalBrowser.read(${JSON.stringify(id)})`);
       return evaluate(`__rnaLocalBrowser.prepare(${JSON.stringify(id)},${JSON.stringify(id)},${JSON.stringify(request)})`);
     }
+    function invoke(method, ...args) {
+      return evaluate(`__rnaLocalBrowser.invoke(${JSON.stringify(method)},${JSON.stringify(args)})`);
+    }
     async function click(point) {
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
@@ -67,15 +70,16 @@ const { chromium } = require('playwright');
     await evaluate('__rnaLocalBrowser.admit("fill")'); await click(input);
     await cdp.send('Input.insertText', { text: 'Локально' });
     assert.equal((await evaluate('__rnaLocalBrowser.verify("fill")')).effect, 'VerifiedChange');
-    const editor = await prepare('editor', { action: 'click', name: 'Редактор', expectedText: 'Введите команды' });
+    const editor = await prepare('editor', { action: 'click', name: 'Редактор', expectedText: 'Редактор открыт' });
     await evaluate('__rnaLocalBrowser.admit("editor")'); await click(editor);
     await page.waitForFunction(() => !document.getElementById('scriptInput').hidden);
-    assert.equal((await evaluate('__rnaLocalBrowser.verify("editor")')).effect, 'VerifiedChange',
-      'new placeholder text verifies the editor click');
-    const placeholderRead = await evaluate('__rnaLocalBrowser.read("placeholder-read")');
-    assert.ok(placeholderRead.nodes.some(node => node.role === 'textbox' && node.name === 'Введите команды'),
-      'placeholder names an otherwise unlabeled textbox');
-    const scriptInput = await prepare('script-fill', { action: 'fill', name: 'Введите команды', value: 'drawHouse();' });
+    const result = (await invoke('verify', 'editor', true, 'after-editor')).value;
+    assert.equal(result.effect, 'ObservedAfterInput');
+    assert.equal(result.code, 'postcondition_not_met');
+    assert.ok(result.observation.nodes.some(node => node.role === 'textbox' && node.name === 'Введите команды'),
+      'the fresh observation includes the newly opened editor');
+    const scriptInput = (await invoke('prepare', result.observation.observationId, 'script-fill',
+      { action: 'fill', name: 'Введите команды', value: 'drawHouse();' })).value;
     await evaluate('__rnaLocalBrowser.admit("script-fill")'); await click(scriptInput);
     await cdp.send('Input.insertText', { text: 'drawHouse();' });
     assert.equal((await evaluate('__rnaLocalBrowser.verify("script-fill")')).effect, 'VerifiedChange',
@@ -109,7 +113,9 @@ const { chromium } = require('playwright');
     await cdp.send('Page.navigateToHistoryEntry', {entryId:historyStart.entries[historyStart.currentIndex].id});
     await page.waitForFunction(() => location.hash === '');
     await page.evaluate(() => notifyBinding()); assert.deepEqual(await page.evaluate(() => changed), ['totals']);
-    await assert.rejects(prepare('private', { action: 'fill', name: 'Пароль', value: 'secret' }), /browser_target_ambiguous/);
+    await invoke('read', 'private');
+    assert.deepEqual(await invoke('prepare', 'private', 'private', { action: 'fill', name: 'Пароль', value: 'secret' }),
+      { refusal: 'browser_target_not_observed' });
     await prepare('stale', { action: 'click', name: 'Загрузить' });
     await page.evaluate(() => document.getElementById('button').textContent = 'Changed');
     await assert.rejects(evaluate('__rnaLocalBrowser.admit("stale")'), /browser_layout_changed/);

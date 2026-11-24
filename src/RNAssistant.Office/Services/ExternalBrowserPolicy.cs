@@ -17,6 +17,7 @@ namespace RNAssistant.Office.Services
                 case "browser_action_invalid": case "browser_observation_incomplete": case "browser_element_ambiguous":
                 case "browser_element_stale": case "browser_element_not_interactable": case "browser_verification_already_present":
                 case "browser_preparation_stale": case "browser_verification_failed": case "browser_verified": return code;
+                case "browser_input_observed": case "postcondition_not_met": case "browser_readback_unavailable": return code;
                 default: return "browser_action_failed";
             }
         }

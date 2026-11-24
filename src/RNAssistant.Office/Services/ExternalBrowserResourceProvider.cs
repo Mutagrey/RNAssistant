@@ -137,11 +137,32 @@ namespace RNAssistant.Office.Services
             if (source != _source() || !source.TargetsFor(session.Id).Any(target.Matches))
                 throw Error("The page changed during capture. Read it again.", "browser_document_stale");
             CheckDocument(session);
+            return RetainText(session, target, content, request);
+        }
+
+        internal ResourceReadSelection PublishAfterAction(ChatSession session, BrowserPageHandle target, BrowserObservation observation)
+        {
+            return _authority.PublishRead(session, RetainText(session, target, observation, null), null, false);
+        }
+
+        internal ResourceEvidence BrowserEvidence(ChatSession session, ResourceReadResult result, BrowserObservationOrigin origin)
+        {
+            var observed = _authority.Observe(session, result, false).Single();
+            return new ResourceEvidence(observed.EvidenceId, observed.ScopeId, observed.Resource, observed.View,
+                observed.Coverage, observed.Complete, observed.AuthorityGeneration, observed.Payload, observed.Dependencies,
+                observed.ObservedAt, observed.SourceEventId, observed.Immutable, observed.ContentSha256,
+                new ResourceReadMetadata(ResourceCoverage.Whole(), sourceCoverage: observed.Coverage,
+                    selectionComplete: result.Complete, representationComplete: result.Complete, sourceComplete: false,
+                    descriptorAtRead: ResourceReadDescriptorSnapshot.From(result.Resource)), browserOrigin: origin);
+        }
+
+        private ResourceReadSelection RetainText(ChatSession session, BrowserPageHandle target, BrowserObservation content, ResourceReadRequest request)
+        {
             var text = Format(content);
             string hash;
             using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
             var revision = Revision(target, content.ObservationId, hash);
-            if (request.Reference.IsExact && request.Reference.Revision != revision)
+            if (request?.Reference.IsExact == true && request.Reference.Revision != revision)
                 throw Error("This browser observation is no longer current. Read the page again.", "RESOURCE_REVISION_CHANGED");
             var selection = new ResourceReadSelection { Result = new ResourceReadResult { Resource = Describe(target, revision),
                 Representation = "text", Text = text, ContentSha256 = hash, Complete = true, SourceComplete = false,
@@ -150,7 +171,12 @@ namespace RNAssistant.Office.Services
                 throw Error("Browser observations require the existing resource authority.", "RESOURCE_AUTHORITY_NOT_READY");
             // The mutable head is only action authority. The model receives the immutable
             // observation; changing/closing the page cannot invalidate its captured facts.
-            _authority.PublishRead(session, selection, request, false);
+            if (request != null) _authority.PublishRead(session, selection, request, false);
+            else
+            {
+                selection.Result.Coverage = new ResourceCoverage(ResourceCoverageKinds.CharacterRange, start: 0, end: text.Length);
+                selection.Result.Payload = PayloadRef.FromBlob(_authority.Payloads.StoreText(text, "text/plain; charset=utf-8"));
+            }
             var live = selection.Result.Resource.Reference.Copy();
             var scope = _authority.Scope(session, false);
             var exact = new ResourceRef(ResourceUri.Create("browser", session.Id, "observations",

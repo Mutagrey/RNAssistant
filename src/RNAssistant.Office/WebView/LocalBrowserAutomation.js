@@ -89,7 +89,10 @@
   return { nodes: nodes, elements: elements, locations: locations, destinations: destinations, visited: visited, truncated: truncated };
   }
 
-  function fail(code) { throw new Error(code); }
+  class BrowserRefusal extends Error {
+    constructor(code) { super(code); this.code = code; }
+  }
+  function fail(code) { throw new BrowserRefusal(code); }
   function fingerprint(view) { return JSON.stringify(view.nodes); }
   function point(element) {
     if (!element || !element.isConnected || element.disabled || element.closest('[data-private],[data-sensitive],iframe,[contenteditable]:not([contenteditable="false"])') || element.matches('input[type="password"],input[type="file"],input[type="hidden"]')) fail('browser_private_or_stale');
@@ -102,7 +105,8 @@
   function find(view, name, roles) {
     var matches = view.nodes.map(function (node, i) { return { node: node, element: view.elements[i] }; })
       .filter(function (item) { return item.node.name === name && item.element && (!roles || roles.indexOf(item.node.role) >= 0); });
-    if (matches.length !== 1) fail('browser_target_ambiguous');
+    if (matches.length === 0) fail('browser_target_not_observed');
+    if (matches.length > 1) fail('browser_target_ambiguous');
     return matches[0].element;
   }
   function layout() {
@@ -117,7 +121,19 @@
     if (!element || !authored(element) || element.closest('[data-private],[data-sensitive],iframe,object,embed,canvas,svg,input,textarea,select,[contenteditable]:not([contenteditable="false"]),[inert],[aria-disabled="true"]') || element.matches(':disabled')) fail('browser_private_or_stale');
     return element;
   }
+  function observe(id, view) {
+    observation = { id: id, fingerprint: fingerprint(view), epoch: epoch };
+    preparation = null;
+    return { observationId: id, title: document.title.slice(0, 160), nodes: view.nodes, visited: view.visited, truncated: view.truncated };
+  }
   var api = {
+    invoke: function (method, args) {
+      try { return { value: api[method](...args) }; }
+      catch (error) {
+        if (!(error instanceof BrowserRefusal)) throw error;
+        return { refusal: error.code };
+      }
+    },
     find: function (request) {
       var query = String(request.query || '').trim().slice(0, 160), view = capture(), signature = fingerprint(view);
       var matches = query ? view.nodes.map(function (node, i) { return { node: node, element: view.locations[i] }; }).filter(function (item) {
@@ -141,13 +157,12 @@
       if (!request.point || ['click', 'hover', 'drag', 'scroll'].indexOf(request.action) < 0) fail('browser_coordinate_action_invalid');
       observation = media; var result = api.prepare(mediaId, id, request); preparation.media = media; return result;
     },
-    read: function (id) {
-      var view = capture(); observation = { id: id, fingerprint: fingerprint(view), epoch: epoch }; preparation = null;
-      return { observationId: id, title: document.title.slice(0, 160), nodes: view.nodes, visited: view.visited, truncated: view.truncated };
-    },
+    read: function (id) { return observe(id, capture()); },
     prepare: function (observationId, id, request) {
       if (!observation || observation.id !== observationId || observation.epoch !== epoch) fail('browser_observation_stale');
-      var view = capture(); if (view.truncated || fingerprint(view) !== observation.fingerprint) fail('browser_document_changed');
+      var view = capture();
+      if (view.truncated) fail('browser_observation_incomplete');
+      if (fingerprint(view) !== observation.fingerprint) fail('browser_document_changed');
       var roles = request.action === 'fill' ? ['textbox'] : request.action === 'select' ? ['combobox'] : request.action === 'check' ? ['checkbox', 'radio'] : request.action === 'navigate' ? ['link'] : null;
       var viewport = request.action === 'scroll' && request.name === 'Viewport';
       var element = request.point ? hit(request.point) : find(view, request.name, roles), position = request.point || (viewport ? { x: innerWidth / 2, y: innerHeight / 2 } : point(element)),
@@ -184,10 +199,19 @@
       value.keyFocus = document.activeElement; value.beforeValue = value.element.value;
       value.selectionStart = value.element.selectionStart; value.selectionEnd = value.element.selectionEnd; return true;
     },
-    verify: function (id, finalRead) {
+    verify: function (id, finalRead, observationId) {
       var value = preparation;
       if (!value || value.id !== id || value.epoch !== epoch) return { effect: 'Unknown', code: 'browser_readback_unavailable' };
       var request = value.request, element = value.element, view = capture(), verified = false;
+      if (request.action === 'click') {
+        const matched = request.expectedText && !view.truncated && view.nodes.some(node => node.name === request.expectedText);
+        if (matched) { preparation = null; return { effect: 'VerifiedChange', code: 'browser_verified' }; }
+        if (finalRead === false) return { effect: 'Unknown', code: 'browser_condition_pending' };
+        preparation = null;
+        if (view.truncated || !observationId) return { effect: 'Unknown', code: 'browser_readback_unavailable' };
+        return { effect: 'ObservedAfterInput', code: request.expectedText ? 'postcondition_not_met' : 'browser_input_observed',
+          observation: observe(observationId, view) };
+      }
       if (!element.isConnected && !request.expectedText) { if (finalRead !== false) preparation = null; return { effect: 'Unknown', code: 'browser_readback_unavailable' }; }
       if (request.action === 'fill') verified = element.value === request.value;
       else if (request.action === 'check') verified = element.checked === request.checked;

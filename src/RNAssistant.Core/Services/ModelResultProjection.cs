@@ -76,6 +76,12 @@ namespace RNAssistant.Core.Services
             var model = IsResourceEvidence(wire.Name) || IsWorkspaceMutation(wire.Name) || _projectData == null
                 ? ProjectData(wire.Name, materialized, liveContinuation)
                 : _projectData(wire.Name, materialized, tools, skills, callableTools);
+            if (source.ResourceEvidence?.Any(item => item.BrowserOrigin == BrowserObservationOrigin.AfterAction) == true &&
+                data?["observation"] is JObject observation && model.Data is JObject browser)
+            {
+                browser["observation"] = ProjectResourceData("core.read", observation);
+                SanitizeResourceEnvelope(browser["observation"], wire.Result.Resources);
+            }
             var recovery = source.ExecutionProgress?.Recovery;
             if (recovery != null)
             {

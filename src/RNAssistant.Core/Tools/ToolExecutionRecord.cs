@@ -71,6 +71,8 @@ namespace RNAssistant.Core.Tools
         public bool OpaqueAction { get; private set; }
         public bool OpaqueActionCompleted { get; private set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool ObservedAfterInput { get; private set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool ManualVerificationRequired { get; private set; }
         public EvidenceEligibility EvidenceEligibility { get; private set; }
         public DateTime? CompletedUtc { get; private set; }
@@ -83,7 +85,8 @@ namespace RNAssistant.Core.Tools
             string resultFingerprint = null, bool independentLocalRead = false, string admissionRevision = null,
             DateTime? completedUtc = null, bool opaqueAction = false, EvidenceEligibility evidenceEligibility = EvidenceEligibility.None,
             bool opaqueActionCompleted = false, bool waitTimedOut = false,
-            RNAssistant.Core.Models.ToolOperationReference operation = null, bool manualVerificationRequired = false)
+            RNAssistant.Core.Models.ToolOperationReference operation = null, bool manualVerificationRequired = false,
+            bool observedAfterInput = false)
         {
             Outcome = outcome; Recovery = recovery; ResultFingerprint = resultFingerprint;
             CompletedUtc = completedUtc;
@@ -95,6 +98,9 @@ namespace RNAssistant.Core.Tools
                 throw new ArgumentException("Normal opaque completion must retain unknown effect health.");
             ManualVerificationRequired = outcome == ToolExecutionOutcome.Unknown && manualVerificationRequired;
             OpaqueActionCompleted = opaqueActionCompleted;
+            if (observedAfterInput && (independentLocalRead || opaqueAction || outcome != ToolExecutionOutcome.Ok && outcome != ToolExecutionOutcome.Error))
+                throw new ArgumentException("Observed input requires a terminal managed write.", nameof(observedAfterInput));
+            ObservedAfterInput = observedAfterInput;
             AdmissionRevision = admissionRevision;
             if (waitTimedOut && (outcome != ToolExecutionOutcome.Ok || recovery != null ||
                 independentLocalRead || opaqueAction || evidenceEligibility != EvidenceEligibility.None))
@@ -125,7 +131,8 @@ namespace RNAssistant.Core.Tools
                 record.WaitTimedOut, record.ResourceEvidence.Select(item => item.OperationObservation?.Operation)
                     .FirstOrDefault(item => item != null && item.RunId == record.Context.RunId &&
                         item.CallId == record.Context.Call.Id && item.CallSignature == AgentProgressTracker.Signature(record.Context.Call)),
-                record.Context.Policy.Policy?.ManualVerificationAfterUnknown == true);
+                record.Context.Policy.Policy?.ManualVerificationAfterUnknown == true,
+                record.Evidence.Effect == ToolEffectEvidence.ObservedAfterInput);
         }
     }
 

@@ -76,8 +76,10 @@
       finish: function (id, effect) {
         if (activeId !== id) return;
         if (!host.isConnected || !activeElement?.isConnected) { hide(); return; }
-        layer.dataset.state = effect === "Unknown" ? "unknown" : effect === "Rejected" ? "rejected" : "verified";
-        caption.textContent = effect === "Unknown" ? "Результат неизвестен" : effect === "Rejected" ? "Действие не выполнено" : "Проверено";
+        layer.dataset.state = effect === "Unknown" ? "unknown" : effect === "Rejected" ? "rejected" :
+          effect === "ObservedAfterInput" ? "observed" : "verified";
+        caption.textContent = effect === "Unknown" ? "Результат неизвестен" : effect === "Rejected" ? "Действие не выполнено" :
+          effect === "ObservedAfterInput" ? "Ввод завершён" : "Проверено";
         position(activeElement, true); idle();
       },
       hide: hide

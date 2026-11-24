@@ -35,6 +35,11 @@ namespace RNAssistant.Office.WebView
         private sealed class World { public int executionContextId { get; set; } }
         private sealed class Remote<T> { public RemoteValue<T> result { get; set; } public object exceptionDetails { get; set; } }
         private sealed class RemoteValue<T> { public T value { get; set; } }
+        private sealed class AutomationReply<T>
+        {
+            [JsonProperty("value")] public T Value { get; set; }
+            [JsonProperty("refusal")] public string Refusal { get; set; }
+        }
         private sealed class NativePoint { public double x { get; set; } public double y { get; set; } public double? toX { get; set; } public double? toY { get; set; } public int option { get; set; } public string href { get; set; } public bool satisfied { get; set; } }
         private async Task<T> Protocol<T>(string method, object args)
         { return JsonConvert.DeserializeObject<T>(await Core.CallDevToolsProtocolMethodAsync(method, JsonConvert.SerializeObject(args))); }
@@ -42,8 +47,43 @@ namespace RNAssistant.Office.WebView
         {
             if (_world <= 0 || _closed) throw new InvalidOperationException("The isolated Browser observation is unavailable.");
             var result = await Protocol<Remote<T>>("Runtime.evaluate", new { expression, contextId = _world, returnByValue = true, awaitPromise = true });
-            if (result?.exceptionDetails != null || result?.result == null) throw new InvalidOperationException("Browser semantic target changed or was refused.");
+            if (result?.exceptionDetails != null || result?.result == null) throw new InvalidOperationException("The Browser renderer could not evaluate the operation.");
             return result.result.value;
+        }
+        private async Task<T> InvokeAutomation<T>(string method, params object[] args)
+        {
+            var reply = await Evaluate<AutomationReply<T>>("__rnaLocalBrowser.invoke(" +
+                JsonConvert.SerializeObject(method) + "," + JsonConvert.SerializeObject(args) + ")");
+            if (reply == null) throw new InvalidOperationException("The Browser renderer did not return a result.");
+            if (reply.Refusal != null)
+                throw ExternalBrowserResourceProvider.Error(RefusalMessage(reply.Refusal), reply.Refusal);
+            return reply.Value;
+        }
+        private static string RefusalMessage(string code)
+        {
+            switch (code)
+            {
+                case "browser_target_not_observed":
+                    return "The page observation contains no element with that name. Use an exact name from the observation.";
+                case "browser_target_ambiguous":
+                    return "The observed name matches multiple elements. Choose a unique name.";
+                case "browser_observation_incomplete":
+                    return "The page observation reached its capture limit.";
+                case "browser_target_outside_viewport":
+                    return "The target is outside the visible viewport. Scroll it into view before acting.";
+                case "browser_target_occluded":
+                    return "Another element covers the target at its input point.";
+                case "browser_private_or_stale":
+                    return "The target is no longer available for input.";
+                case "browser_observation_stale":
+                case "browser_document_changed":
+                case "browser_layout_changed":
+                case "browser_viewport_stale":
+                case "browser_preparation_stale":
+                    return "The page, viewport or preparation changed before input. Inspect the current page before acting.";
+                default:
+                    return "Browser automation refused the operation (" + code + ").";
+            }
         }
         private async Task InitializeAutomationAsync()
         {
@@ -59,7 +99,8 @@ namespace RNAssistant.Office.WebView
                         if (call == null || call.executionContextId != _world) return;
                         if (call.name == "__rnaVisualEvent") { AcceptVisual(call.payload); return; }
                         if (call.name != "__rnaViewportChanged") return;
-                        State.ViewportRevision++; _observationId = _observationRevision = null; _mediaCapture = null; ViewportChanged?.Invoke();
+                        // Semantic preparation checks the current DOM. Geometry events expire pixel captures.
+                        State.ViewportRevision++; _mediaCapture = null; ViewportChanged?.Invoke();
                     } catch { }
                 };
                 await Core.CallDevToolsProtocolMethodAsync("Runtime.addBinding", "{\"name\":\"__rnaViewportChanged\",\"executionContextName\":\"RNAssistantLocal\"}");
@@ -101,10 +142,19 @@ namespace RNAssistant.Office.WebView
         {
             token.ThrowIfCancellationRequested(); if (!Ready) throw new InvalidOperationException("The Browser page is not ready.");
             var id = Guid.NewGuid().ToString("N"); var handle = Handle;
-            var result = await Evaluate<BrowserObservation>("__rnaLocalBrowser.read(" + JsonConvert.SerializeObject(id) + ")");
-            token.ThrowIfCancellationRequested(); if (!Handle.Matches(handle)) throw new InvalidOperationException("The Browser page changed during observation.");
-            result.SourceUrl = ExternalBrowserResourceProvider.SourceAddress(State.Url); result.CapturedUtc = DateTime.UtcNow;
-            _observationId = id; _observationRevision = ExternalBrowserResourceProvider.Revision(handle, result); return result;
+            var result = await InvokeAutomation<BrowserObservation>("read", id);
+            token.ThrowIfCancellationRequested();
+            BindObservation(result, handle, id);
+            return result;
+        }
+        private void BindObservation(BrowserObservation result, BrowserPageHandle handle, string id)
+        {
+            if (result?.ObservationId != id || !Handle.Matches(handle))
+                throw new InvalidOperationException("The Browser page changed during observation.");
+            result.SourceUrl = ExternalBrowserResourceProvider.SourceAddress(State.Url);
+            result.CapturedUtc = DateTime.UtcNow;
+            _observationRevision = ExternalBrowserResourceProvider.Revision(handle, result);
+            _observationId = id;
         }
         internal async Task PrepareAsync(string revision, string id, BrowserActionRequest request, CancellationToken token)
         {
@@ -114,7 +164,8 @@ namespace RNAssistant.Office.WebView
                 _mediaCapture.ViewportRevision != State.ViewportRevision || _mediaCapture.ControlRevision != State.ControlRevision || _mediaCapture.Zoom != Controller.ZoomFactor :
                 revision != _observationRevision || string.IsNullOrEmpty(_observationId)) throw new InvalidOperationException("Read the current page or viewport before native input.");
             if (request.Locator != null) throw new InvalidOperationException("Local navigation must be dispatched by the Browser session owner.");
-            var point = await Evaluate<NativePoint>("__rnaLocalBrowser." + (coordinate ? "prepareMedia" : "prepare") + "(" + JsonConvert.SerializeObject(coordinate ? revision : _observationId) + "," + JsonConvert.SerializeObject(id) + "," + JsonConvert.SerializeObject(request) + ")");
+            var point = await InvokeAutomation<NativePoint>(coordinate ? "prepareMedia" : "prepare",
+                coordinate ? revision : _observationId, id, request);
             token.ThrowIfCancellationRequested(); RequireAction();
             _point = point; _request = request; _preparationId = id; _preparedAt = DateTime.UtcNow;
             _preparedViewport = State.ViewportRevision; _preparedControl = State.ControlRevision;
@@ -133,7 +184,7 @@ namespace RNAssistant.Office.WebView
                 _preparedControl != State.ControlRevision) throw new InvalidOperationException("The navigation preparation expired.");
             string locator = _request.Locator;
             if (locator == null) {
-                await Evaluate<bool>("__rnaLocalBrowser.admit(" + JsonConvert.SerializeObject(id) + ")");
+                await InvokeAutomation<bool>("admit", id);
                 string path; if (!Content.TryMember(_point.href, out path)) throw new InvalidOperationException("The observed link leaves the local member set.");
                 var target = State.Target; var address = new Uri(_point.href);
                 locator = LocalLocator(path);
@@ -161,22 +212,27 @@ namespace RNAssistant.Office.WebView
             if (id != _preparationId || DateTime.UtcNow - _preparedAt > TimeSpan.FromSeconds(10) ||
                 _preparedViewport != State.ViewportRevision || _preparedControl != State.ControlRevision) throw new InvalidOperationException("The native preparation or viewport expired.");
             await SetAgentInput(true);
-            await Evaluate<bool>("__rnaLocalBrowser.admit(" + JsonConvert.SerializeObject(id) + ")");
+            await InvokeAutomation<bool>("admit", id);
             token.ThrowIfCancellationRequested(); RequireAction();
             var request = _request; var point = _point; _preparationId = null;
             if (point.satisfied) return new BrowserActionResult { Effect = BrowserActionEffect.VerifiedNoChange, Code = "browser_verified" };
+            var handle = Handle;
+            var control = State.ControlRevision;
+            var observationId = Guid.NewGuid().ToString("N");
+            _observationRevision = _observationId = null;
+            _mediaCapture = null;
             var heldKeys = new List<string>(); var down = false; var dispatched = false; var modifiers = 0;
             using (_input = CancellationTokenSource.CreateLinkedTokenSource(token, _cancel.Token)) {
                 var input = _input.Token;
                 try {
-                    await Evaluate<bool>("__rnaLocalBrowser.dispatch(" + JsonConvert.SerializeObject(id) + ")");
+                    await InvokeAutomation<bool>("dispatch", id);
                     input.ThrowIfCancellationRequested(); RequireAction(); dispatch(); dispatched = true;
                     foreach (var key in request.Modifiers) { input.ThrowIfCancellationRequested(); modifiers |= key == "Alt" ? 1 : key == "Control" ? 2 : 8; heldKeys.Add(key); await Key("keyDown", key, modifiers); }
                     input.ThrowIfCancellationRequested();
                     await Mouse("mouseMoved", point.x, point.y, modifiers: modifiers);
                     var click = request.Action == "click" || request.Action == "fill" || request.Action == "select" || request.Action == "check" || request.Action == "press_key" || request.Action == "navigate" || request.Action == "drag";
                     if (click) {
-                        if (request.Point != null) await Evaluate<bool>("__rnaLocalBrowser.admit(" + JsonConvert.SerializeObject(id) + ")");
+                        if (request.Point != null) await InvokeAutomation<bool>("admit", id);
                         var button = request.Button ?? "left"; var mask = button == "right" ? 2 : button == "middle" ? 4 : 1;
                         for (var repeat = 0; repeat < (request.Action == "click" ? request.Count : 1); repeat++) {
                             input.ThrowIfCancellationRequested(); down = true; await Mouse("mousePressed", point.x, point.y, button, mask, repeat + 1, modifiers);
@@ -192,7 +248,7 @@ namespace RNAssistant.Office.WebView
                         if (request.Value.Length == 0) { heldKeys.Add("Backspace"); await Key("keyDown", "Backspace"); await Key("keyUp", "Backspace"); heldKeys.Remove("Backspace"); }
                         else await Core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonConvert.SerializeObject(new { text = request.Value }));
                     } else if (request.Action == "press_key") {
-                        await Evaluate<bool>("__rnaLocalBrowser.beforeKey(" + JsonConvert.SerializeObject(id) + ")");
+                        await InvokeAutomation<bool>("beforeKey", id);
                         var chord = request.Key.Split('+'); var key = chord[chord.Length - 1];
                         for (var i = 0; i < chord.Length - 1; i++) { modifiers |= chord[i] == "Control" ? 2 : 8; heldKeys.Add(chord[i]); await Key("keyDown", chord[i], modifiers); }
                         for (var i = 0; i < request.Count; i++) { input.ThrowIfCancellationRequested(); heldKeys.Add(key); await Key("keyDown", key, modifiers); await Key("keyUp", key, modifiers); heldKeys.Remove(key); }
@@ -206,9 +262,16 @@ namespace RNAssistant.Office.WebView
                     BrowserActionResult result = null;
                     for (var attempt = 0; attempt < 20; attempt++) {
                         await Task.Delay(100, input); RequireAction();
-                        result = await Evaluate<BrowserActionResult>("__rnaLocalBrowser.verify(" + JsonConvert.SerializeObject(id) + "," + (attempt == 19 ? "true" : "false") + ")");
-                        if (result.Effect != BrowserActionEffect.Unknown) break;
+                        var finalRead = attempt == 19 || request.Action == "click" && string.IsNullOrEmpty(request.ExpectedText);
+                        result = await InvokeAutomation<BrowserActionResult>("verify", id, finalRead, observationId);
+                        if (result.Effect != BrowserActionEffect.Unknown ||
+                            request.Action == "click" && result.Code != "browser_condition_pending") break;
                     }
+                    input.ThrowIfCancellationRequested();
+                    if (control != State.ControlRevision || !Handle.Matches(handle))
+                        throw ExternalBrowserResourceProvider.Error("The Browser binding changed during input.", "browser_effect_unknown");
+                    if (result.Effect == BrowserActionEffect.ObservedAfterInput)
+                        BindObservation(result.Observation, handle, observationId);
                     if (result.Effect == BrowserActionEffect.Unknown) BlockActions();
                     return result;
                 } catch { if (dispatched) BlockActions(); throw; }

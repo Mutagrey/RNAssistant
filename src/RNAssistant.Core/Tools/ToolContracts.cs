@@ -13,7 +13,7 @@ namespace RNAssistant.Core.Tools
     [JsonConverter(typeof(StringEnumConverter))]
     public enum ToolEffect { Read, Write, External, Unclassified }
     [JsonConverter(typeof(StringEnumConverter))]
-    public enum ToolVerification { None, Tool }
+    public enum ToolVerification { None, Tool, ObservedInput }
     [JsonConverter(typeof(StringEnumConverter))]
     public enum ToolExecutionClass { ReadOnly, ManagedMutation, OpaqueAction }
 
@@ -83,6 +83,8 @@ namespace RNAssistant.Core.Tools
             if (riskLevel < 0) throw new ArgumentOutOfRangeException(nameof(riskLevel));
             if (independentLocalRead && (effect != ToolEffect.Read || requiresConfirmation))
                 throw new ArgumentException("Only an unconfirmed read can be an independent local read.");
+            if (verification == ToolVerification.ObservedInput && (effect != ToolEffect.Write || executesCode))
+                throw new ArgumentException("Observed input requires a managed local write without code execution.");
             if (allowSequentialBatch && (executesCode || Classify(effect, verification) == ToolExecutionClass.OpaqueAction ||
                 effect == ToolEffect.Read && requiresConfirmation))
                 throw new ArgumentException("Sequential batches require local reads or verified managed mutations.");
@@ -111,7 +113,7 @@ namespace RNAssistant.Core.Tools
         private static ToolExecutionClass Classify(ToolEffect effect, ToolVerification verification)
         {
             if (effect == ToolEffect.Read) return ToolExecutionClass.ReadOnly;
-            if (effect == ToolEffect.Write && verification == ToolVerification.Tool)
+            if (effect == ToolEffect.Write && verification != ToolVerification.None)
                 return ToolExecutionClass.ManagedMutation;
             return ToolExecutionClass.OpaqueAction;
         }

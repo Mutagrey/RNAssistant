@@ -111,7 +111,7 @@ namespace RNAssistant.Office.Runtime
                 else if (ExternalBrowserToolHandler.Owns(registration.Descriptor.Id))
                 {
                     binding = ExternalBrowserToolHandler.BindingFor(registration.Descriptor.Id);
-                    handler = new ExternalBrowserToolHandler(session, externalBrowser, browserDocumentAccess);
+                    handler = new ExternalBrowserToolHandler(session, externalBrowser, browserDocumentAccess, gateway.BrowserProvider);
                 }
                 else if (string.Equals(registration.Descriptor.Id, ResourceToolCatalog.FindToolId, StringComparison.Ordinal))
                 {

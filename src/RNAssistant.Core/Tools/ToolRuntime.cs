@@ -347,7 +347,8 @@ namespace RNAssistant.Core.Tools
             var dispatched = handlerContext.MayHaveDispatched;
             var invocationCompleted = completed.InvocationCompleted && dispatched && policy.ExecutionClass == ToolExecutionClass.OpaqueAction &&
                 result.Status == ToolResultStatus.Ok;
-            if (!dispatched && (effect == ToolEffectEvidence.VerifiedChange || effect == ToolEffectEvidence.Unknown))
+            if (!dispatched && (effect == ToolEffectEvidence.VerifiedChange || effect == ToolEffectEvidence.Unknown ||
+                effect == ToolEffectEvidence.ObservedAfterInput))
             {
                 // Contradictory evidence must never certify non-dispatch.
                 return Record(context, policy.MayHaveSideEffects ? ToolExecutionOutcome.Unknown : ToolExecutionOutcome.Error,
@@ -357,9 +358,11 @@ namespace RNAssistant.Core.Tools
             }
             if (!policy.MayHaveSideEffects)
             {
-                if (result.Status == ToolResultStatus.Unknown || effect == ToolEffectEvidence.Unknown || effect == ToolEffectEvidence.VerifiedChange)
+                if (result.Status == ToolResultStatus.Unknown || effect == ToolEffectEvidence.Unknown || effect == ToolEffectEvidence.VerifiedChange ||
+                    effect == ToolEffectEvidence.ObservedAfterInput)
                     result = ToolResult.Error(result.Message, result.DataJson, result.Resources);
-                if (effect == ToolEffectEvidence.Unknown || effect == ToolEffectEvidence.VerifiedChange) effect = ToolEffectEvidence.Unreported;
+                if (effect == ToolEffectEvidence.Unknown || effect == ToolEffectEvidence.VerifiedChange ||
+                    effect == ToolEffectEvidence.ObservedAfterInput) effect = ToolEffectEvidence.Unreported;
             }
             else if (policy.ExecutionClass == ToolExecutionClass.OpaqueAction && dispatched)
             {
@@ -371,14 +374,19 @@ namespace RNAssistant.Core.Tools
             }
             else if (result.Status == ToolResultStatus.Unknown || effect == ToolEffectEvidence.Unknown ||
                 dispatched && (effect == ToolEffectEvidence.Unreported ||
-                    result.Status == ToolResultStatus.Ok && effect != ToolEffectEvidence.VerifiedNoChange && effect != ToolEffectEvidence.VerifiedChange))
+                    effect == ToolEffectEvidence.ObservedAfterInput &&
+                        (policy.Verification != ToolVerification.ObservedInput || !completed.ResourceEvidence.Any(item =>
+                            item.BrowserOrigin == BrowserObservationOrigin.AfterAction && item.View == "text")) ||
+                    result.Status == ToolResultStatus.Ok && effect != ToolEffectEvidence.VerifiedNoChange &&
+                        effect != ToolEffectEvidence.VerifiedChange && effect != ToolEffectEvidence.ObservedAfterInput))
             {
                 result = ToolResult.Unknown(result.Message, result.DataJson, result.Resources);
                 effect = ToolEffectEvidence.Unknown;
                 dispatched = true;
             }
-            if (result.Status == ToolResultStatus.Ok && policy.Verification == ToolVerification.Tool &&
-                effect != ToolEffectEvidence.VerifiedNoChange && effect != ToolEffectEvidence.VerifiedChange)
+            if (result.Status == ToolResultStatus.Ok && policy.Verification != ToolVerification.None &&
+                effect != ToolEffectEvidence.VerifiedNoChange && effect != ToolEffectEvidence.VerifiedChange &&
+                effect != ToolEffectEvidence.ObservedAfterInput)
             {
                 result = ToolResult.Error("Handler returned no required verification evidence.", Code("verification_missing"), result.Resources);
             }

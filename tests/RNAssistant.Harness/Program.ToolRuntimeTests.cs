@@ -547,6 +547,7 @@ namespace RNAssistant.Harness
                 new { Effect = ToolEffectEvidence.VerifiedNoChange, Status = ToolResultStatus.Ok, Dispatch = true, Expected = ToolExecutionOutcome.Ok },
                 new { Effect = ToolEffectEvidence.Unreported, Status = ToolResultStatus.Ok, Dispatch = true, Expected = ToolExecutionOutcome.Unknown },
                 new { Effect = ToolEffectEvidence.None, Status = ToolResultStatus.Ok, Dispatch = true, Expected = ToolExecutionOutcome.Unknown },
+                new { Effect = ToolEffectEvidence.ObservedAfterInput, Status = ToolResultStatus.Ok, Dispatch = true, Expected = ToolExecutionOutcome.Unknown },
                 new { Effect = ToolEffectEvidence.Unknown, Status = ToolResultStatus.Unknown, Dispatch = true, Expected = ToolExecutionOutcome.Unknown },
                 new { Effect = ToolEffectEvidence.VerifiedChange, Status = ToolResultStatus.Error, Dispatch = true, Expected = ToolExecutionOutcome.Error },
                 new { Effect = ToolEffectEvidence.None, Status = ToolResultStatus.Error, Dispatch = true, Expected = ToolExecutionOutcome.Error },

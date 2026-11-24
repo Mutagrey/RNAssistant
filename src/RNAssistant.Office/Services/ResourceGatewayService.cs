@@ -19,6 +19,7 @@ namespace RNAssistant.Office.Services
         { get { return _registry.All().OfType<ExcelResourceProvider>().SingleOrDefault(); } }
         internal RNAssistant.Office.Domains.Excel.IExcelPowerQueryBackend PowerQueryBackend
         { get { return PowerQueryProvider?.PowerQueryBackend; } }
+        internal ExternalBrowserResourceProvider BrowserProvider => _registry.All().OfType<ExternalBrowserResourceProvider>().SingleOrDefault();
         internal IOfficeApplicationAdapter PowerQueryAdapter { get; private set; }
         internal RNAssistant.Core.Persistence.IToolOperationResolutionStore PowerQueryOperationResolutions { get; set; }
         internal RNAssistant.Core.Services.IPowerQuerySyntaxAnalyzer PowerQuerySyntaxAnalyzer { get; set; }

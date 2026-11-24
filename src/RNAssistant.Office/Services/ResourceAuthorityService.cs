@@ -551,13 +551,13 @@ namespace RNAssistant.Office.Services
             var expected = StringArgument(arguments, "expectedRevision");
             var browser = RNAssistant.Office.Tools.ExternalBrowserToolHandler.Owns(operation)
                 ? JsonConvert.DeserializeObject<RNAssistant.Office.Tools.ExternalBrowserPrepared>(preparedStateJson) : null;
-            if (browser != null) expected = browser.Observation.Revision;
+            if (browser != null) expected = browser.Observation?.Revision;
             var lease = _journal.AcquireScope(scope, ResourceMutationDomains.IsDocumentArtifactOperation(operation));
             try
             {
                 var snapshot = _authority.CaptureMany(new[] { scope }).Get(scope);
                 if (TaskListToolCatalog.Owns(operation)) TaskListPublication.RequireCurrent(_session, snapshot, _authority.Revisions, _payloads);
-                var impacts = browser != null ? new[] { new ResourceImpact(browser.Observation.Identity, ResourceImpactRelation.Exact) }
+                var impacts = browser != null ? new[] { new ResourceImpact(browser.MutationTarget, ResourceImpactRelation.Exact) }
                     : RNAssistant.Core.Tools.PlanDocumentToolCatalog.Owns(operation)
                     ? PreparePlan(context, arguments, operation, route == null ? null : PlanResourcePrepared.Read(preparedStateJson).Command)
                     : RNAssistant.Office.Tools.MarkdownDocumentToolCatalog.Owns(operation)
@@ -739,13 +739,17 @@ namespace RNAssistant.Office.Services
             {
                 var before = snapshot.GetHead(impact.Identity);
                 var captured = readBack.FirstOrDefault(item => item.Identity.Equals(impact.Identity));
+                var browserObserved = captured?.Revision != null && outcome != ResourceEffectOutcome.UnknownAfterDispatch &&
+                    record?.ResourceEvidence.Any(item => item.BrowserOrigin == BrowserObservationOrigin.AfterAction && item.View == captured.View &&
+                        item.Payload?.Sha256 == captured.Payload?.Sha256 && item.Dependencies.Any(dependency =>
+                            dependency.Resource.Uri == captured.Revision.Uri && dependency.Resource.Revision == captured.Revision.Revision)) == true;
                 if (changed && (ConversationResourceMutationDomain.IsHistoryMutation(attempt.Operation) ||
                     outcome == ResourceEffectOutcome.VerifiedChanged && HtmlWorkspacePublication.Owns(attempt.Operation) &&
                     HtmlWorkspaceIdentity.IsMemberIdentity(impact.Identity)) &&
                     SameCapturedState((IResourceRevisionStore)authority.Store, attempt.ScopeId, before, captured)) continue;
-                var exact = changed ? captured?.Revision ?? returned.FirstOrDefault(item => item.Identity.Equals(impact.Identity)) : null;
+                var exact = changed || browserObserved ? captured?.Revision ?? returned.FirstOrDefault(item => item.Identity.Equals(impact.Identity)) : null;
                 ResourceHeadState after = before;
-                if (changed && (exact != null || captured != null && captured.Exists))
+                if (browserObserved || changed && (exact != null || captured != null && captured.Exists))
                 {
                     exact = exact ?? new ResourceRef(impact.Identity.Uri, "r_" + Guid.NewGuid().ToString("N"));
                     var revisions = (IResourceRevisionStore)authority.Store;
@@ -771,7 +775,7 @@ namespace RNAssistant.Office.Services
                 }
                 else if (changed && captured != null && !captured.Exists)
                     after = ResourceHeadState.Unavailable(impact.Identity, snapshot.Generation + 1, "verified removal");
-                else if (changed || outcome == ResourceEffectOutcome.UnknownAfterDispatch)
+                else if (changed || outcome == ResourceEffectOutcome.UnknownAfterDispatch || outcome == ResourceEffectOutcome.ObservedAfterInput)
                     after = ResourceHeadState.Unknown(impact.Identity, snapshot.Generation + 1,
                         changed ? "effect verified; this resource has no captured after-state" : "mutation:" + attempt.AttemptId);
                 if (after != before) changes.Add(new ResourceHeadChange(impact.Identity, before, after));
@@ -836,6 +840,7 @@ namespace RNAssistant.Office.Services
             if (record == null || record.Evidence == null) return ResourceEffectOutcome.UnknownAfterDispatch;
             if (record.Evidence.Effect == ToolEffectEvidence.VerifiedChange) return ResourceEffectOutcome.VerifiedChanged;
             if (record.Evidence.Effect == ToolEffectEvidence.VerifiedNoChange) return ResourceEffectOutcome.VerifiedNoChange;
+            if (record.Evidence.Effect == ToolEffectEvidence.ObservedAfterInput) return ResourceEffectOutcome.ObservedAfterInput;
             if (record.Evidence.Effect == ToolEffectEvidence.Unknown || record.Outcome == ToolExecutionOutcome.Unknown)
                 return ResourceEffectOutcome.UnknownAfterDispatch;
             return record.MayHaveDispatched ? ResourceEffectOutcome.UnknownAfterDispatch : ResourceEffectOutcome.FailedNoEffect;

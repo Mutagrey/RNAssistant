@@ -9,6 +9,9 @@ namespace RNAssistant.Core.Models
     [JsonConverter(typeof(StringEnumConverter))]
     public enum EvidenceState { Current, Superseded, Unknown, Unavailable }
 
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum BrowserObservationOrigin { ExplicitRead, AfterAction }
+
     // Immutable observation. Currentness is a projection of authority, never a stored flag.
     public sealed class ResourceEvidence
     {
@@ -29,6 +32,8 @@ namespace RNAssistant.Core.Models
         public ResourceReadMetadata ReadMetadata { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public ToolOperationObservation OperationObservation { get; private set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public BrowserObservationOrigin? BrowserOrigin { get; private set; }
 
         [JsonConstructor]
         public ResourceEvidence(string evidenceId, ResourceAuthorityScopeId scopeId,
@@ -36,7 +41,8 @@ namespace RNAssistant.Core.Models
             long authorityGeneration, PayloadRef payload = null,
             IEnumerable<ResourceDependency> dependencies = null, DateTime? observedAt = null,
             string sourceEventId = null, bool immutable = false, string contentSha256 = null,
-            ResourceReadMetadata readMetadata = null, ToolOperationObservation operationObservation = null)
+            ResourceReadMetadata readMetadata = null, ToolOperationObservation operationObservation = null,
+            BrowserObservationOrigin? browserOrigin = null)
         {
             if (string.IsNullOrWhiteSpace(evidenceId) || scopeId == null || resource == null || !resource.IsExact)
                 throw new ArgumentException("Evidence requires an id, authority scope and exact resource revision.");
@@ -60,6 +66,11 @@ namespace RNAssistant.Core.Models
                  view != operationObservation.Operation.StatusView))
                 throw new ArgumentException("An operation observation must describe its exact status resource.");
             OperationObservation = operationObservation;
+            if (browserOrigin.HasValue && (!Enum.IsDefined(typeof(BrowserObservationOrigin), browserOrigin.Value) ||
+                !immutable || readMetadata?.DescriptorAtRead?.Kind != "browser-page" ||
+                view != "text" && view != "media" || payload == null || contentSha256 != payload.Sha256))
+                throw new ArgumentException("Browser origin requires an exact native observation view.", nameof(browserOrigin));
+            BrowserOrigin = browserOrigin;
         }
     }
 

@@ -112,6 +112,14 @@ snapshot dependencies carry the native capture revision; no image ID becomes a m
 argument. Historical reads omit the live dependency. Native admission checks page,
 control, viewport, CSS size/DPR/zoom, geometry epoch, bounded layout and hit target.
 A coordinate mouse move is followed by another hit/layout check before pressing.
+Native admission reports why it refused input, including absent or ambiguous
+names, capture limits, stale observations and targets outside the viewport.
+
+A completed click with a current post-action observation and unmet or unspecified
+`expectedText` yields `ObservedAfterInput`. A mismatch reports
+`postcondition_not_met` and returns the observation for the next action in the
+same run. After possible dispatch, a missing acknowledgement or current read-back
+yields `Unknown` and blocks further input on that tab.
 
 ModelContextCompiler matches exact durable media provenance to images in the detached
 request before attaching evidence. Raw refs stay outside the model request. Workspace
@@ -182,7 +190,8 @@ is being replaced by actual native delivery, not relabeled as a completed featur
 ## Agent open / local transport — F2b, 2026-11-13
 
 `browser.open` accepts an unambiguous semantic source delivered by `core.find` in
-this exact run. Runtime reuses a live page with the same bound owner, exact source,
+this exact run. The mutation journal prepares a new attachment operation by its
+exact identity. Runtime reuses a live page with the same bound owner, exact source,
 version and current address. Concurrent calls can share the tab and session.
 `browserOpenRequested` carries the typed origin. An agent request carries its
 operation ID and exact page snapshot. A link carries the originating tab, session

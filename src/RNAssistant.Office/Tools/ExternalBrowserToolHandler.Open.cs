@@ -45,8 +45,7 @@ namespace RNAssistant.Office.Tools
             token.ThrowIfCancellationRequested();
             var operation = "browser-open-" + TextPatternEngine.Sha256(_session.Id + "\n" + context.Execution.RunId + "\n" + context.Execution.StepId + "\n" + context.Execution.Call.Id);
             return new ToolPreparationResult(RuntimeResult.Ok("The exact local source is prepared for visible Dock attachment."),
-                JsonConvert.SerializeObject(new ExternalBrowserPrepared { PreparationId = operation,
-                    Observation = new ResourceRef(ResourceUri.Create("browser", _session.Id, "open", operation), "prepared"),
+                JsonConvert.SerializeObject(new ExternalBrowserPrepared {
                     Open = new BrowserAgentOpenRequest { OwnerScope = owner, Target = selected.Target, OperationId = operation,
                         RunId = context.Execution.RunId, CallId = context.Execution.Call.Id } }));
         }

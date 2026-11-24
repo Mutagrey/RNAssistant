@@ -175,6 +175,11 @@ namespace RNAssistant.Core.Agent
                 // by policy. Equal results advise planning; run limits still apply.
             }
             var observations = (evidence ?? new ResourceEvidence[0]).Where(e => e != null).ToArray();
+            if (progress.ObservedAfterInput)
+            {
+                _unchanged.Clear();
+                _seenResults.Clear();
+            }
             if (progress.Outcome == ToolExecutionOutcome.Ok && progress.IndependentLocalRead)
                 foreach (var observed in observations.Where(item => item.OperationObservation != null))
                     ObserveOperationResolution(observed);

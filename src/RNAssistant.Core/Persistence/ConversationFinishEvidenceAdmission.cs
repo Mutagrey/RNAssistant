@@ -91,6 +91,9 @@ namespace RNAssistant.Core.Persistence
             {
                 var claim = results[index];
                 if (claim.Assessment != ConversationAssessment.Satisfied) continue;
+                if (claim.Evidence.Count > 0 && claim.Evidence.All(id => byAlias[id].Message.ExecutionProgress.ObservedAfterInput))
+                    return FinishAdmission.Reject("contradictory_assessment", "This evidence confirms completed Browser input and an observation. " +
+                        "Cite a result that verifies the requested condition, or report the observed limitation.", index);
                 var invalid = claim.Evidence.FirstOrDefault(id => byAlias[id].Message.ExecutionProgress.Outcome != ToolExecutionOutcome.Ok);
                 if (invalid != null)
                     return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "].assessment=satisfied cites " +

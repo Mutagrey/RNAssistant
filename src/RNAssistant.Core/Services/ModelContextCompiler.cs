@@ -781,8 +781,24 @@ namespace RNAssistant.Core.Services
                         (atom.ReadBody.HasVisibleBody(message) || selectedSkillReads.Contains(message.Id))))
                 .SelectMany(message => message.ResourceEvidence ?? new List<ResourceEvidence>())
                 .Where(evidence => evidence.View != "media" && _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current)
+                .Concat(DeliveredBrowserActionText(messages, authority.Resources))
                 .Concat(mediaReads).GroupBy(evidence => evidence.EvidenceId, StringComparer.Ordinal).Select(group => group.First());
             return new ModelContextSnapshot(authority, messages, receipt, delivered);
+        }
+
+        private IEnumerable<ResourceEvidence> DeliveredBrowserActionText(IEnumerable<ChatMessage> messages, ResourceAuthoritySnapshotSet authority)
+        {
+            foreach (var message in messages)
+            {
+                var browser = message.ResourceEvidence?.Where(item => item.View == "text" &&
+                    item.BrowserOrigin == BrowserObservationOrigin.AfterAction).ToArray();
+                if (browser == null || browser.Length == 0 || !ToolResultHistoryReader.TryRead(message, out var wire, out _)) continue;
+                var body = (string)(wire.Data as JObject)?["observation"]?["text"];
+                if (body == null) continue;
+                var hash = TextPatternEngine.Sha256(body);
+                foreach (var evidence in browser.Where(item => item.ContentSha256 == hash &&
+                    _reducer.Reduce(item, authority).State == EvidenceState.Current)) yield return evidence;
+            }
         }
 
         private static string ResourceObservationContent(string metadata, string text)

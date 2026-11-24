@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Contracts;
@@ -50,7 +52,10 @@ namespace RNAssistant.Harness
                 BeforeDispatch?.Invoke(); beforeDispatch(); Dispatches++; AfterDispatch?.Invoke();
                 if (navigation && Effect == BrowserActionEffect.VerifiedChange)
                     Target = new BrowserPageHandle(target.ChatId, target.SessionId, target.DocumentGeneration + 1);
-                return Task.FromResult(new BrowserActionResult { Effect = Effect, Code = "browser_verified", NavigationTarget = navigation ? Target : null });
+                var observed = Effect == BrowserActionEffect.ObservedAfterInput;
+                return Task.FromResult(new BrowserActionResult { Effect = Effect,
+                    Code = observed ? "postcondition_not_met" : "browser_verified", NavigationTarget = navigation ? Target : null,
+                    Observation = observed ? ReadAsync(Target, token).GetAwaiter().GetResult() : null });
             }
         }
 
@@ -111,6 +116,36 @@ namespace RNAssistant.Harness
                 AssertEqual(0, journal.Unresolved().Count, "terminal closes the attempt");
                 source.BeforeDispatch = null; source.AfterDispatch = null;
                 read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
+                source.Effect = BrowserActionEffect.ObservedAfterInput;
+                var missed = execute(ExternalBrowserToolHandler.Click,
+                    new { target = args.target, name = "Save", expectedText = "Saved" }, read.ResourceEvidence);
+                AssertEqual(ToolExecutionOutcome.Error, missed.Outcome, "unmet postcondition is an error");
+                AssertEqual(ResourceEffectOutcome.ObservedAfterInput, missed.ResourceEffect.Outcome, "the mutation journal preserves the observed input");
+                AssertEqual(BrowserActionEffect.ObservedAfterInput, presented.Value, "presentation reports completed input");
+                AssertContains(missed.Result.DataJson, "postcondition_not_met", "the result explains the failed condition");
+                AssertContains(missed.Result.DataJson, "Local form", "the result includes the observed page");
+                var acceptedClick = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
+                    Id = missed.Context.Call.Id, Name = ExternalBrowserToolHandler.Click,
+                    Arguments = JsonConvert.DeserializeObject<Dictionary<string, object>>(missed.Context.Call.ArgumentsJson) }, "Click.", "Click Save.", null,
+                    ToolResultRoles.User, FixtureCallOrigin(missed.Context.StepId));
+                var materialized = new ToolResultMaterialization(missed.Result,
+                    resourceEvidence: missed.ResourceEvidence, resourceEffect: missed.ResourceEffect);
+                var terminal = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
+                    ToolId = ExternalBrowserToolHandler.Click, ToolCallId = missed.Context.Call.Id }, materialized, int.MaxValue, ToolResultRoles.User);
+                acceptedClick.RunId = terminal.RunId = missed.Context.RunId;
+                session.Messages.Add(terminal);
+                var scope = missed.ResourceEvidence.Single().ScopeId;
+                var authority = new ModelAuthoritySnapshot(executor.ResourceAuthority.CaptureMany(new[] { scope }),
+                    "browser-fixture", new SkillCatalogSnapshot(null), null, 1);
+                var request = new ModelContextCompiler(executor.Payloads, projection: ModelToolResultProjection.Instance)
+                    .Compile(authority, new ChatMessage[0], new[] { acceptedClick, terminal }, null, new ToolCatalogEntry[0], new AppSettings(), 6000);
+                AssertTrue(request.DeliveredObservations.Any(item => item.EvidenceId == missed.ResourceEvidence.Single().EvidenceId),
+                    "the error result carries the current Browser observation into the next model request");
+                source.Effect = BrowserActionEffect.VerifiedChange;
+                var continued = execute(ExternalBrowserToolHandler.Fill, args, request.DeliveredObservations);
+                AssertEqual(ToolExecutionOutcome.Ok, continued.Outcome, continued.Message);
+                AssertTrue(!source.Blocked, "observed mismatch leaves the tab available");
+                read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,
                     new { target = args.target, locator = "https://example.com/" }, read.ResourceEvidence).Outcome, "network address is rejected before native preparation");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,
@@ -129,7 +164,7 @@ namespace RNAssistant.Harness
                 execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Fill, args, read.ResourceEvidence).Outcome,
                     "older delivered read cannot replace the current exact native observation");
-                AssertEqual(3, source.Dispatches, "stale observation causes no additional effect");
+                AssertEqual(5, source.Dispatches, "stale observation causes no additional effect");
                 read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 source.AfterDispatch = () => { throw new TimeoutException("Simulated channel loss after dispatch."); };
                 var unknown = execute(ExternalBrowserToolHandler.Click, new { target = args.target, name = "Save", expectedText = "Saved" }, read.ResourceEvidence);

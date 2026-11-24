@@ -22,6 +22,9 @@ namespace RNAssistant.Office.Tools
         public ResourceRef Observation { get; set; }
         public string PreparationId { get; set; }
         public BrowserAgentOpenRequest Open { get; set; }
+
+        internal ResourceIdentity MutationTarget => Observation?.Identity ??
+            new ResourceIdentity(ResourceUri.Create("browser", Open.OwnerScope.ChatId, "open", Open.OperationId));
     }
 
     // Semantic admission and existing runtime evidence; native Page owns element bindings/effects.
@@ -29,14 +32,15 @@ namespace RNAssistant.Office.Tools
     {
         internal const string Open = "browser.open", Fill = "browser.fill", Click = "browser.click", Navigate = "browser.navigate", Drag = "browser.drag", Hover = "browser.hover", Scroll = "browser.scroll", PressKey = "browser.press_key", Select = "browser.select", Check = "browser.check";
         internal static bool Owns(string id) { return id == Open || id == Fill || id == Click || id == Navigate || id == Drag || id == Hover || id == Scroll || id == PressKey || id == Select || id == Check; }
-        internal static ToolBinding BindingFor(string id) { return new ToolBinding(id + ".v5"); }
+        internal static ToolBinding BindingFor(string id) { return new ToolBinding(id + (id == Click ? ".v6" : ".v5")); }
         private readonly ChatSession _session;
         private readonly Func<IBrowserReadSource> _source;
         private readonly Func<ChatSession, IDisposable> _documentAccess;
+        private readonly ExternalBrowserResourceProvider _provider;
 
         internal ExternalBrowserToolHandler(ChatSession session, Func<IBrowserReadSource> source,
-            Func<ChatSession, IDisposable> documentAccess)
-        { _session = session; _source = source; _documentAccess = documentAccess; }
+            Func<ChatSession, IDisposable> documentAccess, ExternalBrowserResourceProvider provider = null)
+        { _session = session; _source = source; _documentAccess = documentAccess; _provider = provider; }
 
         internal static IEnumerable<ToolCatalogEntry> Catalog()
         {
@@ -58,7 +62,7 @@ namespace RNAssistant.Office.Tools
                 }
                 if (id == Click) { AddPointerSchema(properties); AddCoordinateSchema(properties); }
                 var schema = JsonConvert.SerializeObject(new { type = "object", properties,
-                    required = id == Navigate ? new[] { "target" } : id == Click ? new[] { "target", value } : new[] { "target", "name", value }, additionalProperties = false });
+                    required = id == Fill ? new[] { "target", "name", value } : new[] { "target" }, additionalProperties = false });
                 if (id == Navigate) {
                     var shape = JObject.Parse(schema);
                     shape["anyOf"] = new JArray(new JObject { ["required"] = new JArray("locator") }, new JObject { ["required"] = new JArray("linkName") });
@@ -67,12 +71,13 @@ namespace RNAssistant.Office.Tools
                 var descriptor = new ToolDescriptor(id,
                     id == Navigate ? "Navigate an existing owned Browser page to a discovered local locator or observed local link. Supply exactly one of locator/linkName. Requires a fresh delivered core.read first. " +
                     "Requires qualified native execution and verifies committed local navigation; read the new page before further actions. Manual control blocks navigation; unknown effects must not be retried. Does not open a new tab." :
-                    "On a qualified owned local HTML/plugin page, requires a fresh core.read delivered to this conversation before each action. " +
+                    "Requires a fresh delivered observation of the owned local page. " +
                     (id == Fill ? "Fill one visible textbox with the exact observed name; verify its value internally. " :
-                    "Click one visible in-page button; expectedText must newly appear as a unique semantic entry within one second. For links use browser.navigate with linkName. ") +
+                    "Click a visible observed element. Optional expectedText checks new semantic text after input. A completed click can return a fresh observation for the next action. For links use browser.navigate with linkName. ") +
                     "Rejects stale, ambiguous, disabled, sensitive, user-edited or incompletely observed targets. A changed document or missing read-back is unknown and must not be retried.", schema);
                 yield return ControllerToolCatalogEntry.CreateTypedProjection(descriptor,
-                    new ToolPolicy(ToolEffect.Write, ToolVerification.Tool, true, false, new[] { "agent" }, 1, manualVerificationAfterUnknown: true),
+                    new ToolPolicy(ToolEffect.Write, id == Click ? ToolVerification.ObservedInput : ToolVerification.Tool,
+                        true, false, new[] { "agent" }, 1, manualVerificationAfterUnknown: true),
                     BindingFor(id), scope: "session", mutatesLocalState: true);
             }
         }
@@ -103,6 +108,11 @@ namespace RNAssistant.Office.Tools
                         evidence.Payload.Sha256 == evidence.ContentSha256 && (coordinate || evidence.Coverage?.Start == 0) &&
                         (!coordinate || _session.Messages.Any(message => message.Role != "assistant" && message.ToolName == "core.read" && message.RunId == context.Execution.RunId &&
                             (message.ResourceEvidence ?? new List<ResourceEvidence>()).Any(item => item.EvidenceId == evidence.EvidenceId))) &&
+                        (evidence.BrowserOrigin != BrowserObservationOrigin.AfterAction ||
+                            _session.Messages.Any(message => message.Role != "assistant" && message.ToolName == Click &&
+                                message.RunId == context.Execution.RunId &&
+                                message.ResourceEvidence?.Any(item => item.EvidenceId == evidence.EvidenceId &&
+                                    item.BrowserOrigin == BrowserObservationOrigin.AfterAction) == true)) &&
                         evidence.ReadMetadata?.RepresentationComplete == true &&
                         evidence.ReadMetadata.RequestedCoverage?.Kind == ResourceCoverageKinds.Whole)
                         .SelectMany(evidence => evidence.Dependencies).LastOrDefault(dependency =>
@@ -169,21 +179,21 @@ namespace RNAssistant.Office.Tools
                     if (source != _source() || after.ChatId != prepared.Target.ChatId || after.SessionId != prepared.Target.SessionId ||
                         !source.TargetsFor(_session.Id).Any(after.Matches)) throw Error("The browser owner changed after dispatch.", "browser_effect_unknown");
                     using (_documentAccess?.Invoke(_session)) { } // User/host changes outside our gate must also fail closed.
-                    var verified = native.Effect == BrowserActionEffect.VerifiedChange || native.Effect == BrowserActionEffect.VerifiedNoChange;
-                    var data = Code(ExternalBrowserPolicy.SafeActionCode(native.Code));
-                    var result = verified ? RuntimeResult.Ok("The browser action passed its read-back check. Read the page again before another action.", data)
-                        : native.Effect == BrowserActionEffect.Rejected ? RuntimeResult.Error(native.Code == "browser_user_control"
-                            ? "The user controls this page. Wait for explicit Resume agent; do not retry browser actions."
-                            : "The element changed or is not actionable. Read the page again; no effect occurred.", data)
-                        : RuntimeResult.Unknown("The browser effect is unknown. Inspect the page; do not repeat the action. Further mutations require manually closing and reopening the page.", data);
-                    var effect = native.Effect == BrowserActionEffect.VerifiedChange ? ToolEffectEvidence.VerifiedChange
-                        : native.Effect == BrowserActionEffect.Unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.VerifiedNoChange;
-                    completed = new ToolHandlerResult(result, effect);
+                    if (native.Effect == BrowserActionEffect.ObservedAfterInput)
+                        completed = ObserveCompletedClick(native, after);
+                    else
+                        completed = StandardResult(native);
                 }
                 catch (Exception error)
                 {
                     if (context.MayHaveDispatched) source?.BlockActions(prepared?.Target);
-                    try { context.CompleteFailure(error); }
+                    try
+                    {
+                        if (!context.MayHaveDispatched && error is ResourceRequestException refusal)
+                            return context.Complete(new ToolHandlerResult(RuntimeResult.Error(refusal.Message, Code(refusal.ErrorCode)),
+                                ToolEffectEvidence.None));
+                        context.CompleteFailure(error);
+                    }
                     finally { source?.PresentResult(prepared?.Target, prepared?.PreparationId,
                         context.MayHaveDispatched ? BrowserActionEffect.Unknown : BrowserActionEffect.Rejected); }
                     throw;
@@ -192,7 +202,9 @@ namespace RNAssistant.Office.Tools
                 try
                 {
                     var terminal = context.Complete(completed);
-                    source.PresentResult(prepared.Target, prepared.PreparationId, visualEffect);
+                    if (terminal.Effect == ToolEffectEvidence.Unknown) source.BlockActions(prepared.Target);
+                    source.PresentResult(prepared.Target, prepared.PreparationId,
+                        terminal.Effect == ToolEffectEvidence.Unknown ? BrowserActionEffect.Unknown : visualEffect);
                     return terminal;
                 }
                 catch
@@ -204,6 +216,44 @@ namespace RNAssistant.Office.Tools
             }
         }
 
+        private ToolHandlerResult ObserveCompletedClick(BrowserActionResult native, BrowserPageHandle target)
+        {
+            if (native.Observation == null || _provider == null)
+                throw Error("The completed click has no current page observation.", "browser_effect_unknown");
+            var read = _provider.PublishAfterAction(_session, target, native.Observation);
+            var evidence = _provider.BrowserEvidence(_session, read.Result, BrowserObservationOrigin.AfterAction);
+            var observation = ResourceReadProjection.From(read.Result, target.Target, "Browser", "browser");
+            var data = JsonConvert.SerializeObject(new ObservedClick { Code = ExternalBrowserPolicy.SafeActionCode(native.Code),
+                Observation = observation });
+            var result = native.Code == "postcondition_not_met"
+                ? RuntimeResult.Error("Browser input completed. The expected text did not appear. Use the observation to reassess.", data, read.ResourceRefs)
+                : RuntimeResult.Ok("Browser input completed and the resulting page state was observed.", data, read.ResourceRefs);
+            var dependency = evidence.Dependencies.Single(item => item.Kind == "immutable-snapshot" && item.View == "text");
+            var live = new ResourceMutationReadBack(dependency.Resource.Identity, true, "text",
+                evidence.ContentSha256, evidence.Payload, evidence.Coverage, revision: dependency.Resource);
+            return new ToolHandlerResult(result, ToolEffectEvidence.ObservedAfterInput,
+                resourceEvidence: new[] { evidence }, resourceReadBack: new[] { live });
+        }
+
+        private static ToolHandlerResult StandardResult(BrowserActionResult native)
+        {
+            var verified = native.Effect == BrowserActionEffect.VerifiedChange || native.Effect == BrowserActionEffect.VerifiedNoChange;
+            var data = Code(ExternalBrowserPolicy.SafeActionCode(native.Code));
+            var result = verified ? RuntimeResult.Ok("The browser action passed its read-back check. Read the page again before another action.", data)
+                : native.Effect == BrowserActionEffect.Rejected ? RuntimeResult.Error(native.Code == "browser_user_control"
+                    ? "The user controls this page. Wait for explicit Resume agent; do not retry browser actions."
+                    : "The element changed or is not actionable. Read the page again; no effect occurred.", data)
+                : RuntimeResult.Unknown("The browser effect is unknown. Inspect the page; do not repeat the action. Further mutations require manually closing and reopening the page.", data);
+            var effect = native.Effect == BrowserActionEffect.VerifiedChange ? ToolEffectEvidence.VerifiedChange
+                : native.Effect == BrowserActionEffect.Unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.VerifiedNoChange;
+            return new ToolHandlerResult(result, effect);
+        }
+
+        private sealed class ObservedClick
+        {
+            [JsonProperty("code")] public string Code { get; set; }
+            [JsonProperty("observation")] public ResourceReadProjection Observation { get; set; }
+        }
         private sealed class Failure { [JsonProperty("code")] public string Code { get; set; } }
         private static string Code(string value) { return JsonConvert.SerializeObject(new Failure { Code = value }); }
         private static ResourceRequestException Error(string message, string code) { return ExternalBrowserResourceProvider.Error(message, code); }

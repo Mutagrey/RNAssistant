@@ -359,12 +359,13 @@ namespace RNAssistant.Application.Contracts
     }
 
     [JsonConverter(typeof(StringEnumConverter))]
-    public enum BrowserActionEffect { Rejected, VerifiedNoChange, VerifiedChange, Unknown }
+    public enum BrowserActionEffect { Rejected, VerifiedNoChange, VerifiedChange, Unknown, ObservedAfterInput }
 
     public sealed class BrowserActionResult
     {
         [JsonProperty("effect", Required = Required.Always)] public BrowserActionEffect Effect { get; set; }
         [JsonProperty("code", Required = Required.Always)] public string Code { get; set; }
+        [JsonProperty("observation", NullValueHandling = NullValueHandling.Ignore)] public BrowserObservation Observation { get; set; }
         // Native evidence only: navigation intentionally advances the document binding.
         [JsonIgnore] public BrowserPageHandle NavigationTarget { get; set; }
     }

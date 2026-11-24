@@ -287,7 +287,8 @@ namespace RNAssistant.Core.Models
         FailedNoEffect,
         UnknownAfterDispatch,
         ExternalDriftObserved,
-        Restored
+        Restored,
+        ObservedAfterInput
     }
 
     [JsonConverter(typeof(StringEnumConverter))]

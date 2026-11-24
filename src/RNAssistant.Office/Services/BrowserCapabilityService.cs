@@ -36,7 +36,7 @@ namespace RNAssistant.Office.Services
                 MutationObserver = new ResourceMutationAuthorityObserver(authority, mutations, session, payloads, origin: origin),
                 ModelProjection = ModelToolResultProjection.Instance,
                 Tools = ExternalBrowserToolHandler.Catalog().Select(entry => new WorkspaceToolContribution { Entry = entry,
-                    Handler = new ExternalBrowserToolHandler(session, _source, null) }).ToArray(),
+                    Handler = new ExternalBrowserToolHandler(session, _source, null, gateway.BrowserProvider) }).ToArray(),
                 ResourceFind = new ScopedBrowserRead(new ResourceFindToolHandler(gateway, session), true),
                 ResourceRead = new ScopedBrowserRead(new ResourceReadToolHandler(gateway, session, captureMedia, settings), false),
                 ResourceSearch = new ScopedBrowserRead(new ResourceSearchToolHandler(gateway, session, new ResourceSearchObservation()), false)
