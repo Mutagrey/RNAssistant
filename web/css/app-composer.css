@@ -67,24 +67,15 @@
 }
 
 .composer-reply-copy {
-  flex: 1 1 180px;
+  flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.composer-reply-copy strong {
-  display: block;
   color: var(--composer-text);
   font-size: 13px;
 }
 
-.composer-reply-copy span {
-  display: block;
-  color: var(--composer-muted);
-  font-size: 12px;
-}
-
 .composer-reply-prompt > button { flex-shrink: 0; }
+.composer-reply-prompt[hidden] { display: none; }
 
 .composer-edit-bar {
   display: flex;

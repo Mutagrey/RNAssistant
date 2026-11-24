@@ -116,17 +116,26 @@ const root = path.resolve(__dirname, '../..');
       const own = RNAssistantConversationPanel.find(chatPairTarget).node('inboxStatus');
       return [own.textContent,getComputedStyle(own).display!=='none',RNAssistantConversationPanel.office('preview-chat').error];
     }), ['Ошибка только этого чата',true,''], 'errors are visible and stay in the addressed view');
-    // Workspace uses the same composer, including receipt-based draft clearing.
-    await page.evaluate(async () => {
+    // The reopened view still receives the draft change from its exact in-flight send.
+    await page.evaluate(() => {
       const p = RNAssistantConversationPanel.find(chatPairTarget);
-      await p.composer.dispatch('submit');
-      window.workspaceRead = p.snapshot(); window.cancelCalls = [];
+      window.cancelCalls = [];
       const original = send; window.originalChatPairSend = original;
-      window.send = function(type,payload,progress) { if (/cancel|stop/i.test(type)) cancelCalls.push(type); return original(type,payload,progress); };
-      RNAssistantDockWorkspace.close(RNAssistantConversationPanel.key(chatPairTarget));
+      window.send = function(type,payload,progress) {
+        if (/cancel|stop/i.test(type)) cancelCalls.push(type);
+        if (type === 'submitProjectChat' && payload.sessionId === chatPairTarget.sessionId)
+          return new Promise(resolve => { window.releaseWorkspaceSubmit = () => resolve(original(type,payload,progress)); });
+        return original(type,payload,progress);
+      };
+      window.workspaceSubmitting = p.composer.dispatch('submit');
     });
+    await page.waitForFunction(() => !!window.releaseWorkspaceSubmit);
+    await page.evaluate(() => RNAssistantDockWorkspace.close(RNAssistantConversationPanel.key(chatPairTarget)));
     await page.waitForFunction(() => !RNAssistantConversationPanel.find(chatPairTarget));
     await page.evaluate(() => RNAssistantConversationPanel.open(chatPairTarget));
+    await page.waitForFunction(() => !RNAssistantConversationPanel.find(chatPairTarget).loading);
+    assert.equal(await page.evaluate(() => RNAssistantConversationPanel.find(chatPairTarget).node('chatInput').value), 'Рабочий проект');
+    await page.evaluate(() => { releaseWorkspaceSubmit(); return workspaceSubmitting; });
     await page.waitForFunction(() => {
       const p = RNAssistantConversationPanel.find(chatPairTarget);
       return p && !p.loading && p.snapshot().state.status === 'completed';
@@ -134,7 +143,7 @@ const root = path.resolve(__dirname, '../..');
     assert.deepEqual(await page.evaluate(() => {
       const p = RNAssistantConversationPanel.find(chatPairTarget);
       return [p.node('chatInput').value, p.snapshot().messages.filter(m=>m.Role==='user').at(-1).Content, cancelCalls];
-    }), ['', 'Рабочий проект', []], 'closing an admitted run releases only its UI');
+    }), ['', 'Рабочий проект', []], 'a receipt clears the submitted draft in the reopened view');
     await page.evaluate(async () => {
       window.send = originalChatPairSend;
       const snapshot = await send('getPluginChat',{pluginId:'data-templates'});
@@ -159,6 +168,44 @@ const root = path.resolve(__dirname, '../..');
     assert.equal(await page.evaluate(() => !!RNAssistantConversationPanel.office('preview-chat').composer.edit({source:'office',sessionId:'preview-chat'})),true);
     await page.evaluate(() => RNAssistantConversationPanel.office('preview-chat').composer.dispatch('cancelEdit'));
     assert.equal(await page.evaluate(() => RNAssistantConversationPanel.office('preview-chat').node('chatInput').value),'Черновик вне редактора');
+    await page.evaluate(() => {
+      const p = RNAssistantConversationPanel.office('preview-chat'), original = send;
+      const input = p.node('chatInput');
+      input.value = ''; input.dispatchEvent(new Event('input'));
+      const message = p.snapshot().messages.find(m => m.Role === 'user');
+      p.composer.dispatch('messageAction', {name:'edit', message, index:0});
+      p.node('clearInputButton').click();
+      p.restoreDraft();
+      if (p.composer.edit(p.target).text !== '' || !p.node('sendButton').disabled) throw Error('Cleared edit returned');
+      input.value = 'Отредактировано'; input.dispatchEvent(new Event('input'));
+      window.officeEdit = { p, original, attempt: 0 };
+      window.send = function(type, payload, onProgress) {
+        if (type !== 'editMessage') return original(type, payload, onProgress);
+        if (++officeEdit.attempt === 1) return Promise.reject(new Error('Запись отклонена'));
+        officeEdit.receipt = (chatId, editedMessageId) => applyOfficeChatProgress({ chatId, editedMessageId }, { type, onProgress }, 'edit');
+        const request = new Promise(resolve => { officeEdit.finish = resolve; });
+        request.requestId = 'edit';
+        return request;
+      };
+      return p.composer.dispatch('submit');
+    });
+    assert.deepEqual(await page.evaluate(() => [officeEdit.p.node('chatInput').value, officeEdit.p.node('chatInput').readOnly]),
+      ['Отредактировано', false], 'a rejection keeps editable text');
+    const editDelivery = await page.evaluate(async () => {
+      const { p } = officeEdit, messageId = p.composer.edit(p.target).messageId;
+      const request = p.composer.dispatch('submit');
+      officeEdit.receipt('preview-summary', messageId);
+      officeEdit.receipt('preview-chat', 'other-message');
+      const beforeReceipt = p.node('chatInput').value;
+      officeEdit.receipt('preview-chat', messageId);
+      const beforeModel = p.node('chatInput').value;
+      const input = p.node('chatInput'); input.value = 'Черновик вне редактора'; input.dispatchEvent(new Event('input'));
+      officeEdit.finish(await officeEdit.original('getChatState', { chatId: 'preview-chat' }));
+      await request; window.send = officeEdit.original;
+      return [beforeReceipt, beforeModel, input.value];
+    });
+    assert.deepEqual(editDelivery, ['Отредактировано', '', 'Черновик вне редактора'],
+      'only the addressed receipt clears the edit before model completion and preserves later typing');
     await page.evaluate(() => {
       const current = RNAssistantConversationPanel.office('preview-summary');
       RNAssistantConversationPanel.open(current.target);

@@ -151,6 +151,9 @@ namespace RNAssistant.Office.Contracts
         [JsonProperty("inputReceipt", NullValueHandling = NullValueHandling.Ignore)]
         public WorkspaceInputReceipt InputReceipt { get; set; }
 
+        [JsonProperty("editedMessageId", NullValueHandling = NullValueHandling.Ignore)]
+        public string EditedMessageId { get; set; }
+
         [JsonProperty("cursor", NullValueHandling = NullValueHandling.Ignore)]
         public string Cursor { get; set; }
 
@@ -804,6 +807,9 @@ namespace RNAssistant.Office.Contracts
 
         [JsonProperty("runViewState", NullValueHandling = NullValueHandling.Ignore)]
         public RunViewState RunViewState { get; set; }
+
+        [JsonProperty("userInput", NullValueHandling = NullValueHandling.Ignore)]
+        public PendingUserQuestions UserInput { get; set; }
 
         [JsonProperty("modelProgress", NullValueHandling = NullValueHandling.Ignore)]
         public ConversationModelProgress ModelProgress { get; set; }

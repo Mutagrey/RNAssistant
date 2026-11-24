@@ -196,7 +196,10 @@
     function state() { return field(snapshot(), "state") || {}; }
     function draft() { return readWorkspaceDraft(target); }
     function writeDraft(text) { return updateWorkspaceDraft(target, { text: text }); }
-    function captureDraft() { return composer.captureDraft(target, writeDraft); }
+    function captureDraft(changed) { return composer.captureDraft(target, function (text) {
+      var saved = draft();
+      return !changed && text === (saved ? saved.text : "") ? saved : writeDraft(text);
+    }); }
     function edit() { return composer.edit(target); }
     function running() { return runStatus(state()) === "running"; }
     function pluginBusy() { return window.RNAssistantPlugins && RNAssistantPlugins.isChatBusy(target); }
@@ -267,12 +270,19 @@
       component.controls(); observer.select(snapshot(), true);
       try { var response = await snapshotSource(target).read(action); if (component.isCurrent()) { accept(response); component.notice(""); } return true; }
       catch (error) { component.notice(error); if (reportFailure) throw error; return false; }
-      finally { release(); observer.select(snapshot(), pending()); component.render(); }
+      finally {
+        release();
+        if (component.isCurrent()) { observer.select(snapshot(), pending()); component.render(); }
+        else {
+          var mounted = RNAssistantConversationPanel.find(target);
+          if (mounted) mounted.controls();
+        }
+      }
     }
     async function submit(answers, requestId) {
       if (pending() || readOnly(snapshot()) || component.loading || component.loadError || !answers && draft() && draft().pendingVisualAnnotation) return;
       var editing = answers ? null : edit(), saved = answers ? null : captureDraft(), text = answers ? "" : node("chatInput").value.trim();
-      if (!answers && (sendBlocked() || !text && !(saved && saved.attachments.length))) return;
+      if (!answers && (sendBlocked() || !text && (editing || !(saved && saved.attachments.length)))) return;
       var input = answers ? { sessionId: target.sessionId, requestId: requestId, answers: answers } : prepareWorkspaceInput(target, text, {
         Mode: running() ? field(state(), "mode") : saved && saved.mode || "agent",
         ReasoningEnabled: running() ? !!field(field(state(), "modelConfiguration"), "reasoningEnabled") :
@@ -286,7 +296,9 @@
           acknowledgeWorkspaceInput(target, input);
           if (component.isCurrent() && edit() === editing) composer.cancelEdit(target);
         } else {
-          var before = draft(); acceptWorkspaceInput(target, input, text, saved && saved.version); component.acceptDraft(before, draft());
+          var before = draft(); acceptWorkspaceInput(target, input, text, saved && saved.version);
+          var mounted = RNAssistantConversationPanel.find(target);
+          if (mounted) mounted.acceptDraft(before, draft());
         }
       }, input.Enqueue);
       if (editing) editing.busy = true;
@@ -294,9 +306,8 @@
         return gate.submit(function () { return answers ? Promise.resolve() : RNAssistantChatDrafts.flushWorkspace(target); },
           function (acceptReceipt) { return send("submitProjectChat", { workspaceId: target.workspaceId, sessionId: target.sessionId, input: input },
             function (progress) {
-              if (progress.workspaceId === target.workspaceId && progress.sessionId === target.sessionId) {
-                acceptReceipt(progress.inputReceipt); observer.acceptProgress(progress);
-              }
+              if (progress.workspaceId === target.workspaceId && progress.sessionId === target.sessionId)
+                acceptReceipt(progress.inputReceipt);
             }); }, function (value) { return value.inputReceipt; });
       }, !!answers);
       if (editing) editing.busy = false; component.render();
@@ -420,7 +431,7 @@
         return input && { runId: field(input, "runId"), data: field(input, "questionSet") };
       },
       presentation: function () { return { running: running(), canceling: cancelling, readOnly: readOnly(snapshot()), sendBlocked: sendBlocked(),
-        awaitingReply: runStatus(state()) === "awaiting_user", awaitingApproval: !!snapshot().pendingId, queue: runningMessageDelivery() === "Queue" }; },
+        awaitingApproval: !!snapshot().pendingId, queue: runningMessageDelivery() === "Queue" }; },
       attachFiles: async function (files) {
         if (!files.length || pending() || edit() || readOnly(snapshot()) || component.loading || window.state.bridgeUnavailable) return;
         uploading = true; component.controls();

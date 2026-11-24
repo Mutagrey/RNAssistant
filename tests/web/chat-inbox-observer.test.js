@@ -34,6 +34,18 @@ const {spawn} = require('node:child_process'), {chromium} = require('playwright'
     });
     assert.deepEqual(await page.evaluate(() => [chatInbox('preview-chat').phase, inboxHistory.length]), ['executing', 0],
       'phase-only polling does not reload history');
+    const repaintCount = await page.evaluate(async () => {
+      const render = window.renderMessages;
+      let paints = 0;
+      window.renderMessages = function (...args) {
+        if (args[1] === inboxA) paints++;
+        return render.apply(this, args);
+      };
+      try { for (let i = 0; i < 10; i++) await inboxA.pollInbox(); }
+      finally { window.renderMessages = render; }
+      return paints;
+    });
+    assert.equal(repaintCount, 0, 'identical inbox replies skip the transcript render');
     await page.evaluate(async () => {
       const remote = {Id: 'remote-input', OperationId: 'remote-operation', Revision: 1, Status: 'Pending', Text: 'Из другого окна'};
       applyChatInbox({...inboxReply, revision: 2, items: [remote]}, true);

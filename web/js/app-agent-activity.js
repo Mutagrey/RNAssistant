@@ -35,51 +35,6 @@ function renderActivityNode(activity, nested, current, context) {
   return node;
 }
 
-function appendQuestionCards(node, activity, context) {
-  if (String(activityToolId(activity) || "") !== "core.ask" || activityStatus(activity) !== "waiting") return;
-  var presentation = context && context.presentation;
-  if (context && Number.isInteger(context.index) && presentation && (presentation.data.messages || []).slice(context.index - (presentation.data.start || presentation.data.messageStartIndex || 0) + 1).some(function (message) {
-    return !messageProtocolMessage(message) && String(messageRole(message) || "").toLowerCase() === "user";
-  })) return;
-  var slot = document.createElement("div");
-  slot.className = "agent-question-slot";
-  slot.setAttribute("aria-live", "polite");
-  node.appendChild(slot);
-  slot.textContent = "Загрузка вопросов…";
-  if (typeof appendToolResultPreview !== "function") {
-    slot.textContent = "Не удалось загрузить вопросы. Обновите чат.";
-    return;
-  }
-  slot.textContent = "";
-  var loading = appendToolResultPreview(slot, activity, context, null, function (target, response) {
-    target.textContent = "";
-    if (!response.questions) {
-      target.textContent = response.questionsUnavailableReason || "Сохранённые вопросы недоступны.";
-      var retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "agent-action-button secondary";
-      retry.textContent = "Повторить загрузку";
-      retry.addEventListener("click", function () {
-        slot.remove();
-        if (!context || !context.terminal) appendQuestionCards(node, activity, context);
-      });
-      target.appendChild(retry);
-      return;
-    }
-    renderQuestionCards(target, response.questions, response, presentation);
-  });
-  if (!loading) slot.textContent = "Не удалось определить источник вопросов. Обновите чат.";
-}
-
-function renderQuestionCards(node, data, source, presentation) {
-  window.RNAssistantQuestions.render(node, data, {
-    scope: JSON.stringify(presentation.target), runId: source.runId,
-    submit: function (answers, requestId) {
-      return presentation.isCurrent() ? presentation.invoke("answerQuestions", { answers: answers, requestId: requestId }) : false;
-    }
-  });
-}
-
 function renderActivityRow(activity, current, expandable, context) {
   var row = document.createElement(expandable ? "summary" : "div");
   var status = activityStatus(activity);

@@ -29,6 +29,7 @@ function mergeOfficeChatSnapshot(current, response, options) {
   }
   next.activeRunViewState = window.RNAssistantRunViewState.normalize(
     response.runViewState !== undefined ? response.runViewState : response.RunViewState);
+  next.userInput = response.userInput || null;
   if (response.activeChatModel !== undefined || response.ActiveChatModel !== undefined)
     next.activeChatModel = response.activeChatModel || response.ActiveChatModel || "";
   if (response.activeChatMode !== undefined || response.ActiveChatMode !== undefined)

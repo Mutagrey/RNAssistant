@@ -310,11 +310,13 @@ namespace RNAssistant.Office
             Action<string, string, ChatActivity> progress = null,
             Action<ChatStateResponse> chatStateChanged = null,
             CancellationToken cancellationToken = default(CancellationToken),
-            string runId = null)
+            string runId = null,
+            Action<string, string> messageEdited = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             LastChatText = text;
             LastChatId = chatId;
+            messageEdited?.Invoke(chatId, id);
             if (progress != null)
             {
                 progress("thinking", "Testing edit progress", new ChatActivity { Kind = "notice", Title = "Testing edit progress", Status = "running" });

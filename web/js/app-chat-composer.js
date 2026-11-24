@@ -221,7 +221,7 @@
         }
       });
       listen(nodes.stop, "click", function () { dispatch("stop"); });
-      listen(nodes.clear, "click", function () { dispatch("clear"); });
+      listen(nodes.clear, "click", function () { nodes.input.value = ""; inputChanged(true); nodes.input.focus(); });
       listen(nodes.cancelEdit, "click", function () { dispatch("cancelEdit"); });
     }
     return { register: function (name, adapter) { sources[name] = adapter; },
@@ -351,8 +351,7 @@ function renderComposerPresentation(view, node) {
   $("focusReplyButton").disabled = !!view.inputReadOnly;
   send.classList.remove("hidden");
   send.title = view.preparing ? "Подготовка вложения" : view.editing ? "Отправить заново" :
-    view.running ? (view.queue ? "В очередь" : "Уточнить текущую задачу") :
-    view.awaitingReply ? "Отправить ответ" : "Отправить";
+    view.running ? (view.queue ? "В очередь" : "Уточнить текущую задачу") : "Отправить";
   send.setAttribute("aria-label", send.title);
   stop.hidden = !view.running;
   stop.classList.toggle("hidden", !view.running);
@@ -366,7 +365,7 @@ function renderComposerPresentation(view, node) {
     view.unavailable ? "Чат недоступен…" : view.noChat ? "Выберите или создайте чат…" :
     view.editing ? "Измените сообщение или отправьте его заново…" :
     view.running || view.awaitingApproval ? "Уточните задачу или добавьте сообщение…" :
-    view.awaitingReply ? "Напишите ответ, чтобы продолжить…" : "Напишите сообщение…";
+    "Напишите сообщение…";
   $("clearInputButton").disabled = !!view.preparing || !!view.editBusy;
 }
 
@@ -428,21 +427,25 @@ function cancelComposerInputResize(input) {
 // Composer autosize normally belongs to the next paint. A synchronous
 // scrollHeight read from every keystroke forces the entire Dockview chat to
 // reflow. Keep the final value, but coalesce continuous typing to a bounded
-// cadence; explicit state renders, layout events and line breaks stay immediate.
+// cadence. Layout events invalidate the measurement, and line breaks stay immediate.
 function scheduleComposerInputResize(input, immediate) {
   if (!input) return;
   var state = composerInputResizeStates.get(input);
   if (!state) {
-    state = { frame: 0, timer: 0, measuredLength: 0, measuredLineBreaks: 0 };
+    state = { frame: 0, timer: 0, measuredText: null, measuredLineBreaks: 0 };
     composerInputResizeStates.set(input, state);
   }
   function run() {
     var value = String(input.value || "");
-    state.frame = 0; state.timer = 0; state.measuredLength = value.length;
+    state.frame = 0; state.timer = 0;
+    if (value === state.measuredText) return;
+    state.measuredText = value;
     state.measuredLineBreaks = (value.match(/\r|\n/g) || []).length;
     if (input.isConnected === false) { composerInputResizeStates.delete(input); return; }
     resizeComposerInput(input);
   }
+  var value = String(input.value || "");
+  if (value === state.measuredText) return;
   if (immediate) {
     if (state.frame) window.cancelAnimationFrame(state.frame);
     if (state.timer) window.clearTimeout(state.timer);
@@ -450,9 +453,8 @@ function scheduleComposerInputResize(input, immediate) {
     run();
     return;
   }
-  var value = String(input.value || "");
-  var length = value.length, lineBreaks = (value.match(/\r|\n/g) || []).length;
-  var urgent = Math.abs(length - state.measuredLength) >= composerInputResizeCharacterStep || lineBreaks !== state.measuredLineBreaks;
+  var lineBreaks = (value.match(/\r|\n/g) || []).length;
+  var urgent = Math.abs(value.length - (state.measuredText || "").length) >= composerInputResizeCharacterStep || lineBreaks !== state.measuredLineBreaks;
   if (state.frame) return;
   if (urgent) {
     if (state.timer) window.clearTimeout(state.timer);

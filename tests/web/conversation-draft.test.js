@@ -114,6 +114,8 @@ assert.deepEqual(resized, ["draft " + "x".repeat(19 * 8)], "deferred autosize co
 inputNode.value = "line one\nline two";
 context.renderComposerInputState(true, context.$, { immediateResize: true });
 assert.equal(resized.at(-1), "line one\nline two", "explicit line breaks resize without waiting");
+for (let i = 0; i < 20; i++) context.renderComposerInputState(true, context.$, { immediateResize: true });
+assert.equal(resized.length, 2, "snapshot and status renders with identical text skip layout measurement");
 inputNode.value = "a\nb\nc";
 context.renderComposerInputState(true, context.$);
 assert.equal(animationFrames.size, 1, "short multiline paste still schedules the next paint");

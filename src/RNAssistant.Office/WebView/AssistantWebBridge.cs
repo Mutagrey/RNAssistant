@@ -670,7 +670,8 @@ namespace RNAssistant.Office.WebView
                             (phase, message, activity) => ReportProgress(id, editMessage.ChatId, editRunId, phase, message, activity),
                             ReportChatState,
                             cancellationToken,
-                            editRunId);
+                            editRunId,
+                            (chatId, messageId) => ReportProgress(id, chatId, editRunId, null, null, null, messageId));
                         break;
                     case BridgeOperationId.UpdateMessageActivityData:
                         var updateActivityData = Payload<UpdateMessageActivityDataPayload>(payload);
@@ -1367,7 +1368,8 @@ namespace RNAssistant.Office.WebView
             ReportProgress(id, null, activity == null ? null : activity.RunId, phase, message, activity);
         }
 
-        private void ReportProgress(string id, string chatId, string runId, string phase, string message, ChatActivity activity)
+        private void ReportProgress(string id, string chatId, string runId, string phase, string message, ChatActivity activity,
+            string editedMessageId = null)
         {
             if (_postMessageJson == null)
             {
@@ -1384,6 +1386,7 @@ namespace RNAssistant.Office.WebView
                     RunId = runId,
                     Phase = phase,
                     Message = message,
+                    EditedMessageId = editedMessageId,
                     Activity = activity?.ModelProgress == null ? activity : null,
                     ModelProgress = activity?.ModelProgress
                 }

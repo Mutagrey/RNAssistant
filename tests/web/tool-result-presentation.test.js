@@ -28,8 +28,7 @@ const { chromium } = require("playwright");
         view.begin(target); root.replaceChildren(...children);
         view.projection = () => ({ snapshot: () => ({ sessionRevision: state.chatProjectionRevisions[target.sessionId] || 0 }) });
         const scope = view.scope();
-        return { view, target, isCurrent: scope.isCurrent, data: { messages: state.messages || [] },
-          invoke: (name, value) => name === 'answerQuestions' && window.submitInboxMessage(null, [], target.sessionId, 'Steer', value.answers) };
+        return { view, target, isCurrent: scope.isCurrent };
       };
       window.presentation = presentationFor(document.body, { source: "office", sessionId: "chat" });
       window.renderPreview = (target, response) => RNAssistantToolResultPresentation.renderCompact(target, response.blocks);
@@ -106,52 +105,6 @@ const { chromium } = require("playwright");
     await page.waitForFunction(() => cancelled.includes("4"));
     await page.evaluate(() => requests[4].resolve({ chatId: "chat", runId: "run", toolCallId: "call", blocks: [{ kind: "text", title: "Late", text: "foreign", complete: true }] }));
     assert.equal(await page.locator(".tool-result-preview").count(), 0, "removed card never receives foreign chat delivery");
-    for (const file of ["app-icons.js", "app-agent-model.js", "app-questions.js", "app-agent-activity.js"])
-      await page.addScriptTag({ content: fs.readFileSync(path.join(__dirname, "../../web/js", file), "utf8") });
-    await page.evaluate(() => {
-      state.activeChatId = "chat"; state.messages = [{}, { Role: "user", ProtocolMessage: true }];
-      window.messageProtocolMessage = m => !!m.ProtocolMessage;
-      window.$ = id => document.getElementById(id);
-      window.updateComposerInputState = () => {};
-      document.body.innerHTML = '<div id="questions"></div><form id="chatForm"><textarea id="chatInput"></textarea></form>';
-      document.getElementById("chatInput").value = "Unsent draft";
-      window.submitInboxMessage = async (...args) => { window.submittedAnswer = args; return true; };
-      window.inboxOperationId = () => "answer-operation";
-      appendQuestionCards(document.getElementById("questions"), {
-        ToolId: "core.ask", ToolCallId: "ask", RunId: "run", Status: "waiting", DataJson: null
-      }, { index: 0, presentation: presentationFor(document.body, { source: "office", sessionId: "chat" }) });
-      state.activeChatId = "neighbor"; state.messages = [{}, { Role: "user" }];
-    });
-    await page.waitForFunction(() => requests.length === 6);
-    assert.deepEqual(await page.evaluate(() => requests[5].payload), { chatId: "chat", runId: "run", toolCallId: "ask" });
-    await page.evaluate(() => requests[5].resolve({ chatId: "chat", runId: "run", toolCallId: "ask", blocks: [],
-      questions: null, questionsUnavailableReason: "Сохранённые вопросы недоступны." }));
-    await page.getByText("Повторить загрузку", { exact: true }).waitFor();
-    assert.match(await page.locator("#questions").textContent(), /Сохранённые вопросы недоступны/);
-    await page.getByText("Повторить загрузку", { exact: true }).click();
-    await page.waitForFunction(() => requests.length === 7);
-    await page.evaluate(() => requests[6].resolve({ chatId: "chat", runId: "run", toolCallId: "ask", blocks: [], questions: {
-      type: "rnassistant.questions", questionSetId: "set", questions: [{ id: "q1", header: "Scope",
-        prompt: "<img src=x onerror=alert(1)> " + "Важный контекст. ".repeat(700), selection: "single", allowFreeText: true,
-        options: [{ id: "a", label: "Core", description: "Core only" }, { id: "b", label: "UI", description: "Include UI" }] }]
-    } }));
-    await page.locator(".plan-question-cards").waitFor();
-    assert.equal(await page.locator("#questions img").count(), 0, "question text is inert");
-    assert.ok((await page.locator("#questions .question-prompt").textContent()).length > 8192,
-      "externalized question body remains visible outside action details");
-    await page.locator("#questions textarea").fill("Сначала Core");
-    await page.locator("#questions input[value=a]").click();
-    await page.locator(".plan-question-cards").waitFor({ state: "hidden" });
-    const answer = await page.evaluate(() => submittedAnswer);
-    assert.deepEqual(answer, [null, [], "chat", "Steer", { runId: "run", questionSetId: "set",
-      answers: [{ questionId: "q1", optionIds: ["a"], freeText: "Сначала Core" }] }]);
-    assert.equal(await page.locator("#chatInput").inputValue(), "Unsent draft");
-    await page.evaluate(() => {
-      const missing = document.createElement("div"); missing.id = "missing-question-source"; document.body.appendChild(missing);
-      appendQuestionCards(missing, { ToolId: "core.ask", Status: "waiting" }, null);
-    });
-    assert.match(await page.locator("#missing-question-source").textContent(), /Не удалось определить источник вопросов/);
-    assert.equal(await page.evaluate(() => requests.length), 7, "unaddressable questions show an error without guessing a source");
     await page.evaluate(() => {
       window.workspaceTarget = { workspaceId: "workspace", sessionId: "session" };
       window.RNAssistantChatInspector = { target: () => workspaceTarget };
@@ -164,24 +117,24 @@ const { chromium } = require("playwright");
       window.workspaceTarget = { workspaceId: "neighbor", sessionId: "neighbor" };
     });
     await page.locator("#workspace-result > summary").click();
-    await page.waitForFunction(() => requests.length === 8);
-    assert.deepEqual(await page.evaluate(() => [requests[7].type, requests[7].payload]),
+    await page.waitForFunction(() => requests.length === 6);
+    assert.deepEqual(await page.evaluate(() => [requests[5].type, requests[5].payload]),
       ["getProjectToolResultPresentation", { workspaceId: "workspace", sessionId: "session",
         runId: "workspace-run", toolCallId: "workspace-call" }]);
-    await page.evaluate(() => requests[7].resolve({ workspaceId: "foreign", chatId: "session",
+    await page.evaluate(() => requests[5].resolve({ workspaceId: "foreign", chatId: "session",
       runId: "workspace-run", toolCallId: "workspace-call", blocks: [] }));
     await page.locator("#workspace-preview").getByText("Не удалось загрузить представление · Повторить").click();
-    await page.waitForFunction(() => requests.length === 9);
-    await page.evaluate(() => requests[8].resolve({ workspaceId: "workspace", chatId: "session",
+    await page.waitForFunction(() => requests.length === 7);
+    await page.evaluate(() => requests[6].resolve({ workspaceId: "workspace", chatId: "session",
       runId: "workspace-run", toolCallId: "workspace-call", blocks: [
         { kind: "text", title: "Содержимое", text: "Workspace content", complete: true }] }));
     await page.locator("#workspace-preview").getByText("Workspace content").waitFor();
     await page.locator("#workspace-result > summary").click();
     await page.locator("#workspace-result > summary").click();
-    await page.waitForFunction(() => requests.length === 10);
+    await page.waitForFunction(() => requests.length === 8);
     await page.evaluate(() => {
       window.workspaceTarget = { owner: "plugin", workspaceId: "workspace", sessionId: "session" };
-      requests[9].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call",
+      requests[7].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call",
         blocks: [{ kind: "text", title: "Late", text: "stale workspace result", complete: true }] });
     });
     await page.locator("#workspace-preview").getByText("stale workspace result").waitFor();
@@ -189,17 +142,17 @@ const { chromium } = require("playwright");
       "global Inspector selection does not own the originating panel");
     await page.locator("#workspace-result > summary").click();
     await page.locator("#workspace-result > summary").click();
-    await page.waitForFunction(() => requests.length === 11);
+    await page.waitForFunction(() => requests.length === 9);
     await page.evaluate(() => workspacePresentation.view.setVisible(false, () => {}));
-    await page.waitForFunction(() => cancelled.includes("10"));
+    await page.waitForFunction(() => cancelled.includes("8"));
     await page.evaluate(() => {
-      requests[10].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call", blocks: [] });
+      requests[8].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call", blocks: [] });
       workspacePresentation.view.setVisible(true, () => {});
     });
-    await page.waitForFunction(() => requests.length === 12);
-    await page.evaluate(() => requests[11].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call",
+    await page.waitForFunction(() => requests.length === 10);
+    await page.evaluate(() => requests[9].resolve({ workspaceId: "workspace", chatId: "session", runId: "workspace-run", toolCallId: "workspace-call",
       blocks: [{ kind: "text", text: "Resumed preview", complete: true }] }));
     await page.getByText("Resumed preview").waitFor();
-    console.log("PASS tool presentation: Office/workspace scope, lazy reads, cancellation, retry, revision race, inert blocks and retained questions");
+    console.log("PASS tool presentation: Office/workspace scope, lazy reads, cancellation, retry, revision race, and inert blocks");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

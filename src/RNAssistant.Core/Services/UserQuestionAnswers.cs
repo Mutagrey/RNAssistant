@@ -20,8 +20,8 @@ namespace RNAssistant.Core.Services
             var run = session?.LastRun;
             var summary = run?.KernelState?.Summary;
             if (summary?.Lifecycle != RunLifecycle.Completed || summary.Reason != "awaiting_user") return null;
-            var fact = session.Messages.LastOrDefault(item => item.RunId == run.RunId &&
-                item.ProtocolMessage && !string.IsNullOrWhiteSpace(item.ToolCallId));
+            var fact = session.Messages?.FindLast(item => item != null && item.RunId == run.RunId &&
+                item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion && !string.IsNullOrWhiteSpace(item.ToolCallId));
             if (fact?.ToolName != UserQuestionToolCatalog.AskToolId)
                 throw new InvalidOperationException("The waiting run has no accepted question result.");
             if (fact.ResultPayload != null)
@@ -34,11 +34,24 @@ namespace RNAssistant.Core.Services
             ToolResultWireReadResult wire; string error;
             if (!ToolResultHistoryReader.TryRead(fact, out wire, out error) || wire.Result.Status != ToolResultStatus.Ok)
                 throw new InvalidOperationException("The accepted question result is invalid: " + error);
-            var questions = JsonConvert.DeserializeObject<UserQuestionSet>(wire.Result.DataJson);
-            if (questions?.Type != "rnassistant.questions" || string.IsNullOrWhiteSpace(questions.QuestionSetId) ||
-                questions.Questions == null || questions.Questions.Count < 1 || questions.Questions.Count > 3)
+            var questions = ParseSet(wire.Result.DataJson);
+            if (questions == null)
                 throw new InvalidOperationException("The accepted questions are missing.");
             return new PendingUserQuestions { RunId = run.RunId, QuestionSet = questions };
+        }
+
+        public static UserQuestionSet ParseSet(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            var data = JsonConvert.DeserializeObject<UserQuestionSet>(json, new JsonSerializerSettings {
+                MaxDepth = 16, CheckAdditionalContent = true, TypeNameHandling = TypeNameHandling.None });
+            if (data?.Type != "rnassistant.questions" || string.IsNullOrWhiteSpace(data.QuestionSetId) ||
+                data.Questions == null || data.Questions.Count < 1 || data.Questions.Count > 3 ||
+                data.Questions.Any(q => q == null || string.IsNullOrWhiteSpace(q.Id) ||
+                    string.IsNullOrWhiteSpace(q.Prompt) || (q.Selection != "single" && q.Selection != "multiple") ||
+                    q.Options == null || q.Options.Count < 2 || q.Options.Count > 4 ||
+                    q.Options.Any(o => o == null || string.IsNullOrWhiteSpace(o.Id) || string.IsNullOrWhiteSpace(o.Label)))) return null;
+            return data;
         }
 
         public static string Accept(ChatSession session, UserQuestionAnswerCommand command, ChatBlobStore payloads)

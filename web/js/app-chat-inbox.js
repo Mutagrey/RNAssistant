@@ -58,7 +58,10 @@ function applyChatInbox(inbox, deferRender) {
       changed = reconcileChatInputReceipt(inbox.chatId, inbox.acceptedInput, !stale) || changed;
   }
   if (stale) {
-    if (changed && !deferRender && inbox.chatId === state.activeChatId) renderChatInbox();
+    if (changed && !deferRender) {
+      if (component) component.inbox(old, old, true);
+      else if (inbox.chatId === state.activeChatId) renderChatInbox();
+    }
     return;
   }
   var endedRun = inbox.running === false && !state.activeSends[inbox.chatId] &&
@@ -68,12 +71,17 @@ function applyChatInbox(inbox, deferRender) {
     var announcer = component ? component.node("inboxAnnouncer") : !window.RNAssistantConversationPanel && $("inboxAnnouncer");
     if (announcer && (!old || old.revision !== inbox.revision)) announcer.textContent =
       "Ожидают отправки: " + (inbox.items || []).length + (inbox.paused ? ". Очередь приостановлена." : ".");
-    renderSendControls();
-    if (!deferRender && (!old || old.epoch !== inbox.epoch || old.revision !== inbox.revision ||
-        old.hasPendingWait !== inbox.hasPendingWait || old.runPaused !== inbox.runPaused || old.phase !== inbox.phase || old.running !== inbox.running || old.paused !== inbox.paused || changed)) renderChatInbox();
   }
-  if (!deferRender && (endedRun || !old || old.running !== inbox.running)) renderChatSessions();
-  if (component && !deferRender) component.inbox(old, inbox);
+  if (deferRender) return;
+  var wait = inbox.waitTarget || {}, previousWait = old && old.waitTarget || {};
+  var paint = changed || endedRun || !old || old.epoch !== inbox.epoch || old.revision !== inbox.revision ||
+    old.hasPendingWait !== inbox.hasPendingWait || old.runPaused !== inbox.runPaused || old.phase !== inbox.phase ||
+    old.running !== inbox.running || old.paused !== inbox.paused || old.activeRun !== inbox.activeRun ||
+    old.canceling !== inbox.canceling || old.pauseReason !== inbox.pauseReason || old.runId !== inbox.runId ||
+    previousWait.runId !== wait.runId || previousWait.revision !== wait.revision;
+  if (component) component.inbox(old, inbox, !!paint);
+  else if (paint && inbox.chatId === state.activeChatId) { renderSendControls(); renderChatInbox(); }
+  if (endedRun || !old || old.running !== inbox.running) renderChatSessions();
 }
 function reconcileChatInputEchoes(chatId, messages) {
   state.chatInputEchoes = state.chatInputEchoes || {};
@@ -106,7 +114,6 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
   attachments = (attachments || []).slice();
   var releasePending = window.RNAssistantConversationInput.begin("office", { chatId: chatId });
   if (!releasePending) return false;
-  renderSendControls();
   // Retain the identity across uncertain transport retries, including accepted-but-unacknowledged sends.
   var fingerprint = JSON.stringify([chatId, text, attachments.map(attachmentId), delivery,
     answers || null, steerRunId || null, steerPendingId || null]);
@@ -130,7 +137,7 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
   var gate = window.RNAssistantConversationInput.create("office", { chatId: chatId },
     pending.OperationId, steerRunId);
   if (component) component.render({ forceScroll: true });
-  if (state.activeChatId === chatId) renderChatInbox({ forceScroll: true });
+  else if (state.activeChatId === chatId) { renderSendControls(); renderChatInbox({ forceScroll: true }); }
   try {
     var inbox = await gate.submit(
       function () { return answers ? Promise.resolve() : window.RNAssistantChatDrafts.flushOffice(chatId); },
@@ -139,42 +146,39 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
         steerRunId: steerRunId, steerPendingId: steerPendingId, answers: answers }); },
       function (response) { return response; });
     pending.localStatus = "syncing";
+    if (component && component.isCurrent()) component.error = "";
     applyChatInbox(inbox);
     delete state.inboxSubmissions[chatId];
     if (!answers) {
-      var previousDraft = component && component.isCurrent() ? component.captureDraft(false) : captureChatDraft(chatId);
+      var mounted = window.RNAssistantConversationPanel && RNAssistantConversationPanel.office(chatId);
+      var previousDraft = captureChatDraft(chatId);
       var acceptedDraft = acceptOfficeDraft(chatId, text, submittedDraft && submittedDraft.version, attachments);
-      if (component) component.acceptDraft(previousDraft, acceptedDraft);
+      if (mounted) mounted.acceptDraft(previousDraft, acceptedDraft);
       else chatComposer().acceptDraft(officeComposerTarget(chatId), previousDraft, acceptedDraft);
       if (state.activeChatId === chatId) {
         state.draftAttachments = acceptedDraft ? acceptedDraft.attachments.slice() : [];
-        if (typeof renderAttachmentDrafts === "function") renderAttachmentDrafts();
+        if (!window.RNAssistantConversationPanel && typeof renderAttachmentDrafts === "function") renderAttachmentDrafts();
       }
     }
-    if (state.activeChatId === chatId) {
+    if (!window.RNAssistantConversationPanel && state.activeChatId === chatId) {
       updateComposerInputState();
       clearSendError();
       if ($("inboxStatus")) $("inboxStatus").textContent = "";
     }
-    if (chatInboxNeedsHistory(chatId)) refreshInboxChat(chatId);
     return true;
   } catch (error) {
     pending.localStatus = "unconfirmed";
     if (component) component.notice(error);
     log(error.detail || error.message, "error");
-    var status = $("inboxStatus");
+    var status = !window.RNAssistantConversationPanel && $("inboxStatus");
     if (status && state.activeChatId === chatId) status.textContent = "Не удалось подтвердить отправку. Текст сохранён — повторите отправку.";
     return false;
   } finally {
     releasePending();
-    if (component) component.render();
-    renderSendControls();
-    if (state.activeChatId === chatId) renderChatInbox();
+    var currentView = window.RNAssistantConversationPanel && RNAssistantConversationPanel.office(chatId);
+    if (currentView) currentView.render();
+    else if (state.activeChatId === chatId) { renderSendControls(); renderChatInbox(); }
   }
-}
-function refreshInboxChat(chatId) {
-  var component = window.RNAssistantConversationPanel && RNAssistantConversationPanel.office(chatId);
-  return component ? component.refresh() : Promise.resolve(null);
 }
 async function changeInboxItem(action, item, text, component) {
   var state = component ? component.inboxState : window.state;

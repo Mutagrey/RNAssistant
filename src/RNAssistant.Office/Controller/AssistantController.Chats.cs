@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -262,21 +264,23 @@ namespace RNAssistant.Office
             Action<string, string, ChatActivity> progress = null,
             Action<ChatStateResponse> chatStateChanged = null,
             CancellationToken cancellationToken = default(CancellationToken),
-            string runId = null)
+            string runId = null,
+            Action<string, string> messageEdited = null)
         {
             return _conversationApplication.ExecuteAsync(token => EditMessageOwnedAsync(
-                text, id, index, chatId, progress, chatStateChanged, token, runId), cancellationToken);
+                text, id, index, chatId, progress, chatStateChanged, token, runId, messageEdited), cancellationToken);
         }
 
         private async Task<ChatStateResponse> EditMessageOwnedAsync(
             string text,
             string id,
             int index,
-            string chatId = null,
-            Action<string, string, ChatActivity> progress = null,
-            Action<ChatStateResponse> chatStateChanged = null,
-            CancellationToken cancellationToken = default(CancellationToken),
-            string runId = null)
+            string chatId,
+            Action<string, string, ChatActivity> progress,
+            Action<ChatStateResponse> chatStateChanged,
+            CancellationToken cancellationToken,
+            string runId,
+            Action<string, string> messageEdited)
         {
             var session = LoadAddressedSession(chatId);
             var sessionId = session.Id;
@@ -291,6 +295,8 @@ namespace RNAssistant.Office
                     var edit = _toolExecutor.MutateChatResources(currentSession,
                         new ChatResourceMutationIntent(ChatResourceMutationKind.Edit, id, index, text),
                         () => _chatHistoryEditService.RewriteUserMessage(currentSession, sessionId, id, index, text));
+                    try { messageEdited?.Invoke(sessionId, edit.Message.Id); }
+                    catch { /* Delivery of the receipt cannot invalidate the committed edit. */ }
                     return new ChatTurnInput
                     {
                         Text = edit.Message == null ? string.Empty : edit.Message.Content,
@@ -825,6 +831,18 @@ namespace RNAssistant.Office
             return response;
         }
 
+        private PendingUserQuestions ReadChatUserInput(ChatSession session, RunViewState runView)
+        {
+            if (runView?.Lifecycle != RunViewLifecycles.AwaitingUser) return null;
+            try { return UserQuestionAnswers.Pending(session, _toolExecutor.Payloads); }
+            catch (Exception error) when (error is IOException || error is InvalidOperationException || error is JsonException ||
+                error is CryptographicException || error is UnauthorizedAccessException)
+            {
+                Diagnostics.RuntimeLog.Error("Could not load pending user questions for chat " + session.Id, error);
+                return null;
+            }
+        }
+
         private void PopulateChatState(ChatSession session, ChatStateResponse response,
             bool includeCatalog = true, AppSettings settings = null)
         {
@@ -851,6 +869,7 @@ namespace RNAssistant.Office
             response.MessageTotalCount = session.Messages.Count;
             response.SessionRevision = session == null ? 0 : session.Revision;
             response.RunViewState = RunViewStateProjector.Create(session);
+            response.UserInput = ReadChatUserInput(session, response.RunViewState);
             response.ModelProgress = _activeRuns.ModelProgress(session.Id, session.LastRun?.RunId);
             var runViewMs = timer.ElapsedMilliseconds - messagesMs - artifactsMs - catalogMs - contextMs - usageMs - htmlMs - inboxMs;
             response.ActiveChatId = activeId;

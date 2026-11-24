@@ -688,13 +688,15 @@ namespace RNAssistant.Office
             int messageStartIndex;
             var bridgeMessages = ChatCloneService.CloneRecentMessagesForBridge(session, out messageStartIndex, _attachmentStore);
             var artifactPresentation = ArtifactLibraryProjectionService.ProjectState(session, bridgeMessages);
+            var runView = RunViewStateProjector.Create(session);
             var response = new SendChatResponse
             {
                 Inbox = InboxResponse(_inbox.Snapshot(session)),
                 MessageStartIndex = messageStartIndex,
                 MessageTotalCount = session == null || session.Messages == null ? 0 : session.Messages.Count,
                 SessionRevision = session == null ? 0 : session.Revision,
-                RunViewState = RunViewStateProjector.Create(session),
+                RunViewState = runView,
+                UserInput = ReadChatUserInput(session, runView),
                 Message = completion == null ? string.Empty : completion.AssistantText,
                 ToolResults = completion == null
                     ? new ToolResultLogDto[0]

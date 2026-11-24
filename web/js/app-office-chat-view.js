@@ -93,9 +93,9 @@
         return response;
       } catch (error) { component.notice(error); return null; }
     }
-    async function tracked(type, payload) {
+    async function tracked(type, payload, onProgress) {
       if (running() || pending()) return;
-      var request = send(type, Object.assign({ chatId: id }, payload));
+      var request = send(type, Object.assign({ chatId: id }, payload), onProgress);
       state.activeSends[id] = { requestId: request.requestId, canceling: false };
       beginChatRunTracking(id); component.render();
       try {
@@ -106,6 +106,11 @@
       finally { delete state.activeSends[id]; endChatRunTracking(id); component.render(); }
     }
     function pendingApproval() { var run = snapshot().activeRunViewState; return run && run.pendingConfirmation; }
+    function questions() {
+      var data = snapshot(), run = data.activeRunViewState, input = data.userInput;
+      return run && run.lifecycle === "awaiting_user" ?
+        { runId: run.runId, data: input && input.runId === run.runId ? input.questionSet : null } : null;
+    }
     var commands = {
       capabilities: function () { return { artifactCards: true, inlineCharts: true, runChanges: true }; },
       snapshot: snapshot,
@@ -117,11 +122,16 @@
         if (pending() || !id || component.loading || component.loadError || snapshot().chatReadOnly || draft() && draft().pendingVisualAnnotation) return;
         var editing = edit(), text = node("chatInput").value.trim();
         if (editing) {
-          if (running()) return;
+          if (running() || !text) return;
           editing.busy = true;
-          var result = await tracked("editMessage", { id: editing.messageId, index: editing.index, text: text });
+          function acceptEdit() {
+            if (component.isCurrent() && edit() === editing) composer.cancelEdit(target);
+          }
+          var result = await tracked("editMessage", { id: editing.messageId, index: editing.index, text: text }, function (receipt) {
+            if (receipt.chatId === id && receipt.editedMessageId === editing.messageId) acceptEdit();
+          });
           editing.busy = false;
-          if (result && component.isCurrent() && edit() === editing) composer.cancelEdit(target);
+          if (result) acceptEdit();
           component.render(); return;
         }
         var saved = captureDraft(false), attachments = saved && saved.attachments || [];
@@ -138,8 +148,9 @@
         return value.approve ? tracked("confirmAgentTool", { pendingId: value.pendingId }) : action("cancelAgentTool", { pendingId: value.pendingId });
       },
       answerQuestions: function (value) {
-        var run = snapshot().activeRunViewState;
-        if (!value || !run || run.runId !== value.answers.runId || run.lifecycle !== "awaiting_user") return false;
+        var pending = questions();
+        if (!value || !pending || !pending.data || pending.runId !== value.answers.runId ||
+            pending.data.questionSetId !== value.answers.questionSetId || snapshot().chatReadOnly || component.loading || component.loadError) return false;
         return submitInboxMessage(null, [], id, "Steer", value.answers, null, null, component);
       },
       stop: async function () {
@@ -216,23 +227,10 @@
         return { title: chat ? chatTitle(chat) : "Новый чат", label: chat ? chatDocumentTitle(chat) : "Документ",
           detail: chat && chatDocumentPath(chat), unavailable: !!chat && !chatIsCurrentDocument(chat) };
       },
-      questions: function () {
-        var run = snapshot().activeRunViewState;
-        if (!run || run.lifecycle !== "awaiting_user") return null;
-        var result = null;
-        function find(activity, message, index) {
-          if (!activity || result) return;
-          if (activityToolId(activity) === "core.ask" && activityStatus(activity) === "waiting" &&
-              (activityValue(activity, "RunId", "runId", "") || messageRunId(message)) === run.runId)
-            result = { runId: run.runId, activity: activity, message: message, index: index };
-          activityChildren(activity).forEach(function (child) { find(child, message, index); });
-        }
-        (snapshot().messages || []).forEach(function (message, index) { find(messageActivity(message), message, index); });
-        return result;
-      },
-      presentation: function () { var view = snapshot().activeRunViewState; return { running: running(), readOnly: snapshot().chatReadOnly,
+      questions: questions,
+      presentation: function () { return { running: running(), readOnly: snapshot().chatReadOnly,
         canceling: !!(chatInbox(id).canceling || state.chatRuns[id] && state.chatRuns[id].cancelRequested),
-        awaitingReply: view && view.lifecycle === "awaiting_user", awaitingApproval: !!pendingApproval(), queue: runningMessageDelivery() === "Queue" }; },
+        awaitingApproval: !!pendingApproval(), queue: runningMessageDelivery() === "Queue" }; },
       focus: function () {
         if (!id) return;
         prepareOfficeChatSelection(id, false);
@@ -244,10 +242,10 @@
       activate: function () { if (id && !unavailable) inbox.start(); },
       pollInbox: function () { return unavailable ? Promise.resolve(null) : inbox.readNow(); },
       dispose: function () { if (selectedOfficeProjection === owner) selectedOfficeProjection = null; },
-      inbox: function (previous, current) {
+      inbox: function (previous, current, paint) {
         if (unavailable) return;
         if (!previous || previous.epoch !== current.epoch || previous.running !== current.running || chatInboxNeedsHistory(id)) refresh();
-        component.render();
+        else if (paint) component.render();
       }
     };
   }

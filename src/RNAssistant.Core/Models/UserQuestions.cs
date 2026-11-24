@@ -32,8 +32,8 @@ namespace RNAssistant.Core.Models
 
     public sealed class PendingUserQuestions
     {
-        public string RunId { get; set; }
-        public UserQuestionSet QuestionSet { get; set; }
+        [JsonProperty("runId")] public string RunId { get; set; }
+        [JsonProperty("questionSet")] public UserQuestionSet QuestionSet { get; set; }
     }
 
     public sealed class UserQuestionAnswerCommand

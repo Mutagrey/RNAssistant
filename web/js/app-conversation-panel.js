@@ -19,7 +19,7 @@
     var address = Object.freeze(target.source === "workspace"
       ? { source: "workspace", workspaceId: target.workspaceId, sessionId: target.sessionId }
       : { source: "office", sessionId: target.sessionId });
-    var disposed = false, adapter, communication, listeners = new AbortController(), streamMode = "", questionsSignature = null, headerTimer = null;
+    var disposed = false, adapter, communication, listeners = new AbortController(), streamMode = "", questionsKey = "", headerTimer = null;
     [root].concat(Array.from(root.querySelectorAll("[id]"))).forEach(function (node) {
       var id = node.id; nodes[id] = node; node.dataset.chatNode = id; node.id = prefix + id;
     });
@@ -92,12 +92,13 @@
       layout: function () {
         if (disposed) return;
         cancelComposerInputResize(node("chatInput"));
-        resizeComposerInput(node("chatInput"));
+        scheduleComposerInputResize(node("chatInput"), true);
       },
       dispose: function (options) {
         if (disposed) return;
         if (!options || options.captureDraft !== false) adapter.captureDraft(false);
         disposed = true;
+        RNAssistantQuestions.detach(node("chatQuestions"), address);
         stopHeaderTimer(); cancelComposerInputResize(node("chatInput")); RNAssistantActionMenu.closeWithin(root);
         if (communication) communication.dispose();
         if (selected === component) selected = null;
@@ -120,7 +121,6 @@
         if (message || clipboardNotice && component.error === clipboardNotice) component.notice(message);
         clipboardNotice = message;
       },
-      clear: function () { node("chatInput").value = ""; common.input(); node("chatInput").focus(); },
       cancelEdit: function () { composer.cancelEdit(address, { focus: true }); render(); },
       escape: function (event) { if (edit()) { event.preventDefault(); common.cancelEdit(); } },
       appendDraft: function (text) {
@@ -140,7 +140,7 @@
     });
     composer.restoreDraft(address, adapter.draft());
     on(root, "pointerdown", component.focus); on(root, "focusin", component.focus);
-    on(node("focusReplyButton"), "click", function () { node("chatInput").focus(); });
+    on(node("focusReplyButton"), "click", function () { RNAssistantQuestions.focus(node("chatQuestions")); });
     on(node("chatPlanButton"), "click", function () { composer.setPreference("mode", composer.preferences().mode === "plan" ? "agent" : "plan"); });
     on(node("chatReasoningToggle"), "click", function () { composer.setPreference("reasoning", !composer.preferences().reasoning); });
     on(node("chatModelPicker"), "toggle", function () {
@@ -216,10 +216,12 @@
       var presentation = adapter.presentation(), editing = edit();
       var disabled = component.loading || !!component.loadError || state.bridgeUnavailable || !address.sessionId;
       var preparing = adapter.pending();
+      if (!(options && options.inputOnly)) renderQuestions();
       renderComposerPresentation(Object.assign({}, presentation, { editing: !!editing, editBusy: editing && editing.busy,
+        awaitingReply: !node("chatQuestions").hidden,
         loading: component.loading, loadError: component.loadError, unavailable: state.bridgeUnavailable, noChat: !address.sessionId,
         preparing: preparing, inputReadOnly: disabled || presentation.readOnly || !!(editing && editing.busy) }), node);
-      var content = !!node("chatInput").value.trim() || adapter.hasAttachments();
+      var content = !!node("chatInput").value.trim() || !editing && adapter.hasAttachments();
       node("sendButton").disabled = disabled || preparing || presentation.readOnly || presentation.sendBlocked || !content || !!(editing && editing.busy) || !!(adapter.draft() && adapter.draft().pendingVisualAnnotation);
       renderComposerInputState(content, node, { immediateResize: !(options && options.inputOnly) || !!(options && options.immediateResize) });
       if (options && options.inputOnly) return;
@@ -233,7 +235,6 @@
       node("inboxStatus").textContent = component.error;
       if (adapter.renderUtilities) adapter.renderUtilities();
       component.approval.renderDock();
-      renderQuestions();
       renderHeader();
     }
     function stopHeaderTimer() { if (headerTimer !== null) clearTimeout(headerTimer); headerTimer = null; }
@@ -257,13 +258,19 @@
     }
     function renderQuestions() {
       var pending = adapter.questions(), host = node("chatQuestions");
-      var signature = JSON.stringify(pending && [pending.runId, pending.data, pending.activity, pending.message && messageId(pending.message)]);
-      if (signature === questionsSignature) return;
-      questionsSignature = signature; host.replaceChildren(); host.hidden = !pending;
+      var key = pending ? JSON.stringify([pending.runId, pending.data && pending.data.questionSetId]) : "";
+      if (key === questionsKey) return;
+      questionsKey = key; RNAssistantQuestions.detach(host, address); host.hidden = !pending;
       if (!pending) return;
-      var presentation = createMessagePresentation(view, adapter.snapshot(), composer.capture());
-      if (pending.data) renderQuestionCards(host, pending.data, { runId: pending.runId }, presentation);
-      else appendQuestionCards(host, pending.activity, { presentation: presentation, message: pending.message });
+      var scope = view.scope();
+      function isCurrent() { return scope.isCurrent() && questionsKey === key; }
+      RNAssistantQuestions.show(host, pending, { target: address,
+        submit: function (answers, requestId) {
+          return isCurrent() && composer.dispatch("answerQuestions", { answers: answers, requestId: requestId });
+        },
+        refresh: function () { if (isCurrent()) return component.refresh(); },
+        accepted: function () { if (isCurrent()) renderControls(); }
+      });
     }
     function render(options) {
       if (disposed || !view.canRender()) return;

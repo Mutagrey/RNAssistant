@@ -109,14 +109,8 @@ namespace RNAssistant.Office.Services
             if (string.IsNullOrWhiteSpace(source) || source.Length > MaxSource) return;
             try
             {
-                var data = JsonConvert.DeserializeObject<UserQuestionSet>(source, new JsonSerializerSettings {
-                    MaxDepth = 16, CheckAdditionalContent = true, TypeNameHandling = TypeNameHandling.None });
-                if (data?.Type != "rnassistant.questions" || string.IsNullOrWhiteSpace(data.QuestionSetId) ||
-                    data.Questions == null || data.Questions.Count < 1 || data.Questions.Count > 3 ||
-                    data.Questions.Any(q => q == null || string.IsNullOrWhiteSpace(q.Id) ||
-                        string.IsNullOrWhiteSpace(q.Prompt) || (q.Selection != "single" && q.Selection != "multiple") ||
-                        q.Options == null || q.Options.Count < 2 || q.Options.Count > 4 ||
-                        q.Options.Any(o => o == null || string.IsNullOrWhiteSpace(o.Id) || string.IsNullOrWhiteSpace(o.Label)))) return;
+                var data = UserQuestionAnswers.ParseSet(source);
+                if (data == null) return;
                 result.Questions = data;
                 result.QuestionsUnavailableReason = null;
             }

@@ -13,15 +13,39 @@
     button.innerHTML = window.RNAssistantIcons.render(icon);
     return button;
   }
-  function render(container, questions, options) {
-    var key = options.runId + ":" + questions.questionSetId, entry = drafts.get(options.scope);
+  function show(container, pending, binding) {
+    if (pending.data) { render(container, pending.data, pending.runId, binding); return; }
+    var notice = element("p", "question-status is-error", "Сохранённые вопросы недоступны.");
+    notice.setAttribute("role", "status");
+    var retry = element("button", "button compact", "Повторить загрузку"); retry.type = "button";
+    retry.addEventListener("click", async function () {
+      retry.disabled = true;
+      try { await binding.refresh(); }
+      finally { retry.disabled = false; }
+    });
+    container.replaceChildren(notice, retry);
+  }
+  function focus(container) {
+    var card = container.querySelector(".question-card:not([hidden]):not(:disabled)");
+    var field = card && (card.querySelector("input:checked") || card.querySelector("input, textarea"));
+    (field || container.querySelector("button:not(:disabled)") || container).focus();
+  }
+  function detach(container, target) {
+    var entry = drafts.get(JSON.stringify(target));
+    if (entry && entry.container === container) {
+      entry.container = null; entry.binding = null;
+    }
+    container.replaceChildren();
+  }
+  function render(container, questions, runId, binding) {
+    var scope = JSON.stringify(binding.target), key = runId + ":" + questions.questionSetId, entry = drafts.get(scope);
     if (!entry || entry.key !== key) {
       entry = { key: key, page: 0, busy: false, accepted: false, error: "" };
-      drafts.set(options.scope, entry);
-      create(entry, questions, options.runId);
+      drafts.set(scope, entry);
+      create(entry, questions, runId);
     }
-    entry.submit = options.submit; entry.container = container;
     if (entry.accepted) { container.replaceChildren(); container.hidden = true; return; }
+    entry.binding = binding; entry.container = container;
     if (entry.form.parentNode !== container) container.replaceChildren(entry.form);
     container.hidden = false;
   }
@@ -59,7 +83,7 @@
         label.append(input, copy); optionList.appendChild(label);
         input.addEventListener("click", function () {
           item.skipped = false; changed();
-          if (question.selection !== "multiple" && !item.arrowKey) advance();
+          if (question.selection !== "multiple" && !item.free && !item.arrowKey) advance();
         });
         return input;
       });
@@ -99,8 +123,10 @@
       submit.textContent = entry.busy ? "Отправляем…" : entry.page === fields.length - 1 ? "Готово" : "Далее";
       status.textContent = entry.error || (fields[entry.page].skipped ? "Вопрос пропущен. Можно выбрать ответ заново." : "");
       status.classList.toggle("is-error", !!entry.error); status.hidden = !status.textContent;
-      if (entry.accepted && form.parentNode === entry.container) {
-        entry.container.replaceChildren(); entry.container.hidden = true;
+      if (entry.accepted && entry.container && form.parentNode === entry.container) {
+        var container = entry.container, binding = entry.binding;
+        detach(container, binding.target); container.hidden = true;
+        binding.accepted();
       }
     }
     function changed() {
@@ -133,7 +159,7 @@
       else sendAnswers(false);
     }
     async function sendAnswers(allSkipped) {
-      if (entry.busy || entry.accepted) return;
+      if (entry.busy || entry.accepted || !entry.binding) return;
       var missing = -1;
       var answers = fields.map(function (item, index) {
         item.group.removeAttribute("aria-invalid");
@@ -148,7 +174,7 @@
       }
       entry.busy = true; entry.error = ""; update();
       try {
-        var accepted = await entry.submit({ runId: runId, questionSetId: data.questionSetId, answers: answers }, entry.requestId);
+        var accepted = await entry.binding.submit({ runId: runId, questionSetId: data.questionSetId, answers: answers }, entry.requestId);
         if (accepted !== true) throw new Error("Не удалось подтвердить отправку. Ответ сохранён — попробуйте ещё раз.");
         entry.accepted = true;
       } catch (error) {
@@ -167,5 +193,5 @@
     skip.addEventListener("click", function () { fields[entry.page].skipped = true; changed(); advance(); });
     update();
   }
-  window.RNAssistantQuestions = { render: render };
+  window.RNAssistantQuestions = { show: show, focus: focus, detach: detach };
 }());

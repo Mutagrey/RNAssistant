@@ -25,6 +25,11 @@ function applyOfficeModelProgress(run, incoming) {
 
 // Addressed Office progress: transient run facts stay in chatRuns; the source borrows that run.
 function applyOfficeChatProgress(progress, progressPending, requestId) {
+  if (progress.editedMessageId) {
+    if (progressPending && progressPending.type === "editMessage" && typeof progressPending.onProgress === "function")
+      progressPending.onProgress(progress);
+    return;
+  }
   var isChatProgress = String(requestId || "").indexOf("inbox:") === 0 || progressPending && (progressPending.type === "confirmAgentTool" || progressPending.type === "editMessage");
   var progressChatId = progress.chatId || (progressPending && progressPending.payload && progressPending.payload.chatId) || "";
   var progressRunId = progress.runId || "";

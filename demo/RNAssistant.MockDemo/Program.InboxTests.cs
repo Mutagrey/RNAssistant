@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Llm;
 using RNAssistant.Core.ModelProtocol;
@@ -36,9 +37,14 @@ namespace RNAssistant.MockDemo
                     ContextWindowOverrideTokens = 65536, MaxAgentFormatRetries = 0 });
                 var calls = 0;
                 var finishOnly = false;
+                var editReceipt = false;
+                System.Collections.Generic.Queue<string> questionResponses = null;
                 using (var controller = new AssistantController(adapter, paths, (settings, messages, token) =>
                 {
+                    if (finishOnly && !editReceipt) throw new Exception("The edit receipt must reach the UI before the model request.");
                     calls++;
+                    if (questionResponses != null)
+                        return Task.FromResult(new LlmCompletionResult { Content = questionResponses.Dequeue() });
                     string response;
                     if (!finishOnly && calls <= 2)
                     {
@@ -83,14 +89,59 @@ namespace RNAssistant.MockDemo
                     var transcript = store.Load(id).Messages;
                     var original = transcript.FindIndex(message => message.Role == "user");
                     var messageId = transcript[original].Id;
+                    const string revised = "Use the revised request.";
+                    JToken waitingPush = null;
+                    var bridge = new MockBridgeHost(controller, json =>
+                    {
+                        var evt = JObject.Parse(json);
+                        var payload = evt["payload"];
+                        if ((string)evt["id"] == "edit" && (string)payload?["chatId"] == id && (string)payload?["editedMessageId"] == messageId)
+                            editReceipt = store.Load(id).Messages.Any(item => item.Id == messageId && item.Content == revised);
+                        if ((string)evt["type"] == "chatState" && (string)payload?["activeChatId"] == id &&
+                            (string)payload?["runViewState"]?["Lifecycle"] == RunViewLifecycles.AwaitingUser)
+                            waitingPush = payload;
+                    });
+                    var token = (string)Payload(await SendAsync(bridge, "init", "init", null, null))["bridgeToken"];
                     finishOnly = true;
                     var callsBeforeEdit = calls;
-                    var edited = await controller.EditMessageAsync("Use the revised request.", messageId, original, id);
+                    await SendAsync(bridge, "edit", "editMessage", new { chatId = id, id = messageId, index = original, text = revised }, token);
+                    var edited = controller.GetChatState(id);
                     if (calls != callsBeforeEdit + 1 || edited.RunViewState?.Lifecycle != RunViewLifecycles.Completed ||
-                        edited.Inbox.Paused || !edited.Messages.Any(item => item.Id == messageId && item.Content == "Use the revised request."))
+                        !editReceipt || edited.Inbox.Paused || !edited.Messages.Any(item => item.Id == messageId && item.Content == revised))
                         throw new Exception("Editing an idle chat did not start a new run after an empty queue pause.");
+
+                    controller.SetChatMode(id, ChatModes.Plan);
+                    var questionPrompt = "Choose format " + new string('x', 9000);
+                    questionResponses = new System.Collections.Generic.Queue<string>(new[] {
+                        ModelProtocolWire.WriteAcceptedCall("Load the workbook reader.", null, new ConversationToolCall {
+                            Name = "core.tools.read", Arguments = new JObject { ["id"] = ExcelReadToolIds.Inspect } }),
+                        ModelProtocolWire.WriteAcceptedCall("Inspect workbook before asking.", null, new ConversationToolCall {
+                            Name = ExcelReadToolIds.Inspect, Arguments = new JObject { ["kind"] = "workbook" } }),
+                        ModelProtocolWire.WriteAcceptedCall("Load the question tool.", null, new ConversationToolCall {
+                            Name = "core.tools.read", Arguments = new JObject { ["id"] = "core.ask" } }),
+                        ModelProtocolWire.WriteAcceptedCall("Ask for the report format.", null, new ConversationToolCall {
+                            Name = "core.ask", Arguments = JObject.FromObject(new { questions = new[] { new {
+                                header = "Format", prompt = questionPrompt, selection = "single",
+                                options = new[] { new { label = "Markdown", description = "Text" }, new { label = "HTML", description = "Web" } }
+                            } } }) })
+                    });
+                    var submitted = await bridge.HandleAsync(JsonConvert.SerializeObject(new BridgeRequest {
+                        ContractVersion = BridgeOperationCatalog.Version, Id = "question-turn", Type = "submitChatInput", BridgeToken = token,
+                        Payload = new JObject { ["chatId"] = id, ["operationId"] = "question-turn", ["text"] = "Ask before continuing.", ["delivery"] = "Queue" }
+                    }));
+                    if ((bool?)JObject.Parse(submitted.Response)["ok"] != true)
+                        throw new Exception("The Office question turn was rejected.");
+                    await bridge.DrainAsync();
+                    var waiting = Payload(await SendAsync(bridge, "waiting", "getChatState", new { chatId = id }, token));
+                    var question = store.Load(id).Messages.Single(item => item.ToolName == "core.ask" && item.ResultPayload != null);
+                    foreach (var snapshot in new[] { waitingPush, waiting })
+                    {
+                        var input = snapshot?["userInput"];
+                        if ((string)input?["runId"] != question.RunId || (string)input?["questionSet"]?["questions"]?[0]?["prompt"] != questionPrompt)
+                            throw new Exception("An awaiting-user snapshot did not include the full accepted CAS question.");
+                    }
                     if (!toolRunPassed) return 1;
-                    Console.WriteLine("PASS native Office tool run and edit after an empty queue pause");
+                    Console.WriteLine("PASS native Office tool run, pre-model edit receipt, and CAS question in live and reopened chat state");
                     return 0;
                 }
             }

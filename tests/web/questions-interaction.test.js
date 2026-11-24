@@ -21,6 +21,8 @@ const root = path.resolve(__dirname, "../..");
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(address + "preview/web/?scenario=ready");
     await page.waitForFunction(() => state.activeChatId === "preview-chat" && !state.initializePromise);
+    const reply = page.locator('.conversation-panel:visible [data-chat-node="focusReplyButton"]');
+    assert.equal(await reply.isVisible(), false, "ordinary chats hide the reply prompt");
     await page.evaluate(() => {
       const original = send;
       window.questionTest = { calls: [], failNext: true, pending: true, generation: 1,
@@ -63,6 +65,8 @@ const root = path.resolve(__dirname, "../..");
     });
     const form = page.locator('.conversation-panel:visible [data-chat-node="chatQuestions"] .plan-question-cards');
     await form.waitFor();
+    await reply.click();
+    assert.equal(await page.evaluate(() => document.activeElement.value), "md", "Reply focuses the current question");
     assert.equal(await form.locator(".question-card:visible").count(), 1, "only one question is shown");
     assert.equal(await form.locator(".question-counter").textContent(), "1 / 2");
     assert.equal(await form.locator(".question-previous").isDisabled(), true);
@@ -115,7 +119,7 @@ const root = path.resolve(__dirname, "../..");
     ]);
     await page.locator('.conversation-panel:visible [data-chat-node="chatQuestions"]').waitFor({ state: "hidden" });
 
-    // Final single choice submits automatically, but the card closes only on acknowledgement.
+    // A single choice with free text waits for explicit submission and acknowledgement.
     await page.evaluate(() => {
       questionTest.pending = true; questionTest.generation++;
       questionTest.set.questions[1].selection = "single";
@@ -124,12 +128,20 @@ const root = path.resolve(__dirname, "../..");
     });
     await form.locator(".question-next").click();
     await form.locator('input[value="steps"]').click();
+    assert.equal(await form.locator(".question-counter").textContent(), "2 / 2");
+    assert.equal(await page.evaluate(() => questionTest.calls.length), 3, "a choice alone leaves room for a free-text answer");
+    await form.locator('button[type="submit"]').click();
     assert.equal(await form.locator(".question-counter").textContent(), "1 / 2", "final submit returns to an unanswered question");
     await form.locator(".question-status.is-error").waitFor();
     assert.equal(await page.evaluate(() => questionTest.calls.length), 3);
     await form.locator('input[value="html"]').click();
     await form.locator('input[value="steps"]').click();
+    await form.locator("textarea:visible").fill("Добавьте примеры");
+    await form.locator('button[type="submit"]').click();
     await page.waitForFunction(() => questionTest.calls.length === 4);
+    assert.deepEqual(await page.evaluate(() => questionTest.calls[3].input.answers.answers[1]), {
+      questionId: "sections", optionIds: ["steps"], freeText: "Добавьте примеры"
+    });
     assert.equal(await form.isVisible(), true, "unacknowledged submission keeps the card visible");
     assert.equal(await form.locator('button[type="submit"]').isDisabled(), true);
     await page.evaluate(() => questionTest.releaseSubmit());
@@ -188,10 +200,14 @@ const root = path.resolve(__dirname, "../..");
     await page.evaluate(() => RNAssistantConversationPanel.open({source:"office",sessionId:"preview-chat"}));
     await page.evaluate(() => {
       window.questionTest.officeCalls = [];
-      questionTest.set.questions[0].allowFreeText = true;
+      questionTest.officeReads = [];
       const original = send;
       window.send = async function (type, payload) {
-        if (type === "getToolResultPresentation") return { chatId: payload.chatId, runId: "office-run", toolCallId: "ask", blocks: [], questions: questionTest.set };
+        if (type === "getToolResultPresentation") {
+          questionTest.officeReads.push(payload);
+          throw new Error("A question must render from the waiting snapshot.");
+        }
+        if (type === "getChatState" && questionTest.officeRecovery) return questionTest.officeRecovery;
         if (type === "getRunChanges") return { chatId: payload.chatId, runId: payload.runId, complete: true, items: [] };
         if (type === "submitChatInput" && payload.answers) {
           questionTest.officeCalls.push(payload);
@@ -201,27 +217,46 @@ const root = path.resolve(__dirname, "../..");
         }
         return original(type, payload);
       };
-      const messages = [
-        { Id: "request", Role: "user", Content: "Подготовь отчёт по продажам за сентябрь." },
-        { Id: "intro", Role: "assistant", RunId: "office-run", Content: "Уточню формат и содержание отчёта." },
-        { Id: "question", Role: "assistant", RunId: "office-run", Content: "",
-        RunViewState: { RunId: "office-run", TurnId: "turn", Lifecycle: "awaiting_user", ExecutionHealth: "clean", GoalVerification: "not_assessed",
-          SuccessfulReads: 0, VerifiedWrites: 0, NoChangeWrites: 0, UnverifiedWrites: 0, FailedCalls: 0, UnknownEffects: 0, Reason: "awaiting_user" },
-        Activity: { RunId: "office-run", ToolId: "core.ask", ToolCallId: "ask", Kind: "tool", Status: "waiting", Title: "Уточнение задачи" } }];
-      messages[1].RunViewState = messages[2].RunViewState;
       const panel = RNAssistantConversationPanel.office("preview-chat");
-      panel.accept({ activeChatId:"preview-chat", sessionRevision:panel.snapshot().sessionRevision + 1,
-        messages, runViewState:messages[2].RunViewState });
+      const request = { Id: "request", Role: "user", Content: "Подготовь отчёт по продажам за сентябрь." };
+      const set = structuredClone(questionTest.set);
+      set.questions[1].prompt += " <b>Детали</b> " + "Контекст. ".repeat(850);
+      questionTest.officeState = { activeChatId:"preview-chat", sessionRevision:panel.snapshot().sessionRevision + 1,
+        messages: [request,
+          { Id: "read", Role: "assistant", RunId: "office-run", Content: "", Activity: { RunId: "office-run",
+            ToolId: "excel.inspect", ToolCallId: "read", Kind: "tool", Status: "completed", Title: "Проверка книги" } },
+          { Id: "question", Role: "assistant", RunId: "office-run", Content: "", Activity: { RunId: "office-run",
+            ToolId: "core.ask", ToolCallId: "ask", Kind: "tool", Status: "waiting", ExecutionStatus: "awaiting_user", Title: "Уточнение задачи" } }],
+        userInput: { runId: "office-run", questionSet: set },
+        runViewState: { RunId: "office-run", TurnId: "turn", Lifecycle: "awaiting_user", ExecutionHealth: "clean", GoalVerification: "not_assessed",
+          SuccessfulReads: 1, VerifiedWrites: 0, NoChangeWrites: 0, UnverifiedWrites: 0, FailedCalls: 0, UnknownEffects: 0, Reason: "awaiting_user" } };
+      RNAssistantMockBridge.emit({ type: "chatState", scope: "full", payload: questionTest.officeState });
     });
     const office = page.locator('.conversation-panel:visible [data-chat-node="chatQuestions"] .plan-question-cards');
     await office.waitFor();
+    assert.match(await page.locator('.conversation-panel:visible [data-chat-node="messages"]').textContent(), /Жду ответа/);
+    assert.equal(await page.evaluate(() => questionTest.officeReads.length), 0, "the live waiting push shows the form without a second bridge request");
+    assert.ok((await office.locator(".question-prompt").nth(1).textContent()).length > 8192, "the full saved question reaches the form");
+    assert.equal(await office.locator(".question-prompt b").count(), 0, "question text stays inert");
+    await page.evaluate(() => {
+      const original = questionTest.officeState;
+      RNAssistantMockBridge.emit({ type: "chatState", scope: "full", payload: { ...original,
+        sessionRevision: original.sessionRevision + 1, messages: original.messages.slice(0, 1), messageStartIndex: 0, messageTotalCount: 241 } });
+    });
+    assert.equal(await office.isVisible(), true, "the form stays visible when the question is off the current history page");
     await page.locator('.conversation-panel:visible [data-chat-node="chatInput"]').fill("Черновик следующего сообщения");
     await office.locator('input[value="html"]').check();
     await office.locator("textarea:visible").fill("С примерами и краткими выводами");
-    await page.evaluate(() => { const panel = RNAssistantConversationPanel.office("preview-chat"); panel.snapshot().messages.find(item => item.Id === "question").Activity.Subtitle = "Обновлено"; panel.render(); });
+    await page.evaluate(() => {
+      const panel = RNAssistantConversationPanel.office("preview-chat");
+      panel.composer.dispatch("messageAction", { name: "edit", message: panel.snapshot().messages[0], index: 0 });
+      panel.composer.dispatch("cancelEdit");
+      panel.render();
+    });
     await office.waitFor();
     assert.equal(await office.locator('input[value="html"]').isChecked(), true, "Office redraw retains the selected answer");
     assert.equal(await office.locator("textarea:visible").inputValue(), "С примерами и краткими выводами");
+    assert.equal(await page.evaluate(() => questionTest.officeReads.length), 0, "composer changes keep the existing question form and its binding");
     await office.locator(".question-previous").click();
     const colors = [];
     for (const theme of ["light", "dark"]) {
@@ -242,20 +277,43 @@ const root = path.resolve(__dirname, "../..");
     }
     assert.notEqual(colors[0], colors[1], "cards use the active theme");
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok(await office.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "question form fits a narrow chat");
-    if (process.env.QUESTION_SCREENSHOTS) await office.screenshot({ animations: "disabled", path: path.join(process.env.QUESTION_SCREENSHOTS, "questions-narrow.png") });
+    await page.evaluate(() => { document.documentElement.style.zoom = "1.25"; });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('.conversation-panel [data-chat-node="chatQuestions"] .plan-question-cards');
+      const rect = panel.getBoundingClientRect();
+      return rect.width > 0 && rect.right <= 391;
+    });
+    assert.ok(await office.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+      node.querySelector(".question-close").getBoundingClientRect().right <= node.getBoundingClientRect().right), "question form fits a narrow chat at 125%");
+    assert.ok(await office.evaluate(node => node.querySelector(".question-actions").getBoundingClientRect().bottom <=
+      node.parentElement.getBoundingClientRect().bottom + 1), "answer actions stay available while the question scrolls");
+    if (process.env.QUESTION_SCREENSHOTS) await page.locator(".conversation-panel:visible").screenshot({ animations: "disabled",
+      path: path.join(process.env.QUESTION_SCREENSHOTS, "questions-narrow.png") });
     await office.locator(".question-next").click();
     await office.locator("textarea:visible").fill("<img src=x onerror=alert(1)> Свой ответ");
     await office.locator('button[type="submit"]').click();
     await page.waitForFunction(() => questionTest.officeCalls.length === 1);
     await page.waitForFunction(() => !RNAssistantConversationInput.isPending("office", { chatId: "preview-chat" }) &&
       chatInputEchoes("preview-chat").some(item => item.Id === "answer" && item.Status === "Applied"));
+    await page.locator('.conversation-panel:visible [data-chat-node="chatQuestions"]').waitFor({ state: "hidden" });
+    assert.equal(await reply.isVisible(), false, "the reply prompt closes with the accepted form");
     assert.equal(await page.locator('.conversation-panel:visible [data-chat-node="chatInput"]').inputValue(), "Черновик следующего сообщения");
     assert.deepEqual(await page.evaluate(() => questionTest.officeCalls[0].answers.answers), [
       { questionId: "format", optionIds: ["html"], freeText: "" },
       { questionId: "sections", optionIds: [], freeText: "<img src=x onerror=alert(1)> Свой ответ" }
     ]);
     assert.equal(await office.locator("img").count(), 0);
+    await page.evaluate(() => {
+      const original = questionTest.officeState, runId = "restored-office-run";
+      const waiting = { ...original, sessionRevision: RNAssistantConversationPanel.office("preview-chat").snapshot().sessionRevision + 1,
+        runViewState: { ...original.runViewState, RunId: runId } };
+      questionTest.officeRecovery = { ...waiting, userInput: { ...original.userInput, runId } };
+      RNAssistantMockBridge.emit({ type: "chatState", scope: "full", payload: waiting });
+    });
+    const questionSlot = page.locator('.conversation-panel:visible [data-chat-node="chatQuestions"]');
+    await questionSlot.getByText("Сохранённые вопросы недоступны.").waitFor();
+    await questionSlot.getByRole("button", { name: "Повторить загрузку" }).click();
+    await office.waitFor();
     assert.deepEqual(errors, []);
     console.log("PASS questions: pagination, auto advance, confirmed close, retries, skips, owner isolation, Office intake, drafts, themes and narrow layout");
   } finally { await browser.close(); server.kill(); }

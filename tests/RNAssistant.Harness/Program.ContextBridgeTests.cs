@@ -1151,9 +1151,13 @@ namespace RNAssistant.Harness
             AssertEqual("edited text", controller.LastChatText, "edit text");
             AssertEqual("chat-2", controller.LastChatId, "edit chat id");
             AssertEqual("message-7", response["payload"]["activeChatModel"].Value<string>(), "edit stub payload");
-            AssertEqual(2, progressMessages.Count, "edit event count");
-            AssertEqual("thinking", JObject.Parse(progressMessages[0])["payload"]["phase"].Value<string>(), "edit progress phase");
-            AssertEqual("chatState", JObject.Parse(progressMessages[1])["type"].Value<string>(), "edit chat state event");
+            AssertEqual(3, progressMessages.Count, "edit event count");
+            var receipt = JObject.Parse(progressMessages[0]);
+            AssertEqual("edit1", receipt["id"].Value<string>(), "edit receipt is bound to the submit request");
+            AssertEqual("chat-2", receipt["payload"]["chatId"].Value<string>(), "edited chat identity");
+            AssertEqual("message-7", receipt["payload"]["editedMessageId"].Value<string>(), "edited message identity");
+            AssertEqual("thinking", JObject.Parse(progressMessages[1])["payload"]["phase"].Value<string>(), "edit progress phase");
+            AssertEqual("chatState", JObject.Parse(progressMessages[2])["type"].Value<string>(), "edit chat state event");
         }
 
         private static void BridgeCompactsAddressedChatContext()
