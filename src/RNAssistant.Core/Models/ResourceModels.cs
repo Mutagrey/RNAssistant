@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 
 namespace RNAssistant.Core.Models
 {
@@ -9,6 +11,7 @@ namespace RNAssistant.Core.Models
         public const string Text = "text";
         public const string Structure = "structure";
         public const string Media = "media";
+        public const string Inspect = "inspect";
         public const string Source = "source";
         public const string Tree = "tree";
         public const string Raw = "raw";
@@ -153,12 +156,64 @@ namespace RNAssistant.Core.Models
         public List<string> Fields { get; set; }
         [Newtonsoft.Json.JsonProperty("rowOffset")]
         public int RowOffset { get; set; }
+        [JsonIgnore] public string BrowserRegion { get; set; }
+        [JsonIgnore] public BrowserCondition BrowserWaitFor { get; set; }
+        [JsonIgnore] public bool IncludeBrowserImage { get; set; }
+    }
+
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum BrowserConditionKind { Visible, Hidden, Text, Value, Checked, Selected, Pressed, Expanded, Focus, Navigation, Dialog, Download }
+
+    public sealed class BrowserCondition
+    {
+        [JsonProperty("kind", Required = Required.Always)] public BrowserConditionKind Kind { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("value")] public string Value { get; set; }
+        [JsonProperty("state")] public bool? State { get; set; }
+        [JsonProperty("timeoutMs")] public int? TimeoutMs { get; set; }
+    }
+
+    public sealed class BrowserReadInfo
+    {
+        [JsonProperty("region")] public string Region { get; set; }
+        [JsonProperty("pageState", NullValueHandling = NullValueHandling.Ignore)] public string PageState { get; set; }
+        [JsonProperty("semanticInputAvailable")] public bool SemanticInputAvailable { get; set; }
+        [JsonProperty("visualInputAvailable")] public bool VisualInputAvailable { get; set; }
+        [JsonProperty("imageWidth", NullValueHandling = NullValueHandling.Ignore)] public int? ImageWidth { get; set; }
+        [JsonProperty("imageHeight", NullValueHandling = NullValueHandling.Ignore)] public int? ImageHeight { get; set; }
+        [JsonProperty("imageUnavailable", NullValueHandling = NullValueHandling.Ignore)] public string ImageUnavailable { get; set; }
+        [JsonProperty("conditionMatched", NullValueHandling = NullValueHandling.Ignore)] public bool? ConditionMatched { get; set; }
+        [JsonProperty("timedOut", NullValueHandling = NullValueHandling.Ignore)] public bool? TimedOut { get; set; }
+        [JsonProperty("dialog", NullValueHandling = NullValueHandling.Ignore)] public BrowserDialogInfo Dialog { get; set; }
+        [JsonProperty("download", NullValueHandling = NullValueHandling.Ignore)] public BrowserDownloadInfo Download { get; set; }
+    }
+
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum BrowserDownloadState { Waiting, InProgress, Completed, Failed }
+
+    public sealed class BrowserDownloadInfo
+    {
+        [JsonProperty("state")] public BrowserDownloadState State { get; set; }
+        [JsonProperty("fileName", NullValueHandling = NullValueHandling.Ignore)] public string FileName { get; set; }
+        [JsonProperty("target", NullValueHandling = NullValueHandling.Ignore)] public string Target { get; set; }
+        [JsonProperty("byteLength", NullValueHandling = NullValueHandling.Ignore)] public long? ByteLength { get; set; }
+    }
+
+    public sealed class BrowserDialogInfo
+    {
+        [JsonProperty("kind")] public string Kind { get; set; }
+        [JsonProperty("message")] public string Message { get; set; }
+        [JsonProperty("defaultText", NullValueHandling = NullValueHandling.Ignore)] public string DefaultText { get; set; }
     }
 
     public sealed class ResourceReadResult
     {
         [Newtonsoft.Json.JsonProperty("mediaDescription", NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string MediaDescription { get; set; }
+        [JsonProperty("browser", NullValueHandling = NullValueHandling.Ignore)]
+        public BrowserReadInfo Browser { get; set; }
+        [JsonIgnore]
+        public BrowserObservationOrigin? BrowserOrigin { get; set; }
         // Exact bounded provider body for application/browser consumers, never model JSON.
         [Newtonsoft.Json.JsonIgnore]
         public byte[] Bytes { get; set; }

@@ -180,8 +180,9 @@ namespace RNAssistant.Core.Agent
                 _unchanged.Clear();
                 _seenResults.Clear();
             }
-            if (progress.Outcome == ToolExecutionOutcome.Ok && progress.IndependentLocalRead)
-                foreach (var observed in observations.Where(item => item.OperationObservation != null))
+            if (progress.Outcome == ToolExecutionOutcome.Ok)
+                foreach (var observed in observations.Where(item => item.OperationObservation != null &&
+                    (progress.IndependentLocalRead || item.OperationObservation.BrowserInspectionComplete)))
                     ObserveOperationResolution(observed);
             if (progress.Outcome == ToolExecutionOutcome.Error)
             {
@@ -257,7 +258,8 @@ namespace RNAssistant.Core.Agent
             var key = observation.Operation.CallSignature;
             ToolExecutionProgress pending;
             if (!_nativeUnknown.TryGetValue(key, out pending) || !observation.Resolves(pending, evidence)) return;
-            _unknown.Remove(key); _opaqueUnknown.Remove(key); _nativeUnknown.Remove(key);
+            if (observation.SafeToInvokeAgain) { _unknown.Remove(key); _opaqueUnknown.Remove(key); }
+            _nativeUnknown.Remove(key);
             _inspections.RemoveAll(item => item.Operation != null && item.Operation.Matches(pending.Operation));
         }
 

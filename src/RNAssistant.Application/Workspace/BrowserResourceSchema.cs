@@ -1,4 +1,5 @@
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.Services;
 
 namespace RNAssistant.Runtime
 {
@@ -12,7 +13,9 @@ namespace RNAssistant.Runtime
             if (!find)
             {
                 required.Add("target");
-                properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("text", "media") };
+                properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("inspect", "text", "media") };
+                properties["region"] = ResourceModelReadSchema.BrowserRegion();
+                properties["waitFor"] = ResourceModelReadSchema.BrowserCondition(30000, "dialog", "download");
             }
             return new JObject { ["type"] = "object", ["properties"] = properties, ["required"] = required, ["additionalProperties"] = false };
         }

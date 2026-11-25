@@ -45,6 +45,9 @@ namespace RNAssistant.Office.Services
             result.EvidenceReference = terminal?.EvidenceReference?.Kind == ModelReferenceKind.Evidence
                 ? terminal.EvidenceReference.Alias : null;
             var effect = activity.ExecutionEvidence?.Effect;
+            if (effect == ToolEffectEvidence.ObservedAfterInput)
+                result.Blocks.Add(new ToolTextBlockDto { Title = "Ввод завершён", Text =
+                    "Состояние страницы зафиксировано после ввода." });
             var changes = effect == ToolEffectEvidence.VerifiedChange || effect == ToolEffectEvidence.VerifiedNoChange ||
                 effect == ToolEffectEvidence.Unknown || activity.ToolId == ResourceMutationToolCatalog.Patch ? _changes?.Invoke(toolCallId) : null;
             if (changes != null && (changes.EvidenceFound || !changes.Complete))
@@ -145,6 +148,19 @@ namespace RNAssistant.Office.Services
                     if (reader.Read()) throw new JsonSerializationException("Trailing data.");
                 }
                 if (data == null) return;
+                if (data.Observation?.Text != null && terminal?.ResourceEvidence?.Any(item =>
+                    item.BrowserOrigin == BrowserObservationOrigin.AfterAction && item.View == "text") == true)
+                {
+                    var observation = data.Observation;
+                    var block = new ToolTextBlockDto { Title = "Осмотр страницы",
+                        Source = Source(observation.SnapshotTarget ?? observation.Target, null, observation.Representation, observation.Coverage) };
+                    block.Text = Clip(observation.Text, MaxText, block);
+                    blocks.Add(block);
+                    if (observation.Browser?.Download?.Target != null)
+                        blocks.Add(new ToolTextBlockDto { Title = "Готовый файл",
+                            Source = Source(observation.Browser.Download.Target, null, ResourceRepresentations.Raw, null),
+                            Text = Clip(observation.Browser.Download.FileName, 240, block) });
+                }
                 var capability = data as CapabilityReadPreviewSource;
                 if (capability != null && AppendCapabilityContent(blocks, capability)) return;
                 var selection = data as SkillSelectionPreviewSource;
@@ -383,6 +399,7 @@ namespace RNAssistant.Office.Services
         }
         private class PreviewSource
         {
+            public ResourceReadProjection Observation { get; set; }
             public bool? Complete { get; set; }
             public bool Partial { get; set; }
             public bool Truncated { get; set; }

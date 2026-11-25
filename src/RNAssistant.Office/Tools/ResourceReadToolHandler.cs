@@ -22,9 +22,10 @@ namespace RNAssistant.Office.Tools
             ResourceModelReadSchema.Office());
         internal static readonly ToolPolicy Policy = new ToolPolicy(ToolEffect.Read, ToolVerification.None,
             false, true, new[] { "agent", "plan", "chat" });
-        internal static readonly ToolBinding Binding = new ToolBinding("resources.read.intent.v2");
+        internal static readonly ToolBinding Binding = new ToolBinding("resources.read.intent.v3");
         private readonly Action<string, IReadOnlyList<ChatAttachment>> _captureAttachments;
         private readonly int _maximumTextCharacters;
+        private readonly bool _browserImages;
         private readonly RNAssistant.Application.Conversations.ConversationCatalogAccess _chats;
 
         internal ResourceReadToolHandler(ResourceGatewayService gateway, ChatSession session,
@@ -34,6 +35,7 @@ namespace RNAssistant.Office.Tools
         {
             _chats = chats;
             _captureAttachments = captureAttachments;
+            _browserImages = ResourceMediaMessages.BrowserImagesEnabled(settings);
             _maximumTextCharacters = ModelContextBudget.ApproximateTextCharacterCapacity(
                 ModelContextBudget.InputBudgetTokens(settings), settings);
         }
@@ -61,6 +63,16 @@ namespace RNAssistant.Office.Tools
             // observed revision from discovery. Internal pages pin the first read.
             var reference = selected.Descriptor.Mutable ? new ResourceRef(selected.Reference.Uri) : selected.Reference;
             var representation = ToolArgumentReader.String(context.Arguments, "representation", "auto");
+            var browser = selected.Descriptor.Kind == ExternalBrowserResourceProvider.Kind;
+            var region = ToolArgumentReader.String(context.Arguments, "region", null);
+            var waitFor = context.Arguments.TryGetValue("waitFor", out var waitValue)
+                ? JsonConvert.DeserializeObject<BrowserCondition>(Serialize(waitValue)) : null;
+            if (!browser && (region != null || waitFor != null || representation == ResourceRepresentations.Inspect))
+                throw new ResourceRequestException("Inspect, region and waitFor require a live Browser target.", "RESOURCE_VIEW_UNSUPPORTED", false);
+            if (waitFor != null) ExternalBrowserToolHandler.ValidateCondition(waitFor, false);
+            if (browser && representation == ResourceRepresentations.Media && !_browserImages)
+                return new ToolHandlerResult(RuntimeResult.Error("The selected model or image budget cannot receive Browser media.",
+                    "{\"code\":\"resource_media_unavailable\",\"loaded\":false,\"complete\":false}"), ToolEffectEvidence.None);
             if (representation == "auto" && selected.Descriptor.Kind == ChatArtifactKinds.PlanDocument) representation = "source";
             // The workspace root has a structure view, but its file members have
             // source. A model may carry the root's view over to an exact file target.
@@ -153,12 +165,14 @@ namespace RNAssistant.Office.Tools
                     RowOffset = ToolArgumentReader.Int32(context.Arguments, "offset", 0),
                     ViewPath = viewPath,
                     Fields = Fields(context.Arguments) }, cancellationToken)
+                : browser ? Gateway.ReadBrowser(Session, reference, representation, region, waitFor, _browserImages, cancellationToken)
                 : Gateway.ReadAdaptiveText(Session, reference, selected.Descriptor, representation,
                     _maximumTextCharacters, cancellationToken);
             if (selected.Descriptor.CurrentTarget != null && ChatHtmlResourceCatalog.SupportsKind(selected.Descriptor.Kind))
                 Gateway.EnsureCurrentHtmlReference(Session, selected.Reference);
             var observation = new ResourceReadObservation(selection.Result,
-                Gateway.Evidence(Session, selection.Result));
+                Gateway.Evidence(Session, selection.Result).Concat(selection.BrowserMediaEvidence == null
+                    ? Enumerable.Empty<ResourceEvidence>() : new[] { selection.BrowserMediaEvidence }).ToArray());
             var selectedSource = selection.Result.SourceCoverage;
             if (!page && selectedSource != null && chars &&
                 (selectedSource.Kind != ResourceCoverageKinds.CharacterRange ||
@@ -218,6 +232,8 @@ namespace RNAssistant.Office.Tools
                 projection.StartChar = ToolArgumentReader.Int32(context.Arguments, "startChar", 0);
                 projection.RequestedCharacters = ToolArgumentReader.Int32(context.Arguments, "charCount", 1000);
             }
+            if (browser && (representation == "auto" || representation == ResourceRepresentations.Inspect))
+                projection.Representation = ResourceRepresentations.Inspect;
             if (selectedSource != null && lines)
             {
                 projection.StartLine = ToolArgumentReader.Int32(context.Arguments, "startLine", 1);

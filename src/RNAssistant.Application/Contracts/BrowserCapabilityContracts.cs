@@ -25,5 +25,6 @@ namespace RNAssistant.Application.Contracts
         public IReadOnlyToolHandler ResourceRead { get; set; }
         public IReadOnlyToolHandler ResourceSearch { get; set; }
         public RNAssistant.Core.Services.ModelResultProjection ModelProjection { get; set; }
+        public Func<ResourceEvidence, bool> MediaCurrent { get; set; }
     }
 }

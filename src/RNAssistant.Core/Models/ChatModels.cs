@@ -268,6 +268,8 @@ namespace RNAssistant.Core.Models
         public string RelativePath { get; set; }
         public string ContentSha256 { get; set; }
         public long? ContentByteLength { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool ExactBrowserImage { get; set; }
         public string ExtractedText { get; set; }
         public string ExtractedTextPath { get; set; }
         public string ExtractedTextSha256 { get; set; }

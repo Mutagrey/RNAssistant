@@ -10,7 +10,7 @@ using RNAssistant.Core.Models;
 namespace RNAssistant.Application.Contracts
 {
     [JsonConverter(typeof(StringEnumConverter))]
-    public enum BrowserCommandKind { Open, OpenInline, Layout, Navigate, Back, Forward, Reload, Focus, Close, ResumeAgent, Home, Stop, Attach, VisualControl, NavigateUser, Bind }
+    public enum BrowserCommandKind { Open, OpenInline, Layout, Navigate, Back, Forward, Reload, Focus, Close, ResumeAgent, Home, Stop, Attach, VisualControl, NavigateUser, Bind, TakeControl }
     [JsonConverter(typeof(StringEnumConverter))]
     public enum BrowserPageStatus { Starting, Ready, Failed, Closed, Home, Unavailable, Removed }
 
@@ -72,10 +72,12 @@ namespace RNAssistant.Application.Contracts
         [JsonIgnore] public string NativeLocator { get; set; }
         [JsonIgnore] public BrowserContentSession TransientContent { get; set; }
         [JsonIgnore] public bool NativeAttachmentVisible { get; set; }
+        [JsonIgnore] public Action BeforeAgentDispatch { get; set; }
     }
 
     public sealed class BrowserPageStateDto
     {
+        [JsonProperty("nativeInputBlocked", DefaultValueHandling = DefaultValueHandling.Ignore)] public bool NativeInputBlocked { get; set; }
         [JsonProperty("visibleAttachment", NullValueHandling = NullValueHandling.Ignore)] public bool? VisibleAttachment { get; set; }
         [JsonProperty("browserTabId")] public string BrowserTabId { get; set; }
         [JsonProperty("operationId")] public string OperationId { get; set; }
@@ -272,6 +274,18 @@ namespace RNAssistant.Application.Contracts
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("disabled")] public bool Disabled { get; set; }
         [JsonProperty("checked")] public bool? Checked { get; set; }
+        [JsonProperty("focused")] public bool Focused { get; set; }
+        [JsonProperty("editable")] public bool Editable { get; set; }
+        [JsonProperty("selectionStart")] public int? SelectionStart { get; set; }
+        [JsonProperty("selectionEnd")] public int? SelectionEnd { get; set; }
+        [JsonProperty("options")] public BrowserSelectOption[] Options { get; set; }
+    }
+
+    public sealed class BrowserSelectOption
+    {
+        [JsonProperty("label")] public string Label { get; set; }
+        [JsonProperty("selected")] public bool Selected { get; set; }
+        [JsonProperty("disabled")] public bool Disabled { get; set; }
     }
 
     public sealed class BrowserObservation
@@ -284,6 +298,7 @@ namespace RNAssistant.Application.Contracts
         [JsonProperty("nodes")] public BrowserSemanticNode[] Nodes { get; set; }
         [JsonProperty("truncated")] public bool Truncated { get; set; }
         [JsonProperty("visited")] public int Visited { get; set; }
+        [JsonProperty("region")] public string Region { get; set; }
     }
 
     public interface IBrowserReadSource
@@ -323,6 +338,11 @@ namespace RNAssistant.Application.Contracts
         public double DeviceScale { get; set; }
         public double Zoom { get; set; }
         public bool PrivacyVerified { get; set; }
+        public string Region { get; set; }
+        public double CssX { get; set; }
+        public double CssY { get; set; }
+        public double CssCaptureWidth { get; set; }
+        public double CssCaptureHeight { get; set; }
     }
 
     public interface IBrowserMediaSource : IBrowserReadSource
@@ -336,10 +356,13 @@ namespace RNAssistant.Application.Contracts
     {
         [JsonProperty("point")] public BrowserInputPoint Point { get; set; }
         [JsonProperty("toPoint")] public BrowserInputPoint ToPoint { get; set; }
+        [JsonProperty("surface")] public string Surface { get; set; }
+        [JsonProperty("path")] public double[][] Path { get; set; }
+        [JsonProperty("strokes")] public double[][][] Strokes { get; set; }
         [JsonProperty("action")] public string Action { get; set; }
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("value")] public string Value { get; set; }
-        [JsonProperty("expectedText")] public string ExpectedText { get; set; }
+        [JsonProperty("expect")] public BrowserCondition Expect { get; set; }
         [JsonProperty("locator")] public string Locator { get; set; }
         [JsonProperty("button")] public string Button { get; set; } = "left";
         [JsonProperty("count")] public int Count { get; set; } = 1;
@@ -350,6 +373,13 @@ namespace RNAssistant.Application.Contracts
         [JsonProperty("deltaY")] public int DeltaY { get; set; }
         [JsonProperty("key")] public string Key { get; set; }
         [JsonProperty("checked")] public bool? Checked { get; set; }
+        [JsonProperty("includeImage")] public bool IncludeImage { get; set; }
+        [JsonProperty("selectionText")] public string SelectionText { get; set; }
+        [JsonProperty("start")] public int? SelectionStart { get; set; }
+        [JsonProperty("length")] public int? SelectionLength { get; set; }
+        [JsonIgnore] public ToolOperationReference Operation { get; set; }
+        [JsonIgnore] public BrowserUploadFile[] UploadFiles { get; set; }
+        [JsonIgnore] public Func<BrowserCompletedDownload, ResourceDescriptor> PublishDownload { get; set; }
     }
 
     public sealed class BrowserInputPoint
@@ -365,9 +395,58 @@ namespace RNAssistant.Application.Contracts
     {
         [JsonProperty("effect", Required = Required.Always)] public BrowserActionEffect Effect { get; set; }
         [JsonProperty("code", Required = Required.Always)] public string Code { get; set; }
-        [JsonProperty("observation", NullValueHandling = NullValueHandling.Ignore)] public BrowserObservation Observation { get; set; }
         // Native evidence only: navigation intentionally advances the document binding.
         [JsonIgnore] public BrowserPageHandle NavigationTarget { get; set; }
+        [JsonIgnore] public bool Closed { get; set; }
+        [JsonIgnore] public BrowserInspection Inspection { get; set; }
+        [JsonIgnore] public int? CompletedPoints { get; set; }
+        [JsonIgnore] public int? CompletedStrokes { get; set; }
+        [JsonIgnore] public BrowserDialogInfo Dialog { get; set; }
+        [JsonIgnore] public ToolOperationObservation Operation { get; set; }
+    }
+
+    public sealed class BrowserInspection
+    {
+        public BrowserObservation Observation { get; set; }
+        public BrowserMediaCapture Media { get; set; }
+        public BrowserReadInfo Info { get; set; }
+        public ResourceDescriptor Download { get; set; }
+    }
+
+    public sealed class BrowserCompletedDownload
+    {
+        public const int MaximumBytes = 16 * 1024 * 1024;
+        public string Id { get; set; }
+        public DateTime CompletedUtc { get; set; }
+        public string FileName { get; set; }
+        public byte[] Bytes { get; set; }
+    }
+
+    public sealed class BrowserUploadFile
+    {
+        public ResourceRef Reference { get; set; }
+        public string Name { get; set; }
+        public string MediaType { get; set; }
+        public byte[] Bytes { get; set; }
+    }
+
+    public interface IBrowserInspectionSource : IBrowserReadSource
+    {
+        Task<BrowserInspection> InspectAsync(BrowserPageHandle target, string region, bool includeImage, CancellationToken token);
+        Task<bool> MatchConditionAsync(BrowserPageHandle target, string region, BrowserCondition condition, CancellationToken token);
+    }
+
+    public sealed class BrowserDialogResponse
+    {
+        public ToolOperationReference Operation { get; set; }
+        public bool Accept { get; set; }
+        public string Text { get; set; }
+    }
+
+    public interface IBrowserDialogSource
+    {
+        Task<ToolOperationReference> CurrentDialogAsync(BrowserPageHandle target, CancellationToken token);
+        Task<BrowserActionResult> ReplyDialogAsync(BrowserPageHandle target, BrowserDialogResponse reply, Action dispatch, CancellationToken token);
     }
 
     internal sealed class BrowserNavigationDispatch

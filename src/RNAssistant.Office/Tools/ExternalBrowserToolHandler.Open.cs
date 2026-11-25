@@ -23,6 +23,22 @@ namespace RNAssistant.Office.Tools
                 new ToolPolicy(ToolEffect.Write, ToolVerification.Tool, true, false, new[] { "agent" }, 1, manualVerificationAfterUnknown: true),
                 BindingFor(Open), scope: "session", mutatesLocalState: true);
         }
+
+        private ToolPreparationResult PrepareActivation(ToolHandlerContext context)
+        {
+            var source = _source?.Invoke();
+            var name = ToolArgumentReader.String(context.Arguments, "target", "");
+            var owner = ExternalBrowserResourceProvider.Owner(_session);
+            var pages = source?.TargetsFor(_session.Id).Where(item => item.Target == name && item.OwnerScope?.Matches(owner) == true).ToArray();
+            if (!(source is IBrowserOpenSource) || pages?.Length != 1)
+                throw Error("Select one exact available Browser page belonging to this chat.", "browser_page_unavailable");
+            var target = pages[0];
+            return new ToolPreparationResult(RuntimeResult.Ok("Activate the existing Browser tab."),
+                JsonConvert.SerializeObject(new ExternalBrowserPrepared { Target = target, Visual = true,
+                    Observation = new ResourceRef(ResourceUri.Create("browser", target.ChatId, target.SessionId), null),
+                    Open = new BrowserAgentOpenRequest { OwnerScope = owner, ExistingPage = target,
+                        OperationId = Guid.NewGuid().ToString("N"), RunId = context.Execution.RunId, CallId = context.Execution.Call.Id } }));
+        }
         private ToolPreparationResult PrepareOpen(ToolHandlerContext context, CancellationToken token)
         {
             var source = _source?.Invoke() as IBrowserOpenSource;
@@ -64,13 +80,35 @@ namespace RNAssistant.Office.Tools
                 token.ThrowIfCancellationRequested();
                 if (source != _source() || !page.Attached || page.Status == BrowserPageStatus.Closed || page.Target?.State != BrowserTargetState.Ready ||
                     page.OperationId != prepared.Open.OperationId || !page.OwnerScope.Matches(prepared.Open.OwnerScope) ||
-                    page.Target.SavedVersionId != prepared.Open.Target.SavedVersionId || page.Url != prepared.Open.Target.DisplayLocator)
+                    (prepared.Open.ExistingPage == null
+                        ? page.Target.SavedVersionId != prepared.Open.Target.SavedVersionId || page.Url != prepared.Open.Target.DisplayLocator
+                        : page.SessionId != prepared.Open.ExistingPage.SessionId || page.BrowserTabId != prepared.Open.ExistingPage.BrowserTabId ||
+                            page.DocumentGeneration != prepared.Open.ExistingPage.DocumentGeneration))
                     throw Error("The exact Browser attachment could not be verified.", "browser_effect_unknown");
                 using (_documentAccess?.Invoke(_session)) { }
                 var ready = page.Status == BrowserPageStatus.Ready;
-                var result = new ToolHandlerResult(RuntimeResult.Ok(ready ? "The exact Browser tab is attached. Discover its live page target and read it before acting." :
+                var liveSource = source as IBrowserReadSource;
+                var target = ready ? liveSource?.TargetsFor(_session.Id).SingleOrDefault(item =>
+                    item.SessionId == page.SessionId && item.BrowserTabId == page.BrowserTabId && item.DocumentGeneration == page.DocumentGeneration) : null;
+                ResourceReadSelection observation = null;
+                string inspectionError = null;
+                if (target != null && _provider != null)
+                {
+                    try
+                    {
+                        var inspection = _provider.Inspect(liveSource, target, null, null, _includeImages, token);
+                        if (!liveSource.TargetsFor(_session.Id).Any(target.Matches)) throw Error("The page changed during initial inspection.", "browser_document_stale");
+                        observation = _provider.PublishAfterAction(_session, target, inspection);
+                    }
+                    catch (Exception error) when (error is ResourceRequestException || error is InvalidOperationException)
+                    { inspectionError = error.Message; }
+                }
+                var result = new ToolHandlerResult(RuntimeResult.Ok(ready ? "The exact Browser tab is attached." :
                     "The exact source tab is attached. Page execution, semantic page reads, media and input are unavailable in the current host.",
-                    JsonConvert.SerializeObject(new OpenResult { Status = ready ? "ready" : "source_only", ExecutionAvailable = ready })), ToolEffectEvidence.VerifiedChange);
+                    JsonConvert.SerializeObject(new OpenResult { Status = ready ? "ready" : "source_only", ExecutionAvailable = ready,
+                        Target = target?.Target, Observation = ProjectInspection(observation, target), InspectionError = inspectionError }), observation?.ResourceRefs),
+                    ToolEffectEvidence.VerifiedChange, resourceEvidence: ObservationEvidence(observation, context.Execution.Call.Id),
+                    resourceReadBack: LiveReadBack(observation));
                 return context.Complete(result);
             }
             catch (Exception error)
@@ -103,6 +141,9 @@ namespace RNAssistant.Office.Tools
         {
             [JsonProperty("status")] public string Status { get; set; }
             [JsonProperty("executionAvailable")] public bool ExecutionAvailable { get; set; }
+            [JsonProperty("target", NullValueHandling = NullValueHandling.Ignore)] public string Target { get; set; }
+            [JsonProperty("observation", NullValueHandling = NullValueHandling.Ignore)] public ResourceReadProjection Observation { get; set; }
+            [JsonProperty("inspectionError", NullValueHandling = NullValueHandling.Ignore)] public string InspectionError { get; set; }
         }
     }
 }

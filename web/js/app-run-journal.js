@@ -473,6 +473,7 @@
     if (value(evidence, "Dispatch", "dispatch", "") === "NotDispatched") return "Действие не отправлено на выполнение.";
     if (effect === "VerifiedNoChange") return "Проверка подтвердила отсутствие изменений.";
     if (effect === "VerifiedChange") return "Изменение подтверждено проверкой результата.";
+    if (effect === "ObservedAfterInput") return "Ввод завершён. Состояние страницы зафиксировано.";
     return "";
   }
 

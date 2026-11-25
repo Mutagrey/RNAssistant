@@ -1068,8 +1068,8 @@ batch is not a complete source. Core contracts live in `Resource*Models.cs` and
 ## Providers
 
 `ExternalBrowserResourceProvider` serves one chat-owned live page and its retained
-observations in the Office Gateway (`scope=browser`), also through bound Workspace
-`type=office`. Discovery reads metadata, never the DOM; native capture checks the
+observations in the Office Gateway (`scope=browser`) and standalone Workspace
+(`type=browser`). Discovery reads metadata. Native capture checks the
 exact owner/document generation and marks `sourceComplete=false`.
 
 External Browser research (P6g, 2026-11-11) uses the existing conversation authority
@@ -1083,10 +1083,13 @@ budgeting and CAS validation remain unchanged.
 `core.read` returns a semantic `Browser observation: <UTC capture time>` snapshotTarget;
 `core.find` discovers retained source metadata. Exact retained reads work after close
 or restart, fail on missing/corrupt bytes and never recapture a website. A historical
-read is marked `browser-observation`, while only a delivered live `browser-page` read
-can supply native action provenance. Neither source type bypasses exact document,
-element, manual takeover or unknown-effect guards. No second browser store or compiler
-exception is introduced. [Contract and bounds](browser/03_CONTRACTS.md#p6g-research).
+read is marked `browser-observation`. Live `inspect` binds text and media to one
+immutable observation with independent hashes. Typed explicit-read and after-action
+provenance can authorize input when the corresponding view reached the model.
+PNG and completed download bytes use the existing CAS and resource data plane.
+Native download completion publishes the exact resource in its original conversation.
+Inspection reports the published reference when the page is still available.
+[Browser contract](browser/03_CONTRACTS.md#визуальный-ввод--2026-11-25)
 
 Core `ResourceProviderRouter<TProvider>` owns canonical provider registration, selection
 and URI routing for Office and CLI. It is a router, not the common find/read contract.

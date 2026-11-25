@@ -412,6 +412,7 @@
     <Compile Include="WebView\AssistantWebBridge.Browser.cs" />
     <Compile Include="Tools\ExternalBrowserToolHandler.cs" />
     <Compile Include="Tools\ExternalBrowserToolHandler.Open.cs" />
+    <Compile Include="Services\ExternalBrowserResourceProvider.Downloads.cs" />
     <Compile Include="Tools\ExternalBrowserToolHandler.Input.cs" />
     <Compile Include="WebView\TabularWebViewExecutor.cs" />
     <Compile Include="WebView\JsWebViewExecutor.cs" />
@@ -427,11 +428,14 @@
     <Compile Include="WebView\LocalBrowserPage.cs" />
     <Compile Include="WebView\LocalBrowserPage.History.cs" />
     <Compile Include="WebView\LocalBrowserPage.Automation.cs" />
+    <Compile Include="Tools\BrowserKeySequence.cs" />
     <Compile Include="WebView\LocalBrowserPage.Control.cs" />
+    <Compile Include="WebView\LocalBrowserPage.Dialogs.cs" />
+    <Compile Include="WebView\LocalBrowserPage.Downloads.cs" />
+    <Compile Include="WebView\LocalBrowserPage.Uploads.cs" />
     <Compile Include="WebView\LocalBrowserPage.Html.cs" />
     <Compile Include="WebView\LocalBrowserPage.Media.cs" />
     <Compile Include="WebView\LocalBrowserPage.Visual.cs" />
-    <Compile Include="WebView\LocalBrowserPhysicalInput.cs" />
     <Compile Include="WebView\BrowserResourceBinding.cs" />
     <Compile Include="Contracts\BrowserResourceContracts.cs" />
     <EmbeddedResource Include="WebView\LocalBrowserAutomation.js"><LogicalName>RNAssistant.Office.WebView.LocalBrowserAutomation.js</LogicalName></EmbeddedResource>

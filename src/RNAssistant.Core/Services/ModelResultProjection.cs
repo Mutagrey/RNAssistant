@@ -19,7 +19,7 @@ namespace RNAssistant.Core.Services
         // Match core.read; binary data-plane views stay runtime-only.
         private static readonly HashSet<string> ModelReadRepresentations = new HashSet<string>(StringComparer.Ordinal) {
             ResourceRepresentations.Metadata, ResourceRepresentations.Text, ResourceRepresentations.Structure,
-            ResourceRepresentations.Source, ResourceRepresentations.Media, ResourceRepresentations.Tree,
+            ResourceRepresentations.Source, ResourceRepresentations.Media, ResourceRepresentations.Inspect, ResourceRepresentations.Tree,
             "formulas", "table"
         };
         private readonly Func<string, ToolResultMaterialization, IEnumerable<ToolCatalogEntry>,
@@ -250,7 +250,7 @@ namespace RNAssistant.Core.Services
                 ? SelectFields(data, "target", "partCount", "totalLines", "nextPart", "sourceComplete", "symbolLanguage", "symbolsComplete", "parts", "code", "retryable")
                 : SelectFields(data, "version", "historical", "startLine", "requestedLines", "startChar", "requestedCharacters", "requestedOffset", "requestedRows", "selectionComplete", "section", "procedure", "partNumber", "partCount", "pageIndex", "startPage", "requestedPages", "nextPageIndex", "pageCount", "kind", "target", "type", "scope",
                     "representation", "text", "table", "tree", "coverage", "sourceCoverage", "sourceEndChar", "sourceTotalLines",
-                    "returnedCharacters", "totalCharacters", "complete", "sourceComplete", "mediaDescription",
+                    "returnedCharacters", "totalCharacters", "complete", "sourceComplete", "mediaDescription", "browser",
                     "rawContentIncluded", "bodyIncluded", "omittedReason", "observation", "snapshotTarget", "loaded",
                     "references", "claims", "claimsUnavailable", "usage", "code", "retryable");
             if (name == "core.read")

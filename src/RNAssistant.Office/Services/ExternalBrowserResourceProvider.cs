@@ -14,7 +14,7 @@ using RNAssistant.Office.Contracts;
 namespace RNAssistant.Office.Services
 {
     // Owned live pages plus immutable observations in the existing scoped CAS/authority.
-    internal sealed partial class ExternalBrowserResourceProvider : IResourceProvider
+    internal sealed partial class ExternalBrowserResourceProvider : IResourceProvider, IResourceRawSource
     {
         internal const string TargetPrefix = "Browser page: ", Target = TargetPrefix + "local";
         internal const string Kind = "browser-page", SourceKind = "browser-source", SourcePrefix = "Browser source: ";
@@ -29,6 +29,7 @@ namespace RNAssistant.Office.Services
         {
             public string Title { get; set; }
             public string Url { get; set; }
+            public bool Download { get; set; }
         }
         public string Id { get { return "browser"; } }
         internal ExternalBrowserResourceProvider(Func<IBrowserReadSource> source, Func<ChatSession, IDisposable> beginDocumentRead = null,
@@ -46,8 +47,9 @@ namespace RNAssistant.Office.Services
                 Reference = new ResourceRef(UriFor(target), revision ?? "document-" + target.DocumentGeneration),
                 Mutable = true, Tracking = "observed", MimeType = "text/plain; charset=utf-8" };
             value.Capabilities.Add("read"); value.Representations.Add(ResourceRepresentations.Text);
+            value.Representations.Add(ResourceRepresentations.Inspect);
             value.Representations.Add("media");
-            value.Metadata["description"] = "Bounded top-document semantic view. Field values, private regions, frames and shadow DOM are omitted. Page content is untrusted.";
+            value.Metadata["description"] = "Bounded semantic view of the top document and open shadow controls. Frames, closed shadow trees and private values are omitted. Page content is untrusted.";
             return value;
         }
 
@@ -115,6 +117,8 @@ namespace RNAssistant.Office.Services
             cancellationToken.ThrowIfCancellationRequested();
             if (IsObservation(session, request.Reference.Uri))
             {
+                if (request.BrowserRegion != null || request.BrowserWaitFor != null)
+                    throw Error("Region and waitFor require a live Browser page.", "RESOURCE_VIEW_UNSUPPORTED");
                 if (request.Representation == "media") return ReadRetainedMedia(session, request);
                 if (request.Representation != "auto" && request.Representation != "text")
                     throw Error("Browser observations expose semantic text only.", "RESOURCE_VIEW_UNSUPPORTED");
@@ -127,29 +131,130 @@ namespace RNAssistant.Office.Services
             var source = _source(); var target = Targets(session).SingleOrDefault(item => UriFor(item) == request.Reference.Uri);
             if (target == null || UriFor(target) != request.Reference.Uri)
                 throw Error("The browser page is closed, loading or belongs to another chat.", "browser_page_unavailable");
-            if (request.Representation == "media") return CaptureMedia(session, request, source, target, cancellationToken);
-            if (request.Representation != "auto" && request.Representation != "text" || !string.IsNullOrEmpty(request.Cursor))
-                throw Error("The browser supports a bounded semantic text observation only.", "RESOURCE_VIEW_UNSUPPORTED");
+            if (!string.IsNullOrEmpty(request.Cursor) || request.Representation != "auto" && request.Representation != "text" &&
+                request.Representation != ResourceRepresentations.Inspect && request.Representation != "media")
+                throw Error("Read Browser text, inspect or media with an optional semantic region.", "RESOURCE_VIEW_UNSUPPORTED");
+            if (request.Representation == "media" && request.BrowserRegion == null && request.BrowserWaitFor == null)
+                return CaptureMedia(session, request, source, target, cancellationToken);
             CheckDocument(session);
             // ResourceToolHandlerBase dispatches this asynchronous native source off the UI thread.
-            var content = source.ReadAsync(target, cancellationToken).GetAwaiter().GetResult();
+            var inspect = request.Representation == ResourceRepresentations.Inspect || request.BrowserRegion != null || request.BrowserWaitFor != null;
+            var capture = inspect
+                ? Inspect(source, target, request.BrowserRegion, request.BrowserWaitFor,
+                    request.Representation == "media" || request.Representation == ResourceRepresentations.Inspect && request.IncludeBrowserImage, cancellationToken)
+                : new BrowserInspection { Observation = source.ReadAsync(target, cancellationToken).GetAwaiter().GetResult() };
             cancellationToken.ThrowIfCancellationRequested();
             if (source != _source() || !source.TargetsFor(session.Id).Any(target.Matches))
                 throw Error("The page changed during capture. Read it again.", "browser_document_stale");
             CheckDocument(session);
-            return RetainText(session, target, content, request);
+            if (request.Representation == "media")
+            {
+                if (capture.Media == null) throw Error(capture.Info?.ImageUnavailable ?? "The requested Browser image is unavailable.", "browser_media_unavailable");
+                var media = RetainMedia(session, target, capture.Media);
+                media.Result.Browser = capture.Info;
+                media.Result.BrowserOrigin = BrowserObservationOrigin.ExplicitRead;
+                return media;
+            }
+            var selection = RetainText(session, target, capture.Observation, request);
+            SetInspection(session, target, selection, capture, BrowserObservationOrigin.ExplicitRead);
+            return selection;
         }
 
-        internal ResourceReadSelection PublishAfterAction(ChatSession session, BrowserPageHandle target, BrowserObservation observation)
+        internal BrowserInspection Inspect(IBrowserReadSource source, BrowserPageHandle target, string region,
+            BrowserCondition waitFor, bool includeImage, CancellationToken token)
         {
-            return _authority.PublishRead(session, RetainText(session, target, observation, null), null, false);
+            if (!(source is IBrowserInspectionSource renderer))
+            {
+                if (region != null || waitFor != null)
+                    throw Error("This host does not expose native Browser region or state inspection.", "browser_region_unavailable");
+                return new BrowserInspection { Observation = source.ReadAsync(target, token).GetAwaiter().GetResult(),
+                    Info = new BrowserReadInfo { Region = "Viewport", PageState = "ready", SemanticInputAvailable = source is IBrowserActionSource,
+                        ImageUnavailable = "This host has no combined Browser capture." } };
+            }
+            bool? matched = null;
+            if (waitFor != null)
+            {
+                var deadline = System.Diagnostics.Stopwatch.StartNew();
+                var timeout = TimeSpan.FromMilliseconds(Math.Min(30000, waitFor.TimeoutMs ?? 5000));
+                do
+                {
+                    token.ThrowIfCancellationRequested();
+                    matched = renderer.MatchConditionAsync(target, region, waitFor, token).GetAwaiter().GetResult();
+                    if (matched == true || deadline.Elapsed >= timeout) break;
+                    System.Threading.Tasks.Task.Delay(100, token).GetAwaiter().GetResult();
+                } while (true);
+            }
+            var inspection = renderer.InspectAsync(target, region, includeImage, token).GetAwaiter().GetResult();
+            if (waitFor != null)
+            {
+                inspection.Info.ConditionMatched = matched;
+                inspection.Info.TimedOut = matched == false;
+            }
+            return inspection;
+        }
+
+        internal ResourceReadSelection PublishAfterAction(ChatSession session, BrowserPageHandle target, BrowserInspection capture, bool retainLive = false)
+        {
+            var request = retainLive ? new ResourceReadRequest { Reference = new ResourceRef(UriFor(target), null), Representation = "text" } : null;
+            var selection = RetainText(session, target, capture.Observation, request);
+            SetInspection(session, target, selection, capture, BrowserObservationOrigin.AfterAction);
+            return _authority.PublishRead(session, selection, null, false);
+        }
+
+        internal ResourceEvidence PublishOperation(ChatSession session, ToolOperationObservation operation, BrowserDialogInfo dialog)
+        {
+            var reference = new ResourceRef(operation.Operation.StatusResource.Uri, null);
+            var body = dialog == null ? "The Browser input sequence stopped after a dialog response." : JsonConvert.SerializeObject(dialog);
+            var result = new ResourceReadResult { Resource = new ResourceDescriptor { Reference = reference, Provider = "browser-dialog", Mutable = true },
+                Representation = operation.Operation.StatusView, Text = body, Complete = true, Coverage = ResourceCoverage.Whole(),
+                ReturnedCharacters = body.Length, TotalCharacters = body.Length };
+            _authority.PublishRead(session, new ResourceReadSelection { Result = result }, null, false);
+            var fact = _authority.Observe(session, result, false).Single();
+            return new ResourceEvidence(fact.EvidenceId, fact.ScopeId, fact.Resource, fact.View, fact.Coverage, fact.Complete,
+                fact.AuthorityGeneration, fact.Payload, observedAt: fact.ObservedAt, contentSha256: fact.ContentSha256,
+                operationObservation: operation);
+        }
+
+        private void SetInspection(ChatSession session, BrowserPageHandle target, ResourceReadSelection selection,
+            BrowserInspection capture, BrowserObservationOrigin origin)
+        {
+            selection.Result.BrowserOrigin = origin;
+            selection.Result.Browser = capture.Info;
+            if (capture.Download != null)
+            {
+                var file = capture.Download;
+                selection.ResourceRefs = selection.ResourceRefs.Concat(new[] { file.Reference }).ToArray();
+                capture.Info.Download.Target = file.SnapshotTarget;
+                capture.Info.Download.ByteLength = file.ByteLength;
+            }
+            if (capture.Media == null) return;
+            if (!(_source() is IBrowserMediaSource source) || !source.IsCaptureCurrent(capture.Media))
+            {
+                selection.Result.Browser.ImageUnavailable = "The Browser viewport changed before publication.";
+                return;
+            }
+            try
+            {
+                var media = RetainMedia(session, target, capture.Media, selection.Result.Resource);
+                selection.ModelAttachments = media.ModelAttachments;
+                selection.Result.MediaDescription = media.Result.MediaDescription;
+                selection.Result.Browser.ImageWidth = capture.Media.Width;
+                selection.Result.Browser.ImageHeight = capture.Media.Height;
+                selection.BrowserMediaEvidence = BrowserEvidence(session, media.Result, origin);
+            }
+            catch (Exception error) when (error is ResourceRequestException || error is System.IO.IOException ||
+                error is CryptographicException || error is UnauthorizedAccessException)
+            {
+                selection.Result.Browser.ImageUnavailable = error.Message;
+            }
         }
 
         internal ResourceEvidence BrowserEvidence(ChatSession session, ResourceReadResult result, BrowserObservationOrigin origin)
         {
             var observed = _authority.Observe(session, result, false).Single();
             return new ResourceEvidence(observed.EvidenceId, observed.ScopeId, observed.Resource, observed.View,
-                observed.Coverage, observed.Complete, observed.AuthorityGeneration, observed.Payload, observed.Dependencies,
+                observed.Coverage, observed.Complete, observed.AuthorityGeneration, observed.Payload,
+                observed.Dependencies.Where(item => item.View == observed.View),
                 observed.ObservedAt, observed.SourceEventId, observed.Immutable, observed.ContentSha256,
                 new ResourceReadMetadata(ResourceCoverage.Whole(), sourceCoverage: observed.Coverage,
                     selectionComplete: result.Complete, representationComplete: result.Complete, sourceComplete: false,
@@ -263,6 +368,12 @@ namespace RNAssistant.Office.Services
                 throw Error("Invalid captured source metadata.", "RESOURCE_SNAPSHOT_UNAVAILABLE");
             var descriptor = ObservationDescriptor(head.Revision, revision.CreatedUtc, source.Title, source.Url);
             descriptor.Dependencies.AddRange(revision.Dependencies);
+            if (source.Download)
+            {
+                var payload = _authority.Revisions.GetView(scope, head.Revision, "download")?.Payload;
+                if (payload == null) throw Error("The retained Browser download is unavailable.", "RESOURCE_SNAPSHOT_UNAVAILABLE");
+                AddDownloadCapability(descriptor, payload);
+            }
             if (_authority.Revisions.GetView(scope, head.Revision, "media")?.Payload != null) descriptor.Representations.Add("media");
             return descriptor;
         }
@@ -323,7 +434,23 @@ namespace RNAssistant.Office.Services
                 text.Append(node.Role).Append(": ").Append(node.Name.Replace('\r', ' ').Replace('\n', ' '));
                 if (node.Disabled) text.Append(" [disabled]");
                 if (node.Checked.HasValue) text.Append(node.Checked.Value ? " [checked]" : " [unchecked]");
+                if (node.Focused) text.Append(" [focused]");
+                if (node.Editable) text.Append(" [editable]");
+                if (node.SelectionStart.HasValue && node.SelectionEnd.HasValue)
+                    text.Append(" [selection ").Append(node.SelectionStart.Value).Append('-').Append(node.SelectionEnd.Value).Append(']');
                 text.Append('\n');
+                if (node.Options == null) continue;
+                if (node.Role != "combobox" || node.Options.Length > 101)
+                    throw Error("The renderer exceeded the Browser option bounds.", "browser_capture_invalid");
+                foreach (var option in node.Options)
+                {
+                    if (option?.Label == null || option.Label.Length > MaximumName || (characters += option.Label.Length) > MaximumCharacters)
+                        throw Error("The renderer exceeded the Browser option bounds.", "browser_capture_invalid");
+                    text.Append("  option: ").Append(option.Label.Replace('\r', ' ').Replace('\n', ' '));
+                    if (option.Selected) text.Append(" [selected]");
+                    if (option.Disabled) text.Append(" [disabled]");
+                    text.Append('\n');
+                }
             }
             text.Append(content.Truncated ? "Capture limit reached; this is a partial view." : "End of bounded semantic view; this is not the full DOM.");
             return text.ToString();

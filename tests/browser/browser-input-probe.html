@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Проверка ввода Browser</title>
+<style>
+  body { font: 16px system-ui; margin: 12px; color: #142133; }
+  p { margin: 8px 0; }
+  button, select, input, textarea { font: inherit; margin: 4px; }
+  canvas { display: block; max-width: 100%; background: #f3f5f8; border: 1px solid #445; }
+  output { display: block; font-variant-numeric: tabular-nums; }
+  [contenteditable] { border: 1px solid; padding: 4px; overflow: hidden; }
+</style>
+<h1>Ввод Browser</h1>
+<button id="count">Увеличить счётчик</button>
+<select aria-label="Цвет"><option>Синий</option><option disabled>Серый</option><option>Красный</option></select>
+<input aria-label="Текст" placeholder="Текст">
+<div role="textbox" contenteditable="true" aria-label="Редактор">Начальный текст</div>
+<output id="result"></output>
+<canvas width="260" height="115" aria-label="Холст"></canvas>
+<p>
+  <button id="confirm">Показать диалог</button>
+  <input type="file" id="upload" aria-label="Файл для импорта">
+  <a id="download" download="browser-probe.txt">Скачать результат</a>
+</p>
+<output id="fileStatus"></output>
+<script>
+  const result = document.querySelector('#result');
+  const canvas = document.querySelector('canvas');
+  const ink = canvas.getContext('2d');
+  const totals = { click: 0, key: 0, wheel: 0, down: 0, move: 0, up: 0 };
+  let held = false;
+  function show() {
+    result.textContent = 'Клики ' + totals.click + ' · Клавиши ' + totals.key + ' · Колесо ' + totals.wheel +
+      ' · Холст ' + totals.down + '/' + totals.move + '/' + totals.up + ' · Кнопка ' +
+      (held ? 'нажата' : 'отпущена') + ' · Фокус ' + (document.hasFocus() ? 'страница' : 'вне страницы');
+  }
+  document.querySelector('#count').onclick = () => { totals.click++; show(); };
+  document.addEventListener('keydown', () => { totals.key++; show(); });
+  document.addEventListener('wheel', () => { totals.wheel++; show(); }, { passive: true });
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    held = true; totals.down++; canvas.setPointerCapture(event.pointerId);
+    ink.beginPath(); ink.moveTo(event.offsetX, event.offsetY); show();
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (!held) return;
+    totals.move++; ink.lineTo(event.offsetX, event.offsetY); ink.stroke(); show();
+  });
+  canvas.addEventListener('pointerup', () => { held = false; totals.up++; show(); });
+  canvas.addEventListener('pointercancel', () => { held = false; show(); });
+  window.addEventListener('focus', show);
+  window.addEventListener('blur', show);
+  const fileStatus = document.querySelector('#fileStatus');
+  document.querySelector('#confirm').onclick = () => { fileStatus.textContent = confirm('Подтвердить действие?') ? 'Диалог принят' : 'Диалог отклонён'; };
+  document.querySelector('#upload').onchange = event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    setTimeout(async () => {
+      try { fileStatus.textContent = 'Прочитано ' + (await file.arrayBuffer()).byteLength + ' байт'; }
+      catch { fileStatus.textContent = 'Файл стал недоступен'; }
+    }, 1500);
+  };
+  const download = document.querySelector('#download');
+  download.href = URL.createObjectURL(new Blob(['Browser probe completed\n'], { type: 'text/plain' }));
+  show();
+</script>
+</html>

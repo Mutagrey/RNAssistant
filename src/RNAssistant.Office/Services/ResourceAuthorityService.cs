@@ -551,7 +551,7 @@ namespace RNAssistant.Office.Services
             var expected = StringArgument(arguments, "expectedRevision");
             var browser = RNAssistant.Office.Tools.ExternalBrowserToolHandler.Owns(operation)
                 ? JsonConvert.DeserializeObject<RNAssistant.Office.Tools.ExternalBrowserPrepared>(preparedStateJson) : null;
-            if (browser != null) expected = browser.Observation?.Revision;
+            if (browser != null) expected = browser.Visual ? null : browser.Observation?.Revision;
             var lease = _journal.AcquireScope(scope, ResourceMutationDomains.IsDocumentArtifactOperation(operation));
             try
             {

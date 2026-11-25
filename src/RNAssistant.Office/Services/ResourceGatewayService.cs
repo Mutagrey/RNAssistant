@@ -285,6 +285,9 @@ namespace RNAssistant.Office.Services
                     true);
             }
             var provider = ProviderFor(request.Reference.Uri);
+            if (!(provider is ExternalBrowserResourceProvider) && (request.BrowserRegion != null || request.BrowserWaitFor != null ||
+                request.Representation == ResourceRepresentations.Inspect))
+                throw new ResourceRequestException("Inspect, region and waitFor require a live Browser target.", "RESOURCE_VIEW_UNSUPPORTED", false);
             var live = provider is ILiveOfficeResourceProvider;
             var address = ResourceUri.Parse(request.Reference.Uri);
             if (address.Provider == "chat" && address.Segments.Count >= 3 &&
@@ -391,6 +394,8 @@ namespace RNAssistant.Office.Services
 
         internal IReadOnlyList<ResourceEvidence> Evidence(ChatSession session, ResourceReadResult result)
         {
+            if (result.BrowserOrigin.HasValue && BrowserProvider != null)
+                return new[] { BrowserProvider.BrowserEvidence(session, result, result.BrowserOrigin.Value) };
             if (_authority != null) _authority.RetainView(session, result,
                 ProviderFor(result.Resource.Reference.Uri) is ILiveOfficeResourceProvider);
             return _authority == null ? new ResourceEvidence[0] :

@@ -302,6 +302,12 @@ Workspace discovery call (`type=browser`) or Office discovery call
 ordinary Workspace; absence of a narrow search result never proves the owner has no
 source or that the network blocked it.
 
+Use `core.read` on a live Browser target for `inspect`, `text` or `media`.
+Browser actions return the observation for the next decision when available.
+Click accepts optional `expect`. Canvas drag accepts `surface` and `path`
+or `strokes` in delivered image pixels.
+[Browser contract](browser/03_CONTRACTS.md#визуальный-ввод--2026-11-25)
+
 `office.macro.run` normal return still has `Outcome=Unknown`; it records
 `OpaqueActionCompleted` and supports only an explicit unverified/partial invocation
 limitation, never a verified effect. A bare new VBA module name is now rejected as `creation_target_invalid` with

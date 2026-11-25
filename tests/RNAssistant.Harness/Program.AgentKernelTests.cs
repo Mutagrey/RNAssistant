@@ -878,6 +878,26 @@ namespace RNAssistant.Harness
 
         private static async Task KernelBrowserManualVerification()
         {
+            var scope = new ResourceAuthorityScopeId("conversation", "chat");
+            var resource = new ResourceIdentity(ResourceUri.Create("browser-dialog", "chat", "page", "call"));
+            var originalCall = new ToolCall("call", "browser.click", "{}");
+            var operation = new ToolOperationReference("page", "1", "run", originalCall.Id,
+                AgentProgressTracker.Signature(originalCall), resource, "status");
+            var completed = DateTime.UtcNow.AddSeconds(-1);
+            var pending = new ToolExecutionProgress(ToolExecutionOutcome.Unknown, completedUtc: completed,
+                operation: operation, manualVerificationRequired: true);
+            var resolved = new ToolOperationObservation(operation, ToolOperationState.StoppedUnverified, DateTime.UtcNow,
+                executionStopped: true, safeToInvokeAgain: false, browserInspectionComplete: true);
+            var observation = new ResourceEvidence("browser-dialog-evidence", scope, new ResourceRef(resource.Uri, "resolved"), "status",
+                ResourceCoverage.Whole(), true, 1, observedAt: resolved.NativeObservedAtUtc, operationObservation: resolved);
+            var browserTracker = new AgentProgressTracker();
+            browserTracker.Observe(originalCall, pending, "Pending dialog", null, null);
+            AssertTrue(browserTracker.InspectionRequired, "a pending Browser dialog requires inspection");
+            browserTracker.Observe(new ToolCall("answer", "browser.dialog", "{}"), new ToolExecutionProgress(ToolExecutionOutcome.Ok),
+                "Dialog answered", new[] { observation }, null);
+            AssertTrue(!browserTracker.InspectionRequired, "confirmed Browser dialog stop resolves the inspection");
+            AssertTrue(!browserTracker.CanDispatch(originalCall, out _, out _, out _), "dialog response never makes the original input replayable");
+
             foreach (var outcome in new[] { ConversationOutcome.Partial, ConversationOutcome.UnableToComplete })
             {
                 var tool = RNAssistant.Office.Tools.ExternalBrowserToolHandler.Catalog().Single(entry =>

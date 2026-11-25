@@ -14,10 +14,23 @@ namespace RNAssistant.Core.Services
         { return new JObject { ["type"] = "string", ["maxLength"] = 256, ["pattern"] = @"^\$(?:\.[A-Za-z_][A-Za-z0-9_]*)*$",
             ["description"] = "Optional JSON record-array path. Omit for Office targets: runtime selects the canonical view. For JSON use $ or a declared property such as $.records. This is not a page index, file path or worksheet address." }; }
 
+        public static JObject BrowserRegion() => new JObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 160,
+            ["description"] = "Exact semantic region from the local Browser observation." };
+
+        public static JObject BrowserCondition(int maximumTimeout, params string[] nativeKinds) => new JObject { ["type"] = "object",
+            ["description"] = "Check a bounded condition on an observed Browser element.", ["properties"] = new JObject {
+            ["kind"] = new JObject { ["type"] = "string", ["description"] = "The state to check.", ["enum"] = new JArray("visible", "hidden", "text", "value", "checked", "selected", "pressed", "expanded", "focus", nativeKinds) },
+            ["name"] = new JObject { ["type"] = "string", ["description"] = "Exact semantic target. A click condition can use its clicked target by omitting name.", ["minLength"] = 1, ["maxLength"] = 160 },
+            ["value"] = new JObject { ["type"] = "string", ["description"] = "Exact text, textbox value or selected option label.", ["maxLength"] = 1024 },
+            ["state"] = new JObject { ["type"] = "boolean", ["description"] = "Desired checked, pressed or expanded state." },
+            ["timeoutMs"] = new JObject { ["type"] = "integer", ["description"] = "Maximum wait in milliseconds.", ["minimum"] = 0, ["maximum"] = maximumTimeout }
+        }, ["required"] = new JArray("kind"), ["additionalProperties"] = false };
+
         public static string Office()
         {
             var target = "\"target\":" + SemanticTarget().ToString(Formatting.None);
-            const string representation = "\"representation\":{\"type\":\"string\",\"description\":\"Representation to read. Complete views cannot be combined with table/tree selectors.\",\"enum\":[\"metadata\",\"text\",\"structure\",\"source\",\"media\",\"formulas\",\"bindings\",\"dependencies\",\"status\",\"table\",\"tree\"]}";
+            const string representation = "\"representation\":{\"type\":\"string\",\"description\":\"Representation to read. Complete views cannot be combined with table/tree selectors.\",\"enum\":[\"metadata\",\"text\",\"structure\",\"source\",\"media\",\"inspect\",\"formulas\",\"bindings\",\"dependencies\",\"status\",\"table\",\"tree\"]}";
+            var browser = "\"region\":" + BrowserRegion().ToString(Formatting.None) + ",\"waitFor\":" + BrowserCondition(30000, "dialog", "download").ToString(Formatting.None);
             const string procedure = "\"procedure\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Unique VBA procedure name, case-insensitive and without brackets. Selects its declaration through End Sub/Function/Property from one exact source snapshot.\"},\"procedureKind\":{\"type\":\"string\",\"enum\":[\"sub\",\"function\",\"property-get\",\"property-let\",\"property-set\"],\"description\":\"Optional exact kind; use to disambiguate property accessors. Conditional duplicate declarations still require line/character selectors.\"}";
             const string section = "\"section\":{\"type\":\"string\",\"description\":\"Exact unique visible ATX or Setext heading title copied from the Markdown outline, without heading markers. Includes nested subsections; maximum selected text is 32000 characters. Does not grant whole-resource read evidence.\",\"minLength\":1,\"maxLength\":200}";
             const string part = "\"partNumber\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"1-based text/source part of an indexed uploaded or authored artifact, not a live VBA module; each part has at most 32000 characters.\"}";
@@ -27,8 +40,10 @@ namespace RNAssistant.Core.Services
             const string pageRange = "\"startPage\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Zero-based first PDF page.\"},\"pageCount\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Requested number of consecutive complete extracted pages; nextPageIndex continues if the model budget fills.\"}";
             const string treeSelector = "\"pointer\":{\"type\":\"string\",\"description\":\"RFC 6901-style pointer for JSON/YAML, empty string for root; copy exact key spelling and escape ~ as ~0, / as ~1.\"},\"depth\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Levels of descendants to return, default 1.\"}";
             var selectors = "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum rows in this table batch.\",\"minimum\":1,\"maximum\":5000},\"offset\":{\"type\":\"integer\",\"description\":\"Zero-based table row offset.\",\"minimum\":0}" + ",\"path\":" + RecordPath().ToString(Formatting.None) + ",\"fields\":{\"type\":\"array\",\"description\":\"Exact column keys from returned columns metadata, not display headings or translated aliases.\",\"maxItems\":128,\"items\":{\"type\":\"string\",\"maxLength\":128}}";
-            return "{\"type\":\"object\",\"properties\":{" + target + "," + representation + "," + section + "," + procedure + "," + part + "," + page + "," + pageRange + "," + selectors + "," + lines + "," + chars + "," + treeSelector +
+            return "{\"type\":\"object\",\"properties\":{" + target + "," + representation + "," + section + "," + procedure + "," + part + "," + page + "," + pageRange + "," + selectors + "," + lines + "," + chars + "," + treeSelector + "," + browser +
                 "},\"required\":[\"target\"],\"additionalProperties\":false,\"anyOf\":[" +
+                "{\"type\":\"object\",\"description\":\"Inspect a live Browser target, optionally selecting a semantic region or waiting for a state.\",\"properties\":{" + target + "," + browser +
+                ",\"representation\":{\"type\":\"string\",\"description\":\"inspect combines text and available media. text omits images. media requires an image.\",\"enum\":[\"inspect\",\"text\",\"media\"]}},\"required\":[\"target\"],\"additionalProperties\":false}," +
                 "{\"type\":\"object\",\"description\":\"Read one complete metadata, text, structure, source, media, or formulas representation. Do not send limit, offset, path, or fields.\",\"properties\":{" + target + "," +
                 "\"representation\":{\"type\":\"string\",\"description\":\"Complete representation to read; omit for provider-selected auto.\",\"enum\":[\"metadata\",\"text\",\"structure\",\"source\",\"media\",\"formulas\",\"bindings\",\"dependencies\",\"status\"]}},\"required\":[\"target\"],\"additionalProperties\":false}," +
                 "{\"type\":\"object\",\"description\":\"Read bounded rows. Structural selectors are valid only in this table branch.\",\"properties\":{" + target + "," +

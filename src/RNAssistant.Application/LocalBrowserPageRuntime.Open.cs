@@ -35,12 +35,17 @@ namespace RNAssistant.Application
                     " · " + new string((target.RelativePath ?? target.EntryPath ?? "HTML").Take(96).ToArray()) }).ToArray();
         }
         private static string SourceBinding(BrowserAgentOpenRequest request)
-        { return request.OwnerScope.Kind + "\n" + request.OwnerScope.ScopeId + "\n" + request.OwnerScope.ChatId + "\n" + request.Target.DisplayLocator + "\n" + request.Target.SavedVersionId; }
+        {
+            var source = request.ExistingPage == null ? request.Target.DisplayLocator + "\n" + request.Target.SavedVersionId :
+                request.ExistingPage.SessionId + "\n" + request.ExistingPage.DocumentGeneration + "\n" + request.ExistingPage.ContentRevision;
+            return request.OwnerScope.Kind + "\n" + request.OwnerScope.ScopeId + "\n" + request.OwnerScope.ChatId + "\n" + source;
+        }
         public Task<BrowserPageStateDto> OpenAgentAsync(BrowserAgentOpenRequest request, Action beforeDispatch, CancellationToken token)
         {
-            if (request?.Target == null || request.OwnerScope == null || !Key(request.RunId) || !Key(request.CallId) || !Key(request.OperationId) ||
+            if (request == null || (request.Target == null) == (request.ExistingPage == null) || request.OwnerScope == null ||
+                !Key(request.RunId) || !Key(request.CallId) || !Key(request.OperationId) ||
                 string.IsNullOrWhiteSpace(request.OwnerScope.ChatId) || request.OwnerScope.Kind == BrowserOwnerKind.User ||
-                request.Target.OwnerScope == null || !request.Target.OwnerScope.Matches(request.OwnerScope) || _requestDockOpen == null)
+                (request.Target?.OwnerScope ?? request.ExistingPage?.OwnerScope)?.Matches(request.OwnerScope) != true || _requestDockOpen == null)
                 throw new InvalidOperationException("An exact run, source owner and Dock route are required.");
             AgentOpen operation; var sourceBinding = SourceBinding(request); var binding = sourceBinding + "\n" + request.RunId + "\n" + request.CallId;
             lock (_sync)
@@ -79,11 +84,15 @@ namespace RNAssistant.Application
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (!OpenableTargetsFor(request.OwnerScope).Any(t => t.Target.DisplayLocator == request.Target.DisplayLocator && t.Target.SavedVersionId == request.Target.SavedVersionId))
-                    throw new InvalidOperationException("The source is no longer available in this conversation.");
-                var resolved = _resolve(new BrowserResolveRequest { OwnerScope = request.OwnerScope, Locator = request.Target.DisplayLocator });
-                if (!SameOpenTarget(resolved?.Target, request.Target) || resolved.Target.OwnerScope?.Matches(request.OwnerScope) != true)
-                    throw new InvalidOperationException(resolved?.Message ?? "The exact source changed before open.");
+                BrowserResolveResult resolved = null;
+                if (request.ExistingPage == null)
+                {
+                    if (!OpenableTargetsFor(request.OwnerScope).Any(t => t.Target.DisplayLocator == request.Target.DisplayLocator && t.Target.SavedVersionId == request.Target.SavedVersionId))
+                        throw new InvalidOperationException("The source is no longer available in this conversation.");
+                    resolved = _resolve(new BrowserResolveRequest { OwnerScope = request.OwnerScope, Locator = request.Target.DisplayLocator });
+                    if (!SameOpenTarget(resolved?.Target, request.Target) || resolved.Target.OwnerScope?.Matches(request.OwnerScope) != true)
+                        throw new InvalidOperationException(resolved?.Message ?? "The exact source changed before open.");
+                }
                 BrowserDockOpenRequest dock;
                 await _commands.WaitAsync(token).ConfigureAwait(false);
                 try {
@@ -95,8 +104,23 @@ namespace RNAssistant.Application
                             o.TabId != null && _pages.ContainsKey(o.TabId)))
                             throw new InvalidOperationException("The previous open is unknown. Close its Browser tab manually before opening again.");
                         token.ThrowIfCancellationRequested();
-                        operation.Target = resolved.Target; operation.Locator = resolved.Locator;
-                        var existing = _pages.Values.Select(p => p.State).FirstOrDefault(p => MatchesOpenSource(operation, p));
+                        BrowserPageStateDto existing;
+                        if (request.ExistingPage != null)
+                        {
+                            var exact = request.ExistingPage;
+                            if (!_pages.TryGetValue(exact.BrowserTabId, out var owned) || !TargetsFor(exact.ChatId).Any(exact.Matches) ||
+                                owned.State.Status != BrowserPageStatus.Ready || owned.State.SessionId != exact.SessionId ||
+                                owned.State.DocumentGeneration != exact.DocumentGeneration || !owned.State.OwnerScope.Matches(exact.OwnerScope))
+                                throw new InvalidOperationException("The exact Browser tab changed before activation.");
+                            existing = owned.State;
+                            operation.Target = existing.Target;
+                            operation.Locator = existing.Url;
+                        }
+                        else
+                        {
+                            operation.Target = resolved.Target; operation.Locator = resolved.Locator;
+                            existing = _pages.Values.Select(p => p.State).FirstOrDefault(p => MatchesOpenSource(operation, p));
+                        }
                         if (existing == null && _pages.Count >= 16)
                             throw new InvalidOperationException("Открыто 16 страниц. Закройте одну перед открытием новой.");
                         operation.TabId = existing?.BrowserTabId ?? "browser-" + Guid.NewGuid().ToString("N");
@@ -113,7 +137,8 @@ namespace RNAssistant.Application
                             throw new InvalidOperationException("The Browser page changed before Dock placement.");
                         operation.SessionId = page.State.SessionId; operation.Generation = page.State.DocumentGeneration;
                         dock = new BrowserDockOpenRequest { Origin = BrowserDockOpenOrigin.Agent, BrowserTabId = operation.TabId,
-                            OperationId = request.OperationId, OwnerScope = request.OwnerScope, Locator = state.Url, Title = state.Title, Page = Copy(page.State) };
+                            OperationId = request.OperationId, OwnerScope = request.OwnerScope, Locator = state.Url, Title = state.Title,
+                            Page = Copy(page.State), Activate = request.ExistingPage != null };
                     }
                 }
                 finally { _commands.Release(); }

@@ -1,5 +1,30 @@
 # Universal Browser: предлагаемые контракты
 
+## Передача управления — 2026-11-25
+
+Перед вводом агента `LocalBrowserPage` блокирует физический ввод в дочерней панели
+WebView2 через `EnableWindow` и проверяет состояние HWND. При отказе барьера вызов
+останавливается до отправки ввода. Команда `TakeControl` отменяет текущий ввод,
+дожидается освобождения удерживаемых клавиш и кнопок, восстанавливает ручной ввод
+в панели и запрашивает паузу привязанного запуска. Неизвестный эффект сохраняет
+запрет повтора. `TakeControl` и `ResumeAgent` проверяют session, поколение страницы
+и `controlRevision`. `ResumeAgent` требует нового чтения перед действием. Закрытие
+страницы уничтожает её панель. Глобальные Windows-хуки удалены.
+
+## Визуальный ввод — 2026-11-25
+
+`core.read` для живого Browser по умолчанию возвращает `inspect`. `text` возвращает семантику, `media` требует доставляемый снимок. `region` принимает выданную метку. `waitFor` возвращает свежий осмотр с `conditionMatched` и `timedOut`.
+
+После открытия или действия тот же provider публикует наблюдение. Доставленные независимые text/media views разрешают следующий вызов в той же странице и run. `point`, `path` и `strokes` используют пиксели доставленного изображения с учётом crop и масштаба. Геометрия именованного canvas проверяется во время жеста. Захват до 4 MiB, 4 Mi pixels и 4096 на сторону маскирует нативные поля и отказывает на закрытых областях.
+
+`browser.click` принимает необязательное `expect`. При расхождении условия завершённый ввод с наблюдением отдаёт `postcondition_not_met` и `ObservedAfterInput`. `press_key` фокусирует элемент без клика. `select` использует выданный вариант. Скрытые и защищённые варианты и группы исключаются из осмотра. Выбор отказывается, если путь нативных клавиш проходит через защищённый вариант. Незавершённый жест отдаёт подтверждённый префикс. `Unknown` сохраняет запрет повтора.
+
+`browser.dialog` отвечает на ожидающий диалог текущего вызова. Очередь освобождается на время ответа. Подтверждённая остановка исходного ввода сохраняет его `Unknown`.
+
+`browser.upload` принимает адресованные вложения и сохранённые результаты этой беседы. После подготовки временных файлов runtime повторно проверяет исходное поле и допустимость файлов, затем передаёт их точному элементу. Выбор проверяется по имени и размеру. Временные файлы живут до остановки страницы.
+
+`expect.kind=download` разрешает одно локальное скачивание перед отправкой клика. После подтверждения WebView2 provider публикует точные байты в CAS беседы. Вкладка может закрыться во время публикации. Состояние `Completed` означает, что ресурс опубликован. Осмотр возвращает его адрес, а `core.find` находит его среди сохранённых наблюдений без открытой вкладки.
+
 ## Размещение и дерево файлов — 2026-11-20
 
 `Attach` и `Layout` принимают до трёх `cutouts` в координатах CSS viewport Shell.
@@ -115,8 +140,8 @@ A coordinate mouse move is followed by another hit/layout check before pressing.
 Native admission reports why it refused input, including absent or ambiguous
 names, capture limits, stale observations and targets outside the viewport.
 
-A completed click with a current post-action observation and unmet or unspecified
-`expectedText` yields `ObservedAfterInput`. A mismatch reports
+A completed click with a current post-action observation and an unmet or
+unspecified `expect` yields `ObservedAfterInput`. An unmet condition reports
 `postcondition_not_met` and returns the observation for the next action in the
 same run. After possible dispatch, a missing acknowledgement or current read-back
 yields `Unknown` and blocks further input on that tab.
@@ -162,13 +187,11 @@ creates no history or DataSources. Document HTML workspaces keep their declared
 keep package member/SDK routes and do not implicitly receive the workspace vendor pool.
 The final consumer closes the worker broker; profile cleanup waits for process exit.
 
-Input uses native CDP, not DOM event dispatch/value assignment. Semantic admission
-pins exact observation/geometry/control state; read-back is bounded and Unknown is
-not retried. OS hooks distinguish physical input from agent input. Hook failure
-refuses agent input while preserving manual page execution. Native dialogs and file
-choosers are not silently accepted by agent actions. Screenshot inspection refuses
-private/form/opaque/embedded/shadow content; native privacy evidence remains open.
-Coordinate actions and native selection/highlight remain the next adapter slice.
+Input uses native CDP. Semantic admission pins exact observation, geometry and
+control state. Read-back is bounded and Unknown blocks replay. [Input ownership](#передача-управления--2026-11-25)
+uses the page's child window. Native dialogs and file choosers require explicit
+handling. Screenshot inspection masks supported form controls and refuses private,
+opaque, embedded or shadow content. Native privacy evidence remains open.
 
 ## Interactive content binding — F2c in progress, 2026-11-13
 

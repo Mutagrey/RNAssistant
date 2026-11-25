@@ -137,7 +137,8 @@ namespace RNAssistant.Office.Services
                 browserPageTarget: CaptureBoundBrowserPageTarget(),
                 referencedResourceTarget: referencedTarget,
                 referencedResourceError: referencedError, ownsSearch: (run, call) =>
-                    (_nativeTools.HandlerFor(ResourceToolCatalog.SearchToolId) as IToolContinuationOwner)?.OwnsResult(run, call) == true).ConfigureAwait(false);
+                    (_nativeTools.HandlerFor(ResourceToolCatalog.SearchToolId) as IToolContinuationOwner)?.OwnsResult(run, call) == true,
+                browserMediaCurrent: evidence => _executor.ResourceGateway.BrowserProvider?.IsMediaCurrent(evidence) == true).ConfigureAwait(false);
         }
 
         private void RefreshBrowserContext()

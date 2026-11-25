@@ -9,6 +9,7 @@ namespace RNAssistant.Office.Services
 {
     internal sealed partial class ResourceGatewayService
     {
+        internal byte[] BrowserUploadBytes(PayloadRef payload) => _authority.Payloads.ReadBytes(payload.ToBlobReference());
         internal static bool IsBinaryView(string view)
         { return view == ResourceRepresentations.Raw || view == ResourceRepresentations.Image || view == ResourceRepresentations.Thumbnail ||
             view == ResourceRepresentations.RenderPage || view == ResourceRepresentations.PageThumbnail; }

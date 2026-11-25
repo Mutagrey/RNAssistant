@@ -22,7 +22,13 @@ const { withPreviewPage } = require('./preview-session');
         url:p.locator,title:'Локальная страница',revision:1,visitRevision:1,documentGeneration:1,status:'Starting',attached:false,controlRevision:1,chatBound:!!p.ownerScope.chatId,
         target:{kind:'WorkspaceHtmlProject',state:'Ready',workspaceId:'project',ownerScope:p.ownerScope,relativePath:'index.html',capabilities:{source:true}}};
       if (p.action === 'Attach') { value.attached=true;value.status='Ready'; }
-      if (p.action === 'ResumeAgent') { nativeLayout.assertRevision=p.controlRevision;value.manualControl=false;value.controlRevision++; }
+      if (p.action === 'TakeControl' || p.action === 'ResumeAgent') {
+        if (p.generation !== value.documentGeneration || p.controlRevision !== value.controlRevision)
+          return Promise.reject(new Error('stale control command'));
+        value.manualControl = p.action === 'TakeControl';
+        value.nativeInputBlocked = false;
+        value.controlRevision++;
+      }
       if (p.action === 'Close') value.status='Closed';
       value.revision++;return Promise.resolve(structuredClone(value));
     };
@@ -120,8 +126,17 @@ const { withPreviewPage } = require('./preview-session');
     return before;
   });
   await page.waitForFunction(count=>nativeLayout.calls.filter(c=>c.action==='Layout').length===count+1,layoutsBeforeInvalidation);
-  await page.evaluate(() => {const value=nativeLayout.value;value.manualControl=true;value.controlRevision=2;value.revision++;RNAssistantBrowser.apply(structuredClone(value));});
-  assert.equal(await root.getByRole('button',{name:'Продолжить агентом'}).count(),0,'manual takeover has no resume button');
+  await page.evaluate(() => {
+    const value = nativeLayout.value;
+    value.nativeInputBlocked = true;
+    value.revision++;
+    RNAssistantBrowser.apply(structuredClone(value));
+  });
+  await more.click();
+  const takeover = page.getByRole('menuitem', {name:'Взять управление', exact:true});
+  assert.match(await takeover.getAttribute('title'), /Агент управляет страницей/);
+  await takeover.click();
+  await page.waitForFunction(() => nativeLayout.value.manualControl && !nativeLayout.value.nativeInputBlocked);
   await page.setViewportSize({width:420,height:800});await page.evaluate(()=>document.documentElement.style.zoom='1.25');
   await page.waitForTimeout(150);
   assert.ok(await root.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
@@ -142,17 +157,27 @@ const { withPreviewPage } = require('./preview-session');
   assert.equal(await root.getByRole('button',{name:'Обсудить в чате рядом',exact:true}).isVisible(),false,'compact header folds discuss into overflow');
   await more.click();
   assert.equal(await page.getByRole('menuitem',{name:'Обсудить в чате рядом',exact:true}).isVisible(),true,'overflow keeps compact Browser actions reachable');
+  const resume = page.getByRole('menuitem', {name:'Вернуть управление агенту', exact:true});
+  await resume.waitFor();
   await expectCutout('.rna-action-menu-popup');
   if (process.env.BROWSER_SCREENSHOT) await page.screenshot({path:process.env.BROWSER_SCREENSHOT+'-narrow.png'});
   await page.keyboard.press('Escape');
   await expectUncovered();
   const latest = await page.evaluate(()=>nativeLayout.calls.filter(c=>c.action==='Layout').at(-1).bounds);
   assert.ok(latest.width > 0 && latest.x + latest.width <= latest.viewportWidth + 1);
-  await page.locator('#productMobileMenuButton').click();
-  await page.waitForFunction(()=>nativeLayout.assertRevision===2);
-  assert.equal(await page.evaluate(()=>nativeLayout.assertRevision),2);
+  await page.locator('#productMobileMenuButton').focus();
+  assert.equal(await page.evaluate(() => nativeLayout.calls.some(call => call.action === 'ResumeAgent')), false,
+    'moving focus to the Shell leaves the page in manual mode');
+  await more.click();
+  await resume.click();
+  await page.waitForFunction(() => nativeLayout.value.manualControl === false);
+  assert.deepEqual(await page.evaluate(() => nativeLayout.calls
+    .filter(call => call.action === 'TakeControl' || call.action === 'ResumeAgent')
+    .map(call => [call.action, call.sessionId, call.generation, call.controlRevision])), [
+    ['TakeControl', 'native-session', 1, 1], ['ResumeAgent', 'native-session', 1, 2]
+  ]);
   await page.evaluate(()=>RNAssistantDockWorkspace.close('browser:native-layout'));
   assert.ok(await page.evaluate(()=>nativeLayout.calls.some(c=>c.action==='Close')));
   assert.deepEqual(errors,[]);
-  console.log('PASS native Browser layout: content bounds, source/preview, modal airspace, manual status, narrow zoom, close');
+  console.log('PASS native Browser layout: content bounds, source/preview, modal airspace, explicit takeover/resume, narrow zoom, close');
 }))().catch(error=>{console.error(error);process.exitCode=1;});

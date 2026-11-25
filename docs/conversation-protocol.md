@@ -453,6 +453,10 @@ A normally returned opaque call (`OpaqueActionCompleted=true`, effect remains
 macro run request therefore gets an accepted honest finish without claiming A1/A2 or
 other effects; a requested effect needs an exact read-back observation. No extra
 claim-scope field is added to the wire.
+Browser managed writes can report `ObservedAfterInput` after completed input,
+cleanup and a fresh exact observation. An unmet postcondition preserves the
+observation on an error terminal. A confirmed dialog stop resolves the inspection
+with the original replay guard still active.
 An admitted `finish/partial` after tool calls gets one bounded reconsideration while
 run budgets remain; `finish` is never itself a request to continue.
 Semantic rejection supplies a bounded quoted proposal and specific correction,

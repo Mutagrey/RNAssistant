@@ -360,7 +360,7 @@ namespace RNAssistant.Core.Llm
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var supplied = _modelImageProvider == null
+            var supplied = _modelImageProvider == null || attachment?.ExactBrowserImage == true
                 ? null
                 : _modelImageProvider(settings, attachment, maxImages, cancellationToken);
             if (supplied != null && supplied.Count > 0)
@@ -378,6 +378,9 @@ namespace RNAssistant.Core.Llm
             {
                 throw new InvalidOperationException("Attachment file is missing: " + (attachment.FileName ?? attachment.Id));
             }
+            if (attachment.ExactBrowserImage && (bytes.LongLength != attachment.ContentByteLength ||
+                !string.Equals(HashBytes(bytes), attachment.ContentSha256, StringComparison.Ordinal)))
+                throw new InvalidOperationException("Browser image bytes do not match the retained observation.");
             cached = new[]
             {
                 new ModelImagePart { Bytes = bytes, ContentType = attachment.ContentType, Label = attachment.FileName }

@@ -70,7 +70,8 @@ namespace RNAssistant.Office.WebView
             await Task.Run(Content.Validate, _cancel.Token);
             if (!Ready || value.Generation != State.DocumentGeneration)
                 throw new InvalidOperationException("Страница выделения изменилась. Выберите элемент заново.");
-            if (value.Operation == BrowserVisualOperation.Activate || value.Operation == BrowserVisualOperation.Find && value.Find.Query.Length > 0) PhysicalInput();
+            if (State.ChatBound && (value.Operation == BrowserVisualOperation.Activate || value.Operation == BrowserVisualOperation.Find && value.Find.Query.Length > 0))
+                await TakeControlAsync(State.ControlRevision);
             await Evaluate<bool>("__rnaVisualControl(" + JsonConvert.SerializeObject(value) + ");true");
         }
     }

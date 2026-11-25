@@ -1343,7 +1343,7 @@ namespace RNAssistant.Runtime
                     new WorkspaceMarkdownOutlineHandler(_resources.Select("file"), office?.ResourceOutline));
                 var searchObservation = new ResourceSearchObservation();
                 var searchHandler = new WorkspaceSearchHandler(_resources.Select("file"), office?.ResourceSearch, searchObservation, browserSet?.ResourceSearch);
-                _compiler = new ModelContextCompiler(payloads, projection, searchHandler.OwnsResult);
+                _compiler = new ModelContextCompiler(payloads, projection, searchHandler.OwnsResult, browserSet?.MediaCurrent);
                 Register(registry, entries, "core.search", ResourceModelSearchSchema.Description,
                     ResourceModelSearchSchema.Create(true, office != null, browserSet != null), false,
                     searchHandler, independentRead: false);
@@ -2063,7 +2063,8 @@ namespace RNAssistant.Runtime
                         resourceEffect: record.ResourceEffect, authorityCommitId: record.AuthorityCommitId)
                         { ExecutionProgress = ToolExecutionProgress.Capture(record) };
                     ChatMessage media = null;
-                    if (materialized.Result.Status == ToolResultStatus.Ok && materialized.ModelAttachments.Count > 0)
+                    var browserImage = ResourceMediaMessages.HasBrowserImage(materialized);
+                    if ((materialized.Result.Status == ToolResultStatus.Ok || browserImage) && materialized.ModelAttachments.Count > 0)
                     {
                         try
                         {
@@ -2075,8 +2076,10 @@ namespace RNAssistant.Runtime
                         catch (Exception error)
                         {
                             media = null;
-                            materialized.ReplaceResult(ToolResult.Error("Requested media cannot be delivered: " + error.Message,
-                                "{\"code\":\"resource_media_unavailable\",\"loaded\":false,\"complete\":false}"));
+                            if (browserImage && !ResourceMediaMessages.IsExplicitMediaRead(materialized))
+                                ResourceMediaMessages.BrowserDeliveryUnavailable(materialized, error.Message);
+                            else materialized.ReplaceResult(ToolResult.Error("Requested media cannot be delivered: " + error.Message,
+                                    "{\"code\":\"resource_media_unavailable\",\"loaded\":false,\"complete\":false}"));
                         }
                     }
                     _session.Messages.Add(ToolResultPersistence.Create(record.Context.Call.Id, record.Context.Call.Name,

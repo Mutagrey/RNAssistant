@@ -8,7 +8,7 @@ using RNAssistant.Application.Contracts;
 namespace RNAssistant.Application
 {
     // The sole local tab/session/history owner; the native adapter owns rendering/input only.
-    public sealed partial class LocalBrowserPageRuntime : IBrowserPageRuntime, IBrowserOpenSource, IBrowserMediaSource, IBrowserAnnotationSource, IBrowserScreenshotSource, IDisposable
+    public sealed partial class LocalBrowserPageRuntime : IBrowserPageRuntime, IBrowserOpenSource, IBrowserMediaSource, IBrowserInspectionSource, IBrowserDialogSource, IBrowserAnnotationSource, IBrowserScreenshotSource, IDisposable
     {
         private sealed class Visit { public BrowserOwnerScope Owner; public string Locator, NativeController; public int? NativeEntry; }
         private sealed class Page
@@ -59,7 +59,8 @@ namespace RNAssistant.Application
                 }
                 try { result = await _renderer.UpdateAsync(request, result, token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception error) when (request.Action != BrowserCommandKind.ResumeAgent && request.Action != BrowserCommandKind.Focus && request.Action != BrowserCommandKind.Layout && request.Action != BrowserCommandKind.VisualControl) {
+                catch (Exception error) when (request.Action != BrowserCommandKind.ResumeAgent && request.Action != BrowserCommandKind.TakeControl &&
+                    request.Action != BrowserCommandKind.Focus && request.Action != BrowserCommandKind.Layout && request.Action != BrowserCommandKind.VisualControl) {
                     result.Status = BrowserPageStatus.Unavailable; result.Reason = BrowserRefusalCode.NativeUnavailable; result.Message = error.Message;
                     if (result.Target?.Capabilities != null) { result.Target.Capabilities.Preview = result.Target.Capabilities.Interact = result.Target.Capabilities.Media = false;
                     result.Target.Capabilities.PreviewReason = result.Reason; }
@@ -146,8 +147,23 @@ namespace RNAssistant.Application
                         request.Action != BrowserCommandKind.Attach && request.Action != BrowserCommandKind.Layout &&
                         request.Action != BrowserCommandKind.Focus && request.Action != BrowserCommandKind.Stop &&
                         request.Action != BrowserCommandKind.Close && request.Action != BrowserCommandKind.ResumeAgent &&
-                        request.Action != BrowserCommandKind.VisualControl)
+                        request.Action != BrowserCommandKind.TakeControl && request.Action != BrowserCommandKind.VisualControl)
                         throw new InvalidOperationException("Интерактивный HTML не поддерживает навигацию. Закройте вкладку и запустите его снова из сообщения.");
+                    if (request.BeforeAgentDispatch != null)
+                    {
+                        if (!page.State.ChatBound || page.State.DocumentGeneration != request.Generation ||
+                            page.State.ControlRevision != request.ControlRevision || page.State.ManualControl ||
+                            page.State.Status != BrowserPageStatus.Ready)
+                            throw new InvalidOperationException("The exact Browser page or control owner changed before navigation.");
+                        if (request.Action == BrowserCommandKind.Back || request.Action == BrowserCommandKind.Forward)
+                        {
+                            var next = page.Position + (request.Action == BrowserCommandKind.Back ? -1 : 1);
+                            if (next < 0 || next >= page.History.Count) return Copy(page.State);
+                            if (!page.State.OwnerScope.Matches(page.History[next].Owner))
+                                throw new InvalidOperationException("That history entry belongs to a different Browser scope.");
+                        }
+                        request.BeforeAgentDispatch();
+                    }
                     switch (request.Action)
                     {
                         case BrowserCommandKind.Attach:
@@ -188,7 +204,9 @@ namespace RNAssistant.Application
                             if (page.Bounds?.Matches(request.Bounds) != true) { page.State.ViewportRevision++; page.Bounds = request.Bounds; }
                             break;
                         case BrowserCommandKind.Focus: case BrowserCommandKind.Stop: break;
-                        case BrowserCommandKind.VisualControl: case BrowserCommandKind.ResumeAgent: if (_renderer == null) throw Unavailable(); break;
+                        case BrowserCommandKind.VisualControl: case BrowserCommandKind.ResumeAgent: case BrowserCommandKind.TakeControl:
+                            if (_renderer == null) throw Unavailable();
+                            break;
                         default: throw new InvalidOperationException("Unsupported Browser command.");
                     }
                     page.State.Revision++;
@@ -303,6 +321,14 @@ namespace RNAssistant.Application
         }
         public IReadOnlyList<BrowserPageHandle> TargetsFor(string chatId) => _renderer?.TargetsFor(chatId) ?? new BrowserPageHandle[0];
         public Task<BrowserObservation> ReadAsync(BrowserPageHandle target, CancellationToken token) => _renderer?.ReadAsync(target, token) ?? throw Unavailable();
+        public Task<BrowserInspection> InspectAsync(BrowserPageHandle target, string region, bool includeImage, CancellationToken token) =>
+            (_renderer as IBrowserInspectionSource)?.InspectAsync(target, region, includeImage, token) ?? throw Unavailable();
+        public Task<bool> MatchConditionAsync(BrowserPageHandle target, string region, RNAssistant.Core.Models.BrowserCondition condition, CancellationToken token) =>
+            (_renderer as IBrowserInspectionSource)?.MatchConditionAsync(target, region, condition, token) ?? throw Unavailable();
+        public Task<RNAssistant.Core.Models.ToolOperationReference> CurrentDialogAsync(BrowserPageHandle target, CancellationToken token) =>
+            (_renderer as IBrowserDialogSource)?.CurrentDialogAsync(target, token) ?? throw Unavailable();
+        public Task<BrowserActionResult> ReplyDialogAsync(BrowserPageHandle target, BrowserDialogResponse reply, Action dispatch, CancellationToken token) =>
+            (_renderer as IBrowserDialogSource)?.ReplyDialogAsync(target, reply, dispatch, token) ?? throw Unavailable();
         public Task PrepareAsync(BrowserPageHandle target, string revision, string preparation, BrowserActionRequest request, CancellationToken token) => _renderer?.PrepareAsync(target, revision, preparation, request, token) ?? throw Unavailable();
         public Task<BrowserActionResult> ActAsync(BrowserPageHandle target, string preparation, Action dispatch, CancellationToken token, bool navigation = false) => _renderer?.ActAsync(target, preparation, dispatch, token, navigation) ?? throw Unavailable();
         public void BlockActions(BrowserPageHandle target) { _renderer?.BlockActions(target); }

@@ -67,8 +67,10 @@ namespace RNAssistant.Core.Services
         private readonly ChatBlobStore _payloads;
         private readonly ModelResultProjection _projection;
         private readonly Func<string, string, bool> _ownsSearch;
-        public ModelContextCompiler(ChatBlobStore payloads = null, ModelResultProjection projection = null, Func<string, string, bool> ownsSearch = null)
-        { _payloads = payloads; _projection = projection ?? new ModelResultProjection(); _ownsSearch = ownsSearch; }
+        private readonly Func<ResourceEvidence, bool> _browserMediaCurrent;
+        public ModelContextCompiler(ChatBlobStore payloads = null, ModelResultProjection projection = null, Func<string, string, bool> ownsSearch = null,
+            Func<ResourceEvidence, bool> browserMediaCurrent = null)
+        { _payloads = payloads; _projection = projection ?? new ModelResultProjection(); _ownsSearch = ownsSearch; _browserMediaCurrent = browserMediaCurrent; }
 
         public IReadOnlyList<ChatMessage> CompileRepair(
             ModelContextSnapshot snapshot, ChatMessage notice)
@@ -178,6 +180,8 @@ namespace RNAssistant.Core.Services
                 !string.IsNullOrWhiteSpace(item.ToolCallId)).GroupBy(item => item.ToolCallId, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
             var currentRunId = currentUser?.RunId;
+            var browserFrame = PrepareBrowserMedia(frozenFacts, workingSet, currentRunId, settings);
+            if (browserFrame != null) frozenFacts.Add(browserFrame);
             var liveSearchResultId = string.IsNullOrWhiteSpace(currentRunId) ? null :
                 frozenFacts.LastOrDefault(item => item.RunId == currentRunId &&
                     item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
@@ -765,17 +769,21 @@ namespace RNAssistant.Core.Services
                     " after correctness filtering. Compact context or select a narrower resource view.", true);
             // A media read is authority only while its exact image is in this request.
             // RequireWireImages rejects the request before model execution if hydration is omitted.
-            var mediaFrames = (facts ?? new ChatMessage[0]).Concat(required ?? new ChatMessage[0]).Where(media =>
+            var mediaFrames = (facts ?? new ChatMessage[0]).Concat(required ?? new ChatMessage[0])
+                .Concat(browserFrame == null ? Enumerable.Empty<ChatMessage>() : new[] { browserFrame }).Where(media =>
                 media.ProtocolMessage && media.Role == "user" && (media.Content ?? "").StartsWith(ResourceMediaMessages.Prefix, StringComparison.Ordinal)).ToArray();
             var mediaReads = (facts ?? new ChatMessage[0]).Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() :
                     workingSet.Operations.Concat(workingSet.Bodies).Select(item => item.Source))
-                .Where(source => source != null && source.Role != "assistant" && source.ToolName == "core.read")
+                .Where(source => source != null && source.Role != "assistant")
                 .SelectMany(source => (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(evidence => evidence.View == "media" && evidence.Payload != null &&
+                    (source.ToolName == "core.read" || evidence.BrowserOrigin == BrowserObservationOrigin.AfterAction) &&
                     mediaFrames.Any(media => media.RunId == source.RunId &&
                         media.ResourceRefs.Any(reference => reference.Uri == evidence.Resource.Uri && reference.Revision == evidence.Resource.Revision) &&
                         messages.Any(projected => projected.Id == media.Id && projected.Attachments.Any(attachment =>
-                            attachment.Kind == "image" && attachment.ContentSha256 == evidence.Payload.Sha256)))))
-                .Where(evidence => _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current);
+                            attachment.Kind == "image" && attachment.ContentSha256 == evidence.Payload.Sha256 &&
+                            (!evidence.BrowserOrigin.HasValue || attachment.ExactBrowserImage))))))
+                .Where(evidence => _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current).ToArray();
+            DescribeBrowserMedia(messages, mediaReads);
             var delivered = atoms.SelectMany(atom => atom.PromptMessages.Where(message => message.SyntheticResourceObservation ||
                     message.ToolName == "core.read" && atom.ReadBody.IsSuccessfulResourceRead(message) &&
                         (atom.ReadBody.HasVisibleBody(message) || selectedSkillReads.Contains(message.Id))))
@@ -784,6 +792,50 @@ namespace RNAssistant.Core.Services
                 .Concat(DeliveredBrowserActionText(messages, authority.Resources))
                 .Concat(mediaReads).GroupBy(evidence => evidence.EvidenceId, StringComparer.Ordinal).Select(group => group.First());
             return new ModelContextSnapshot(authority, messages, receipt, delivered);
+        }
+
+        private ChatMessage PrepareBrowserMedia(List<ChatMessage> facts, ContextWorkingSet workingSet, string runId, AppSettings settings)
+        {
+            var frames = facts.Where(ResourceMediaMessages.IsBrowserImageFrame).ToArray();
+            facts.RemoveAll(ResourceMediaMessages.IsBrowserImageFrame);
+            if (!ResourceMediaMessages.BrowserImagesEnabled(settings)) return null;
+            var attachments = facts.SelectMany(item => item.Attachments ?? new List<ChatAttachment>()).ToArray();
+            if (attachments.Any(item => item.Kind == "pdf") ||
+                attachments.Count(item => item.Kind == "image") >= ModelContextBudget.MaxImagesPerPrompt(settings)) return null;
+            var sources = facts.Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() :
+                workingSet.Operations.Concat(workingSet.Bodies).Select(item => item.Source));
+            var latest = sources.Where(item => item != null && item.Role != "assistant" && (runId == null || item.RunId == runId))
+                .SelectMany(source => (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(item => item.BrowserOrigin.HasValue && item.View == "media")
+                    .Select(item => new { Source = source, Evidence = item }))
+                .OrderByDescending(item => item.Evidence.ObservedAt).FirstOrDefault();
+            if (latest == null || _browserMediaCurrent?.Invoke(latest.Evidence) == false) return null;
+            return frames.LastOrDefault(frame => frame.RunId == latest.Source.RunId && frame.ResourceRefs.Any(reference =>
+                reference.Uri == latest.Evidence.Resource.Uri && reference.Revision == latest.Evidence.Resource.Revision) &&
+                frame.Attachments.Any(attachment => attachment.ContentSha256 == latest.Evidence.ContentSha256)) ??
+                (_browserMediaCurrent == null ? null : ResourceMediaMessages.RestoreBrowserImage(latest.Source.RunId, latest.Evidence));
+        }
+
+        private static void DescribeBrowserMedia(IEnumerable<ChatMessage> messages, IReadOnlyList<ResourceEvidence> mediaReads)
+        {
+            foreach (var message in messages.Where(item => item.ResourceEvidence?.Any(evidence => evidence.BrowserOrigin.HasValue) == true))
+            {
+                if (!ToolResultHistoryReader.TryRead(message, out var wire, out _) || !(wire.Data is JObject data)) continue;
+                var view = data["observation"] as JObject ?? data;
+                if (!(view["browser"] is JObject info)) continue;
+                var delivered = message.ResourceEvidence.Any(evidence => mediaReads.Any(media => media.EvidenceId == evidence.EvidenceId));
+                info["visualInputAvailable"] = delivered && info.Value<bool?>("semanticInputAvailable") != false;
+                if (!delivered && info["imageWidth"] != null && info["imageUnavailable"] == null)
+                    info["imageUnavailable"] = "The image was omitted from this request or its viewport changed.";
+                var result = wire.Result;
+                if (!delivered && (string)view["representation"] == ResourceRepresentations.Media &&
+                    message.ResourceEvidence.Any(evidence => evidence.BrowserOrigin == BrowserObservationOrigin.ExplicitRead))
+                {
+                    data["code"] = "resource_media_unavailable";
+                    data["loaded"] = false;
+                    result = RNAssistant.Core.Tools.Contracts.ToolResult.Error("The requested Browser image is unavailable in this model request.");
+                }
+                message.Content = ToolResultWire.WriteParsed(wire.ToolCallId, wire.Name, result, data, wire.ResultResource);
+            }
         }
 
         private IEnumerable<ResourceEvidence> DeliveredBrowserActionText(IEnumerable<ChatMessage> messages, ResourceAuthoritySnapshotSet authority)

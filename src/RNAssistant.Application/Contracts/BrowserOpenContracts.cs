@@ -20,6 +20,7 @@ namespace RNAssistant.Application.Contracts
         public string OperationId { get; set; }
         public string RunId { get; set; }
         public string CallId { get; set; }
+        public BrowserPageHandle ExistingPage { get; set; }
     }
     [JsonConverter(typeof(StringEnumConverter))]
     public enum BrowserDockOpenOrigin { Agent, PageLink, AgentLink }
@@ -34,6 +35,7 @@ namespace RNAssistant.Application.Contracts
         [JsonProperty("locator")] public string Locator { get; set; }
         [JsonProperty("title")] public string Title { get; set; }
         [JsonProperty("page", NullValueHandling = NullValueHandling.Ignore)] public BrowserPageStateDto Page { get; set; }
+        [JsonProperty("activate", DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Activate { get; set; }
         [JsonProperty("sourceBrowserTabId", NullValueHandling = NullValueHandling.Ignore)] public string SourceBrowserTabId { get; set; }
         [JsonProperty("sourceSessionId", NullValueHandling = NullValueHandling.Ignore)] public string SourceSessionId { get; set; }
         [JsonProperty("sourceGeneration", NullValueHandling = NullValueHandling.Ignore)] public long? SourceGeneration { get; set; }

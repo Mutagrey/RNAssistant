@@ -91,13 +91,9 @@ namespace RNAssistant.Office.WebView
                     try { Content.Validate(); var address = new Uri(args.Uri); NewTabRequested?.Invoke(LocalLocator(member) + address.Query + address.Fragment); } catch { }
                 };
                 Core.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
-                Core.DownloadStarting += (sender, args) => {
-                    string member; var uri = args.DownloadOperation.Uri;
-                    args.Cancel = AgentOwnsInput || !(Content.TryMember(uri, out member) || uri.StartsWith("blob:" + Content.Origin + "/", StringComparison.Ordinal) ||
-                        Content.Plugin != null && uri.StartsWith(Content.Origin + "/.result/download/", StringComparison.Ordinal));
-                };
+                Core.DownloadStarting += OnDownloadStarting;
                 Core.Settings.AreDefaultScriptDialogsEnabled = Content.Target.Kind != BrowserTargetKind.InlineHtml;
-                Core.ScriptDialogOpening += (sender, args) => { /* Agent mode dismisses dialogs; it cannot silently accept a confirmation. */ };
+                Core.ScriptDialogOpening += OnScriptDialog;
                 Core.ProcessFailed += (sender, args) => { HasLoaded = false; State.Status = BrowserPageStatus.Failed; State.Message = "Процесс локальной страницы завершился. Обновите страницу."; _loaded.TrySetException(new InvalidOperationException(State.Message)); Publish(); };
                 await Core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
                 await BuildHtmlAsync(linked.Token);
@@ -179,21 +175,29 @@ namespace RNAssistant.Office.WebView
             lock (_streamSync) { if (_closed) { body.Dispose(); throw new ObjectDisposedException(nameof(LocalBrowserPage)); } _streams.Add(body); }
             return body;
         }
-        private void Publish() { if (!_closed) { State.Revision++; Changed?.Invoke(State); } }
-        internal void Focus() { Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
+        private void Publish() { if (!_closed) { State.NativeInputBlocked = NativeInputBlocked; State.Revision++; Changed?.Invoke(State); } }
+        internal void Focus() { if (!NativeInputBlocked) Controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
         public void Dispose()
         {
             if (_closed) return; _closed = true; _cancel.Cancel(); _loaded.TrySetCanceled(); _navigationWait?.TrySetCanceled();
+            ReleaseDialog(false, null);
+            var downloadPublication = StopDownload();
             _resources?.Dispose(); _route?.Dispose(); _pluginTransport?.Dispose(); Controller?.Close(); Control.Dispose();
             _providedContent?.Dispose(); _providedContent = null;
             lock (_streamSync) { foreach (var stream in _streams.ToArray()) stream.Dispose(); _streams.Clear(); } Content?.Dispose();
             if (_pending == 0) _drained.TrySetResult(true);
-            Drained = DrainAsync();
+            Drained = DrainAsync(downloadPublication);
         }
-        private async Task DrainAsync()
+        private async Task DrainAsync(Task downloadPublication)
         {
-            try { await Task.WhenAll(_drained.Task, _resources?.Drained ?? Task.CompletedTask, _pluginTransport?.Drained ?? Task.CompletedTask, Content?.Drained ?? Task.CompletedTask); }
-            finally { _environmentLease?.Dispose(); _environmentLease = null; }
+            try { await Task.WhenAll(_drained.Task, downloadPublication, _resources?.Drained ?? Task.CompletedTask, _pluginTransport?.Drained ?? Task.CompletedTask, Content?.Drained ?? Task.CompletedTask); }
+            finally
+            {
+                foreach (var upload in _uploadLeases) upload.Remove();
+                _uploadLeases.Clear();
+                _environmentLease?.Dispose();
+                _environmentLease = null;
+            }
         }
         private sealed class Body : Stream
         {

@@ -68,7 +68,7 @@
         if (active) { layoutNative(); if (selectedMode !== "source") loadFileList(); } } });
     var operationId = target.operationId || id(), definitionDialog = null, targetInvalidated = false, sourceInvalidated = false, authorityRevision = -1, sourceRefreshEpoch = 0;
     var homeSuggestionCache = [], homeSuggestionScope = "", homeSuggestionEpoch = 0;
-    var discussionBusy = false, createdDiscussion = null, handoverPending = false, handoverRequested = false;
+    var discussionBusy = false, createdDiscussion = null;
     function discussionContext() {
       var page = current, owner = page && page.target && page.target.ownerScope;
       if (!owner || page.status === "Home" || page.target.state !== "Ready" || !["Document", "Workspace"].includes(owner.kind))
@@ -126,14 +126,12 @@
       finally { discussionBusy = false; if (!disposed) surface.discussButton.disabled = false; }
     }
     function discuss() {
-      requestHandover();
       var context = discussionContext();
       return runDiscussion(context, function () {
         return context.page.chatBound && context.owner.chatId ? openDiscussion(context, context.owner) : newDiscussion(context);
       });
     }
     async function changeDiscussion(anchor, onBound) {
-      requestHandover();
       var context = discussionContext(), chats;
       if (context.owner.kind === "Workspace") {
         var catalog = await RNAssistantProjectChats.refreshCatalog();
@@ -177,34 +175,6 @@
       focus: function () { selectMode("preview"); RNAssistantDockWorkspace.openTarget({ view: "browser", browserTabId: target.browserTabId,
         ownerScope: current.ownerScope, locator: current.url, title: current.title }); } });
     var placementKey = "", placementQueued = 0, placementForce = false;
-    function outsideBrowserControl(target) {
-      return !!target && !root.contains(target) && !(target.closest && target.closest('.rna-action-menu-popup, dialog[open], [aria-modal="true"]'));
-    }
-    function requestHandover() {
-      if (disposed || !active || !current || !current.chatBound) return;
-      handoverRequested = true;
-      sendHandover();
-    }
-    function sendHandover() {
-      if (disposed || !handoverRequested || handoverPending || !current || !current.manualControl || !current.chatBound) return;
-      var revision = current.controlRevision;
-      handoverPending = true;
-      command("ResumeAgent", { controlRevision: revision }).then(function (result) {
-        handoverPending = false; handoverRequested = false;
-        if (!disposed && current && result && result.sessionId === current.sessionId && current.manualControl)
-          fail(new Error("Страница остаётся под вашим управлением. Проверьте её перед передачей агенту."));
-      }, function (error) {
-        handoverPending = false; handoverRequested = false;
-        if (!disposed && current && current.manualControl) fail(error);
-      });
-    }
-    var handoverListeners = new AbortController();
-    document.addEventListener("pointerdown", function (event) {
-      if (outsideBrowserControl(event.target)) requestHandover(); else if (root.contains(event.target)) handoverRequested = false;
-    }, { capture: true, signal: handoverListeners.signal });
-    document.addEventListener("focusin", function (event) {
-      if (outsideBrowserControl(event.target)) requestHandover(); else if (root.contains(event.target)) handoverRequested = false;
-    }, { capture: true, signal: handoverListeners.signal });
     function overlaps(first, second) {
       return first.width > 0 && first.height > 0 && second.width > 0 && second.height > 0 && first.left < second.right &&
         first.right > second.left && first.top < second.bottom && first.bottom > second.top;
@@ -285,6 +255,15 @@
     }
     updateSearchAdapter();
     var providerActions = RNAssistantBrowserActions.mount(surface.actions, { target: function () { return current && current.target; },
+      inputControl: function () {
+        if (!current?.attached || !current.chatBound || current.status !== "Ready") return null;
+        var commandName = current.manualControl ? "ResumeAgent" : "TakeControl";
+        var binding = current.sessionId;
+        var control = { generation: current.documentGeneration, controlRevision: current.controlRevision };
+        return { label: current.manualControl ? "Вернуть управление агенту" : "Взять управление",
+          status: current.nativeInputBlocked ? "Агент управляет страницей" : "Ручной ввод страницы доступен",
+          onSelect: function () { if (active && !disposed && binding === session) return command(commandName, control).catch(fail); } };
+      },
       generation: function () { return current && current.documentGeneration; }, isCurrent: function () { return active && !disposed; },
       status: surface.status, error: fail, changeDiscussion: changeDiscussion, find: pageFind.open, canFind: pageFind.enabled,
       compact: function () { return root.clientWidth > 0 && root.clientWidth <= 600; },
@@ -660,8 +639,6 @@
         authorityRevision = -1; sourceInvalidated = false; sourceRefreshEpoch++;
       }
       current = value;
-      if (!value.manualControl) { handoverPending = false; handoverRequested = false; }
-      else sendHandover();
       if (value.visitRevision > recordedVisit && ["Ready", "Unavailable"].includes(value.status)) {
         RNAssistantDockWorkspace.recordNavigation(value); recordedVisit = value.visitRevision;
       }
@@ -793,7 +770,7 @@
         generation: current && current.documentGeneration, source: current && current.target }; },
       activate: function () { if (disposed || active) return; active = true; renderer.activate(); if (session) { if (targetInvalidated) reloadInvalidated(); else { render(); if (current) annotationHost.update(current); if (sourceInvalidated) refreshSource(); else versionControls.checkSavedSelection(); } } else open().catch(fail); },
       deactivate: function () { if (!active) return; pageFind.deactivate(); annotationHost.deactivate(); active = false; stopReads(); versionControls.deactivate(); providerActions.deactivate(); if (comparison) comparison.deactivate(); if (homeView) homeView.deactivate(); surface.collapse(); renderer.deactivate(); layoutNative(); },
-      dispose: function () { if (disposed) return; disposed = true; active = false; agentAttachments.clear(); inlineHtmlPreviews.delete(target.browserTabId); handoverListeners.abort(); stopOverlayWatch(); cancelAnimationFrame(placementQueued); nativeSize.disconnect(); stopReads();
+      dispose: function () { if (disposed) return; disposed = true; active = false; agentAttachments.clear(); inlineHtmlPreviews.delete(target.browserTabId); stopOverlayWatch(); cancelAnimationFrame(placementQueued); nativeSize.disconnect(); stopReads();
         if (live.get(target.browserTabId) === apply) live.delete(target.browserTabId);
         if (versionViews.get(target.browserTabId) === versionView) versionViews.delete(target.browserTabId);
         versionControls.dispose(); providerActions.dispose(); if (comparison) comparison.dispose();
@@ -890,7 +867,7 @@
       title: request.title || "Browser", managedOpen: true };
     var existing = RNAssistantDockWorkspace.getView(key(target));
     if (existing && !existing.adoptAgentOpen(request)) return false;
-    var opened = RNAssistantDockWorkspace.openTarget(target, { referencePanel: RNAssistantConversationPanel.key(address), beside: true, background: true });
+    var opened = RNAssistantDockWorkspace.openTarget(target, { referencePanel: RNAssistantConversationPanel.key(address), beside: true, background: request.activate !== true });
     if (!opened && page.operationId === request.operationId) {
       // Dock refused the newly allocated instance. Close its exact session so a
       // tab the user could never reach does not occupy a slot in the runtime.

@@ -82,7 +82,8 @@ namespace RNAssistant.Office.Services
             ResourceAuthorityService authority = null, ChatBlobStore payloads = null,
             Func<SkillCatalogSnapshot> captureSkills = null, long? catalogGeneration = null,
             IConversationContextStore contextStore = null, string browserPageTarget = null,
-            string referencedResourceTarget = null, string referencedResourceError = null, Func<string, string, bool> ownsSearch = null)
+            string referencedResourceTarget = null, string referencedResourceError = null, Func<string, string, bool> ownsSearch = null,
+            Func<ResourceEvidence, bool> browserMediaCurrent = null)
         {
             if (authority != null && !catalogGeneration.HasValue || catalogGeneration < 0)
                 throw new ArgumentException("An authority-backed model session requires its captured catalog generation.", nameof(catalogGeneration));
@@ -104,7 +105,8 @@ namespace RNAssistant.Office.Services
             owner._catalogGeneration = catalogGeneration;
             owner._payloads = payloads;
             owner._skillSnapshot = captureSkills == null ? new SkillCatalogSnapshot(skills) : captureSkills();
-            owner._compiler = new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance, ownsSearch: ownsSearch);
+            owner._compiler = new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance, ownsSearch: ownsSearch,
+                browserMediaCurrent: browserMediaCurrent);
             await owner.BuildMessagesAsync(mode, text, session, context, settings, runnableCatalog,
                 skills, attachments, replayCurrentUserInHistory, progress, cancellationToken).ConfigureAwait(false);
             owner._runCache = new LlmRunCache();
@@ -240,9 +242,16 @@ namespace RNAssistant.Office.Services
             ChatMessage media = null;
             if ((result.ModelAttachments ?? new ChatAttachment[0]).Count > 0)
             {
+                var browserImage = ResourceMediaMessages.HasBrowserImage(result);
                 try
                 {
-                    media = await BuildArtifactMediaMessageAsync(_userText, _session, _settings,
+                    if (browserImage)
+                    {
+                        media = ResourceMediaMessages.Create(result);
+                        var evidence = result.ResourceEvidence.Single(item => item.BrowserOrigin.HasValue && item.View == "media");
+                        ResourceMediaMessages.RequireImagesReady(media, _settings, attachment => _payloads.ReadBytes(evidence.Payload.ToBlobReference()), cancellationToken);
+                    }
+                    else media = await BuildArtifactMediaMessageAsync(_userText, _session, _settings,
                         result, _progress, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
@@ -251,7 +260,10 @@ namespace RNAssistant.Office.Services
                 }
                 catch (Exception ex)
                 {
-                    result = ProjectionFailure(command, result,
+                    media = null;
+                    if (browserImage && !ResourceMediaMessages.IsExplicitMediaRead(result))
+                        ResourceMediaMessages.BrowserDeliveryUnavailable(result, ex.Message);
+                    else result = ProjectionFailure(command, result,
                         "Artifact media could not be prepared for the model: " + ex.Message,
                         "artifact_media_unavailable");
                 }
@@ -303,7 +315,8 @@ namespace RNAssistant.Office.Services
             _session.Messages.Add(accepted);
             _lastSnapshot = null;
             _toolPack.StageReadResult(model);
-            if (prepared.Media != null && result.Result.Status == RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok)
+            if (prepared.Media != null && (result.Result.Status == RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok ||
+                ResourceMediaMessages.HasBrowserImage(result)))
             {
                 prepared.Media.RunId = accepted.RunId;
                 _session.Messages.Add(prepared.Media);

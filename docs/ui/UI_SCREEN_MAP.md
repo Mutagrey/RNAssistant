@@ -1,5 +1,8 @@
 # Карта экранов, навигации и состояний
 
+В меню привязанной страницы Browser доступна команда «Взять управление».
+После передачи там доступна команда «Вернуть управление агенту».
+
 ## Навыки и удаление в деревьях — In Review, 2026-11-20
 
 Библиотека группирует навыки по приложению из поля Host. Общие навыки находятся
@@ -372,11 +375,11 @@ Office/tool calls need the app. Offline page data is a fixed snapshot.
 
 A ready local Browser opens in «Страница». «Исходник» remains in the toolbar and
 «Сравнение» is available from the page-actions menu when the provider supports it;
-unsupported native hosts show source plus the actual unavailability reason. Physical
-takeover pauses the exact run without a separate resume banner: the agent waits while
-the user stays in Browser, and leaving Browser hands control back through the existing
-typed resume revision. Closing the page does not cancel the conversation run. Internal
-new-window links open a scoped Dock tab; native overlays yield to Shell menus/dialogs.
+unsupported native hosts show source plus the actual unavailability reason. The
+page menu hands control to the user and requests a pause of the bound run. The same
+menu returns control to the agent. Page closure is independent of the conversation
+run. Internal new-window links open a scoped Dock tab. Native overlays yield to
+Shell menus and dialogs.
 
 ## Agent open — In Review, 2026-11-13
 
@@ -464,13 +467,10 @@ Dockview «+» по-прежнему открывает вкладку выбо�
 
 ## Browser: ручное управление и доступ — In Review, 2026-11-11
 
-Клик/клавиатурный ввод/колесо в top document либо ручная навигация включают
-ручной режим. Отдельной строки «Вы управляете / Продолжить агентом» нет. Pointermove
-только убирает рисованный курсор. Пока фокус остаётся в Browser, агент ждёт; первый
-явный уход в Shell/чат отправляет typed resume для показанной session/control
-revision. Pending блокирует повторную отправку, ошибка оставляет управление у
-пользователя. Новое read требуется перед следующим действием; close/hide не
-нажимают resume за пользователя.
+Пока агент управляет страницей, дочерняя панель блокирует физический ввод.
+«Взять управление» и «Вернуть управление агенту» меняют владельца ввода.
+В режиме пользователя фокус можно перевести в Shell или чат. Ручное управление
+сохраняется до явного возврата. Перед следующим действием агент читает страницу заново.
 
 Настройки → Подключение: небольшой индикатор «Конфигурация» без списка и пути;
 свернутый раздел «Разработчик» показывает только password и «Войти».

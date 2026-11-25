@@ -10,6 +10,14 @@ namespace RNAssistant.Office.Services
 {
     internal sealed partial class ResourceGatewayService
     {
+        internal ResourceReadSelection ReadBrowser(ChatSession session, ResourceRef reference, string representation,
+            string region, BrowserCondition waitFor, bool includeImage, System.Threading.CancellationToken token)
+        {
+            return Read(session, new ResourceReadRequest { Reference = reference,
+                Representation = representation == "auto" ? ResourceRepresentations.Inspect : representation,
+                BrowserRegion = region, BrowserWaitFor = waitFor, IncludeBrowserImage = includeImage,
+                MaxChars = InternalReadCharacters }, token);
+        }
         private const int InternalReadCharacters = ResourceReadRequest.MaximumCharacters;
 
         // A model's unqualified text read returns a complete representation when

@@ -69,6 +69,7 @@ namespace RNAssistant.Core.Models
     public sealed class ResourceReadProjection
     {
         [JsonProperty("mediaDescription", NullValueHandling = NullValueHandling.Ignore)] public string MediaDescription { get; set; }
+        [JsonProperty("browser", NullValueHandling = NullValueHandling.Ignore)] public BrowserReadInfo Browser { get; set; }
         internal ResourceReadProjection CopyText(string text)
         {
             if (Table != null || Tree != null) throw new System.InvalidOperationException("Only an explicit text view can retain a text body.");
@@ -119,7 +120,7 @@ namespace RNAssistant.Core.Models
         {
             if (result == null) throw new System.ArgumentNullException(nameof(result));
             return new ResourceReadProjection { Target = target, Type = type, Scope = scope,
-                Representation = result.Representation, Text = result.Text, Table = result.Table, MediaDescription = result.MediaDescription,
+                Representation = result.Representation, Text = result.Text, Table = result.Table, MediaDescription = result.MediaDescription, Browser = result.Browser,
                 Coverage = result.Coverage, Offset = result.Offset,
                 ReturnedCharacters = result.ReturnedCharacters, TotalCharacters = result.TotalCharacters,
                 Complete = result.Complete, SourceComplete = result.SourceComplete, Procedure = result.Procedure,
@@ -430,7 +431,7 @@ namespace RNAssistant.Core.Models
                 item.View == Result.Representation
                     ? new ResourceEvidence(item.EvidenceId, item.ScopeId, item.Resource, item.View, item.Coverage,
                         item.Complete, item.AuthorityGeneration, item.Payload, item.Dependencies, item.ObservedAt,
-                        item.SourceEventId, item.Immutable, item.ContentSha256, metadata)
+                        item.SourceEventId, item.Immutable, item.ContentSha256, metadata, item.OperationObservation, item.BrowserOrigin)
                     : item).ToArray());
         }
 

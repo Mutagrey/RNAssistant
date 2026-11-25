@@ -43,6 +43,8 @@
         if (items.length) items.push({ separator: true });
       }
       if (context.canHome && context.canHome()) items.push({ label: "Главная", icon: "home", onSelect: context.home });
+      var inputControl = context.inputControl && context.inputControl();
+      if (inputControl) items.push(inputControl);
       if (context.compareAvailable && context.compareAvailable()) items.push({ label: "Сравнение", icon: "diff", onSelect: context.compare });
       if (context.canScreenshot) items.push({ label: "Скачать снимок страницы", icon: "image", disabled: !context.canScreenshot(), onSelect: function () {
         var request = context.screenshotRequest(), accepted = capture(target);

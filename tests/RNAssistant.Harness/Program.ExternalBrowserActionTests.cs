@@ -7,8 +7,6 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Models;
-using RNAssistant.Core.Persistence;
-using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Contracts;
@@ -29,6 +27,7 @@ namespace RNAssistant.Harness
             internal Action BeforeDispatch, AfterDispatch;
             internal Action<BrowserActionEffect> OnPresent;
             internal BrowserActionEffect Effect = BrowserActionEffect.VerifiedChange;
+            internal string Code = "browser_verified";
             internal bool Blocked;
             public void BlockActions(BrowserPageHandle target) { Blocked = true; }
             public void PresentResult(BrowserPageHandle target, string preparationId, BrowserActionEffect effect) { OnPresent?.Invoke(effect); }
@@ -52,15 +51,23 @@ namespace RNAssistant.Harness
                 BeforeDispatch?.Invoke(); beforeDispatch(); Dispatches++; AfterDispatch?.Invoke();
                 if (navigation && Effect == BrowserActionEffect.VerifiedChange)
                     Target = new BrowserPageHandle(target.ChatId, target.SessionId, target.DocumentGeneration + 1);
-                var observed = Effect == BrowserActionEffect.ObservedAfterInput;
-                return Task.FromResult(new BrowserActionResult { Effect = Effect,
-                    Code = observed ? "postcondition_not_met" : "browser_verified", NavigationTarget = navigation ? Target : null,
-                    Observation = observed ? ReadAsync(Target, token).GetAwaiter().GetResult() : null });
+                var observation = ReadAsync(Target, token).GetAwaiter().GetResult();
+                return Task.FromResult(new BrowserActionResult { Effect = Effect, Code = Code, NavigationTarget = navigation ? Target : null,
+                    Inspection = new BrowserInspection { Observation = observation, Info = new BrowserReadInfo { Region = "Viewport", SemanticInputAvailable = true } } });
             }
         }
 
         private static void ExternalBrowserActionsUseDeliveredRead()
         {
+            var input = new List<string>();
+            var held = new List<string>();
+            BrowserKeySequence.PressAsync("Enter", 1, () => {
+                input.Add("focus"); return Task.FromResult(true);
+            }, (phase, key, modifiers) => {
+                input.Add(phase + ":" + key); return Task.CompletedTask;
+            }, held, CancellationToken.None).GetAwaiter().GetResult();
+            AssertTrue(input.SequenceEqual(new[] { "focus", "keyDown:Enter", "keyUp:Enter" }) && held.Count == 0,
+                "one Enter uses the production keyboard sequence after non-activating focus");
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 AssertTrue(!executor.GetControllerTools().Any(tool => ExternalBrowserToolHandler.Owns(tool.Id)), "actions stay hidden without the native pilot");
@@ -85,9 +92,12 @@ namespace RNAssistant.Harness
                         AcceptedCallOrigin = new AcceptedToolCallOrigin(step, "attempt", 0), ResourceEvidence = evidence.ToList() });
                     var result = runtime.ExecuteAsync(new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", step,
                         DateTime.UtcNow, false, 1), CancellationToken.None).GetAwaiter().GetResult();
-                    return result.Outcome != ToolExecutionOutcome.AwaitingConfirmation ? result :
-                        runtime.ExecuteAsync(new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", step,
+                    if (result.Outcome == ToolExecutionOutcome.AwaitingConfirmation)
+                        result = runtime.ExecuteAsync(new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", step,
                             DateTime.UtcNow, true, 1, pendingPreparation.PreparedStateJson), CancellationToken.None).GetAwaiter().GetResult();
+                    session.Messages.Add(new ChatMessage { Role = "user", RunId = "run", ToolName = name, ToolCallId = call.Id,
+                        ResourceEvidence = result.ResourceEvidence.ToList() });
+                    return result;
                 };
                 var args = new { target = ExternalBrowserResourceProvider.Target, name = "Name", value = "Test" };
                 var read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
@@ -115,43 +125,32 @@ namespace RNAssistant.Harness
                 AssertTrue(filled.AuthorityCommitId != null, "existing authority publishes the terminal");
                 AssertEqual(0, journal.Unresolved().Count, "terminal closes the attempt");
                 source.BeforeDispatch = null; source.AfterDispatch = null;
-                read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 source.Effect = BrowserActionEffect.ObservedAfterInput;
-                var missed = execute(ExternalBrowserToolHandler.Click,
-                    new { target = args.target, name = "Save", expectedText = "Saved" }, read.ResourceEvidence);
+                source.Code = "browser_input_observed";
+                var clickArgs = new { target = args.target, name = "Save" };
+                var observed = execute(ExternalBrowserToolHandler.Click, clickArgs, filled.ResourceEvidence);
+                AssertEqual(ToolExecutionOutcome.Ok, observed.Outcome, observed.Message);
+                AssertEqual(ToolEffectEvidence.ObservedAfterInput, observed.Evidence.Effect, "after-observation survives the runtime");
+                AssertEqual(ResourceEffectOutcome.ObservedAfterInput, observed.ResourceEffect.Outcome, "authority retains observed input");
+                AssertTrue(observed.ResourceEvidence.Any(item => item.BrowserOrigin == BrowserObservationOrigin.AfterAction),
+                    "action publishes immutable typed observation");
+                source.Code = "postcondition_not_met";
+                var missed = execute(ExternalBrowserToolHandler.Click, new { target = args.target, name = "Save", expect = new { kind = "text", value = "Saved" } },
+                    observed.ResourceEvidence);
                 AssertEqual(ToolExecutionOutcome.Error, missed.Outcome, "unmet postcondition is an error");
-                AssertEqual(ResourceEffectOutcome.ObservedAfterInput, missed.ResourceEffect.Outcome, "the mutation journal preserves the observed input");
-                AssertEqual(BrowserActionEffect.ObservedAfterInput, presented.Value, "presentation reports completed input");
-                AssertContains(missed.Result.DataJson, "postcondition_not_met", "the result explains the failed condition");
-                AssertContains(missed.Result.DataJson, "Local form", "the result includes the observed page");
-                var acceptedClick = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
-                    Id = missed.Context.Call.Id, Name = ExternalBrowserToolHandler.Click,
-                    Arguments = JsonConvert.DeserializeObject<Dictionary<string, object>>(missed.Context.Call.ArgumentsJson) }, "Click.", "Click Save.", null,
-                    ToolResultRoles.User, FixtureCallOrigin(missed.Context.StepId));
-                var materialized = new ToolResultMaterialization(missed.Result,
-                    resourceEvidence: missed.ResourceEvidence, resourceEffect: missed.ResourceEffect);
-                var terminal = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
-                    ToolId = ExternalBrowserToolHandler.Click, ToolCallId = missed.Context.Call.Id }, materialized, int.MaxValue, ToolResultRoles.User);
-                acceptedClick.RunId = terminal.RunId = missed.Context.RunId;
-                session.Messages.Add(terminal);
-                var scope = missed.ResourceEvidence.Single().ScopeId;
-                var authority = new ModelAuthoritySnapshot(executor.ResourceAuthority.CaptureMany(new[] { scope }),
-                    "browser-fixture", new SkillCatalogSnapshot(null), null, 1);
-                var request = new ModelContextCompiler(executor.Payloads, projection: ModelToolResultProjection.Instance)
-                    .Compile(authority, new ChatMessage[0], new[] { acceptedClick, terminal }, null, new ToolCatalogEntry[0], new AppSettings(), 6000);
-                AssertTrue(request.DeliveredObservations.Any(item => item.EvidenceId == missed.ResourceEvidence.Single().EvidenceId),
-                    "the error result carries the current Browser observation into the next model request");
+                AssertEqual(ResourceEffectOutcome.ObservedAfterInput, missed.ResourceEffect.Outcome, "an unmet expectation preserves observed input");
+                AssertTrue(ToolExecutionProgress.Capture(missed).ObservedAfterInput && missed.ResourceEvidence.Count > 0, "mismatch retains progress and observation");
                 source.Effect = BrowserActionEffect.VerifiedChange;
-                var continued = execute(ExternalBrowserToolHandler.Fill, args, request.DeliveredObservations);
+                source.Code = "browser_verified";
+                var continued = execute(ExternalBrowserToolHandler.Fill, args, missed.ResourceEvidence);
                 AssertEqual(ToolExecutionOutcome.Ok, continued.Outcome, continued.Message);
-                AssertTrue(!source.Blocked, "observed mismatch leaves the tab available");
-                read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
+                AssertTrue(!source.Blocked, "an observed mismatch allows new input using the resulting page observation");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,
-                    new { target = args.target, locator = "https://example.com/" }, read.ResourceEvidence).Outcome, "network address is rejected before native preparation");
+                    new { target = args.target, locator = "https://example.com/" }, continued.ResourceEvidence).Outcome, "network address is rejected before native preparation");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,
-                    new { target = args.target, locator = "https://rnassistant.local-resource/v1/private-lease" }, read.ResourceEvidence).Outcome,
+                    new { target = args.target, locator = "https://rnassistant.local-resource/v1/private-lease" }, continued.ResourceEvidence).Outcome,
                     "internal HTTPS is a scoped byte transport, not a model navigation capability");
-                var navigated = execute(ExternalBrowserToolHandler.Navigate, new { target = args.target, locator = "/projects/workspace/source/index.html" }, read.ResourceEvidence);
+                var navigated = execute(ExternalBrowserToolHandler.Navigate, new { target = args.target, locator = "/projects/workspace/source/index.html" }, continued.ResourceEvidence);
                 AssertEqual(ToolExecutionOutcome.Ok, navigated.Outcome, "verified navigation accepts the next generation of the same owned page");
                 AssertEqual(2L, source.Target.DocumentGeneration, "navigation intentionally advances the document generation");
                 read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
@@ -164,10 +163,10 @@ namespace RNAssistant.Harness
                 execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Fill, args, read.ResourceEvidence).Outcome,
                     "older delivered read cannot replace the current exact native observation");
-                AssertEqual(5, source.Dispatches, "stale observation causes no additional effect");
+                AssertEqual(6, source.Dispatches, "stale observation causes no additional effect");
                 read = execute(ResourceToolCatalog.ReadToolId, new { target = args.target }, null);
                 source.AfterDispatch = () => { throw new TimeoutException("Simulated channel loss after dispatch."); };
-                var unknown = execute(ExternalBrowserToolHandler.Click, new { target = args.target, name = "Save", expectedText = "Saved" }, read.ResourceEvidence);
+                var unknown = execute(ExternalBrowserToolHandler.Click, clickArgs, read.ResourceEvidence);
                 AssertEqual(ToolExecutionOutcome.Unknown, unknown.Outcome, "transport loss after dispatch is never no-effect or success");
                 AssertEqual(ToolEffectEvidence.Unknown, unknown.Evidence.Effect, "unknown effect is retained");
                 AssertTrue(source.Blocked, "lost terminal evidence blocks further native mutations");
@@ -217,6 +216,7 @@ namespace RNAssistant.Harness
                     new ToolPolicySnapshot(readCall.Name, "test", ResourceReadToolHandler.Policy), "run", "turn", "read-step", DateTime.UtcNow, false, 1),
                     new Dictionary<string, object> { ["target"] = ExternalBrowserResourceProvider.Target }), CancellationToken.None).GetAwaiter().GetResult();
                 AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok, read.Result.Status, read.Result.Message);
+                session.Messages.Add(new ChatMessage { Role = "user", RunId = "run", ToolName = "core.read", ResourceEvidence = read.ResourceEvidence.ToList() });
                 adapter.DocumentKeyValue = "unrelated-office-document";
                 var call = new ToolCall("fill", ExternalBrowserToolHandler.Fill,
                     JsonConvert.SerializeObject(new { target = ExternalBrowserResourceProvider.Target, name = "Name", value = "Test" }));
@@ -246,6 +246,7 @@ namespace RNAssistant.Harness
                 var readCall = new ToolCall("read", ResourceToolCatalog.ReadToolId, JsonConvert.SerializeObject(new { target = ExternalBrowserResourceProvider.Target }));
                 var read = runtime.ExecuteAsync(new ToolExecutionContext(readCall, runtime.Describe(readCall), "run", "turn", "read-step",
                     DateTime.UtcNow, false, 1), CancellationToken.None).GetAwaiter().GetResult();
+                session.Messages.Add(new ChatMessage { Role = "user", RunId = "run", ToolName = "core.read", ResourceEvidence = read.ResourceEvidence.ToList() });
                 var call = new ToolCall("fill", ExternalBrowserToolHandler.Fill,
                     JsonConvert.SerializeObject(new { target = ExternalBrowserResourceProvider.Target, name = "Name", value = "Test" }));
                 session.Messages.Add(new ChatMessage { Role = "assistant", RunId = "run", ToolCallId = call.Id,

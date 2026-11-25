@@ -25,6 +25,17 @@ namespace RNAssistant.Office.Services
                 !source.TargetsFor(session.Id).Any(target.Matches) || !native.IsCaptureCurrent(capture))
                 throw Error("The page or viewport changed during capture.", "browser_document_stale");
             CheckDocument(session);
+            var selection = RetainMedia(session, target, capture);
+            selection.Result.BrowserOrigin = BrowserObservationOrigin.ExplicitRead;
+            selection.Result.Browser = new BrowserReadInfo { Region = capture.Region ?? "Viewport", ImageWidth = capture.Width, ImageHeight = capture.Height };
+            return selection;
+        }
+
+        private ResourceReadSelection RetainMedia(ChatSession session, BrowserPageHandle target, BrowserMediaCapture capture,
+            ResourceDescriptor composite = null)
+        {
+            if (!target.Matches(capture?.Page) || _authority?.Payloads == null)
+                throw Error("The image does not belong to this Browser page.", "browser_capture_invalid");
             var png = capture.Png;
             if (!capture.PrivacyVerified || capture.Title == null || capture.Title.Length > MaximumName ||
                 capture.CapturedUtc.Kind != DateTimeKind.Utc || capture.CapturedUtc == default(DateTime) ||
@@ -42,30 +53,37 @@ namespace RNAssistant.Office.Services
                 throw Error("Native screenshot bounds or privacy could not be verified.", "browser_capture_invalid");
 
             var media = PayloadRef.FromBlob(_authority.Payloads.StoreBytes(png, "image/png"));
-            var exact = new ResourceRef(ResourceUri.Create("browser", session.Id, "observations",
+            var exact = composite?.Reference ?? new ResourceRef(ResourceUri.Create("browser", session.Id, "observations",
                 capture.CapturedUtc.Ticks.ToString("D19", CultureInfo.InvariantCulture), Guid.NewGuid().ToString("N")), media.Sha256);
             var scope = _authority.Scope(session, false);
             var text = "Untrusted captured page viewport. Historical pixels do not authorize current input.\nSource: " +
                 capture.SourceAddress + "\nSize: " + capture.Width + " × " + capture.Height + " pixels; CSS viewport: " + capture.CssWidth + " × " + capture.CssHeight + ".";
             var dependency = new ResourceDependency(new ResourceRef(ResourceUri.Create("browser", target.ChatId, target.SessionId), capture.CaptureRevision),
                 "media", ResourceCoverage.Whole(), "immutable-snapshot");
-            var body = PayloadRef.FromBlob(_authority.Payloads.StoreText(text, "text/plain; charset=utf-8"));
-            _authority.Revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, media.Sha256, body,
-                dependencies: new[] { dependency }, createdUtc: capture.CapturedUtc));
+            var descriptor = composite;
+            if (descriptor == null)
+            {
+                var body = PayloadRef.FromBlob(_authority.Payloads.StoreText(text, "text/plain; charset=utf-8"));
+                _authority.Revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, media.Sha256, body,
+                    dependencies: new[] { dependency }, createdUtc: capture.CapturedUtc));
+                var metadata = PayloadRef.FromBlob(_authority.Payloads.StoreText(JsonConvert.SerializeObject(
+                    new ObservationSource { Title = capture.Title, Url = capture.SourceAddress }), "application/json"));
+                _authority.Revisions.RegisterView(scope, new ResourceRevisionView(exact, "browser-source", metadata.Sha256,
+                    metadata, ResourceCoverage.Whole()));
+                descriptor = ObservationDescriptor(exact, capture.CapturedUtc, capture.Title, capture.SourceAddress);
+                descriptor.Kind = Kind;
+                descriptor.ContentSha256 = media.Sha256;
+                descriptor.Payload = body;
+            }
             _authority.Revisions.RegisterView(scope, new ResourceRevisionView(exact, "media", media.Sha256, media, ResourceCoverage.Whole()));
-            var metadata = PayloadRef.FromBlob(_authority.Payloads.StoreText(JsonConvert.SerializeObject(new {
-                Title = capture.Title, Url = capture.SourceAddress, capture.Page, capture.ViewportRevision,
-                capture.ControlRevision, capture.Width, capture.Height, capture.CssWidth, capture.CssHeight, capture.DeviceScale, capture.Zoom
-            }), "application/json"));
-            _authority.Revisions.RegisterView(scope, new ResourceRevisionView(exact, "browser-source", metadata.Sha256,
-                metadata, ResourceCoverage.Whole()));
-            var descriptor = ObservationDescriptor(exact, capture.CapturedUtc, capture.Title, capture.SourceAddress);
-            descriptor.Kind = Kind;
-            descriptor.Representations.Add("media"); descriptor.ContentSha256 = media.Sha256;
-            descriptor.Payload = body;
+            var binding = new BrowserMediaCapture { Page = capture.Page, CaptureRevision = capture.CaptureRevision,
+                ViewportRevision = capture.ViewportRevision, ControlRevision = capture.ControlRevision, Zoom = capture.Zoom };
+            var owner = PayloadRef.FromBlob(_authority.Payloads.StoreText(JsonConvert.SerializeObject(binding), "application/json"));
+            _authority.Revisions.RegisterView(scope, new ResourceRevisionView(exact, "browser-media-source", owner.Sha256, owner, ResourceCoverage.Whole()));
+            descriptor.Representations.Add("media");
             descriptor.Dependencies.Add(dependency);
-            return MediaSelection(descriptor, media, "Viewport " + capture.CssWidth + " × " + capture.CssHeight + " CSS pixels (image " + capture.Width + " × " + capture.Height +
-                "). Prefer semantic name-based actions; point input uses CSS coordinates from this fresh image only.");
+            return MediaSelection(descriptor, media, "Image " + capture.Width + " × " + capture.Height +
+                " pixels. Use point coordinates in this delivered image only.");
         }
 
         private ResourceReadSelection ReadRetainedMedia(ChatSession session, ResourceReadRequest request)
@@ -85,9 +103,24 @@ namespace RNAssistant.Office.Services
             return new ResourceReadSelection { Result = new ResourceReadResult { Resource = descriptor,
                 Representation = "media", MediaDescription = caption, Payload = media, ContentSha256 = media.Sha256, Complete = true, SourceComplete = false, Coverage = ResourceCoverage.Whole(),
                 HydratedForNextModelStep = true, RawContentIncluded = false },
-                ModelAttachments = new[] { new ChatAttachment { Kind = "image", ContentType = "image/png",
+                ModelAttachments = new[] { new ChatAttachment { Kind = "image", ContentType = "image/png", ExactBrowserImage = true,
                     FileName = "browser-viewport.png", ContentSha256 = media.Sha256, ContentByteLength = media.ByteLength,
                     Size = media.ByteLength } }, ResourceRefs = new[] { descriptor.Reference.Copy() } };
+        }
+
+        internal bool IsMediaCurrent(ResourceEvidence evidence)
+        {
+            if (!evidence.BrowserOrigin.HasValue || evidence.View != "media" || _authority?.Payloads == null ||
+                !(_source() is IBrowserMediaSource source)) return false;
+            var binding = _authority.Revisions.GetView(evidence.ScopeId, evidence.Resource, "browser-media-source")?.Payload;
+            if (binding == null || binding.ByteLength > 8192) return false;
+            try
+            {
+                var capture = JsonConvert.DeserializeObject<BrowserMediaCapture>(_authority.Payloads.ReadText(binding.ToBlobReference()));
+                return capture?.Page?.ChatId == evidence.ScopeId.Id && source.IsCaptureCurrent(capture);
+            }
+            catch (Exception error) when (error is JsonException || error is System.IO.IOException ||
+                error is System.Security.Cryptography.CryptographicException || error is UnauthorizedAccessException) { return false; }
         }
 
         private static long PngSize(byte[] png, int offset)

@@ -12,6 +12,7 @@ namespace RNAssistant.Core.Storage
     {
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+        private readonly AppDataPaths _paths;
         private readonly string _rootDirectory;
         internal ModelDiagnosticCaptureStore DiagnosticCaptures { get; private set; }
         private readonly Func<StorageProtector> _protectionProvider;
@@ -24,10 +25,13 @@ namespace RNAssistant.Core.Storage
         public ChatBlobStore(AppDataPaths paths, Func<StorageProtector> protectionProvider)
         {
             if (paths == null) throw new ArgumentNullException("paths");
+            _paths = paths;
             _rootDirectory = paths.ChatBlobDirectory;
             DiagnosticCaptures = new ModelDiagnosticCaptureStore(paths);
             _protectionProvider = protectionProvider ?? new Func<StorageProtector>(new SettingsService(paths).LoadStorageProtector);
         }
+
+        internal IDisposable AcquirePublicationActivity() => RuntimeStorageActivity.Acquire(_paths);
 
         public ChatBlobReference StoreText(string value, string contentType)
         {

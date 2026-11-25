@@ -1,6 +1,7 @@
 using System;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Core.Models
@@ -61,10 +62,12 @@ namespace RNAssistant.Core.Models
         public DateTime NativeObservedAtUtc { get; private set; }
         public bool ExecutionStopped { get; private set; }
         public bool SafeToInvokeAgain { get; private set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool BrowserInspectionComplete { get; private set; }
 
         [JsonConstructor]
         public ToolOperationObservation(ToolOperationReference operation, ToolOperationState state,
-            DateTime nativeObservedAtUtc, bool executionStopped, bool safeToInvokeAgain)
+            DateTime nativeObservedAtUtc, bool executionStopped, bool safeToInvokeAgain, bool browserInspectionComplete = false)
         {
             if (operation == null || !Enum.IsDefined(typeof(ToolOperationState), state))
                 throw new ArgumentException("An exact operation and supported state are required.");
@@ -73,15 +76,19 @@ namespace RNAssistant.Core.Models
             if (executionStopped && !terminal || safeToInvokeAgain && !executionStopped ||
                 state == ToolOperationState.StoppedUnverified && !executionStopped)
                 throw new ArgumentException("Only confirmed terminal work can release a replay guard.");
+            if (browserInspectionComplete && (state != ToolOperationState.StoppedUnverified || safeToInvokeAgain ||
+                ResourceUri.Parse(operation.StatusResource.Uri).Provider != "browser-dialog"))
+                throw new ArgumentException("Browser dialog completion preserves the original replay guard.");
             Operation = operation; State = state; NativeObservedAtUtc = nativeObservedAtUtc.ToUniversalTime();
             ExecutionStopped = executionStopped; SafeToInvokeAgain = safeToInvokeAgain;
+            BrowserInspectionComplete = browserInspectionComplete;
         }
 
         public bool Resolves(ToolExecutionProgress pending, ResourceEvidence evidence)
         {
             return pending != null && pending.Outcome == ToolExecutionOutcome.Unknown &&
                 pending.Operation != null && Operation.Matches(pending.Operation) &&
-                ExecutionStopped && SafeToInvokeAgain && evidence != null && !evidence.Immutable &&
+                ExecutionStopped && (SafeToInvokeAgain || BrowserInspectionComplete) && evidence != null && !evidence.Immutable &&
                 evidence.Complete && evidence.Coverage.Kind == ResourceCoverageKinds.Whole &&
                 evidence.Resource.Identity.Equals(Operation.StatusResource) && evidence.View == Operation.StatusView &&
                 pending.CompletedUtc.HasValue && evidence.ObservedAt > pending.CompletedUtc.Value &&

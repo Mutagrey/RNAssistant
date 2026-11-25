@@ -11,7 +11,7 @@ using RNAssistant.Application.Contracts;
 
 namespace RNAssistant.Office.WebView
 {
-    internal sealed partial class LocalBrowserRenderer : IBrowserRenderer, IBrowserAnnotationSource, IBrowserScreenshotSource
+    internal sealed partial class LocalBrowserRenderer : IBrowserRenderer, IBrowserInspectionSource, IBrowserDialogSource, IBrowserAnnotationSource, IBrowserScreenshotSource
     {
         private readonly Control _parent;
         private readonly WebView2 _shell;
@@ -24,7 +24,6 @@ namespace RNAssistant.Office.WebView
         private readonly Dictionary<string, LocalBrowserPage.ManualOwner> _manual = new Dictionary<string, LocalBrowserPage.ManualOwner>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _dispatch = new SemaphoreSlim(1, 1);
         private bool _closed;
-        private readonly LocalBrowserPhysicalInput _physical;
         private readonly Func<BrowserContentSession, BrowserResourceBinding> _bindings;
         private readonly Func<string, string, Task<Action>> _pauseRun;
         public event Action<BrowserPageStateDto> Changed;
@@ -34,11 +33,6 @@ namespace RNAssistant.Office.WebView
             Func<BrowserContentSession, BrowserResourceBinding> bindings, Func<string, string, Task<Action>> pauseRun)
         {
             _bindings = bindings; _pauseRun = pauseRun;
-            try { _physical = new LocalBrowserPhysicalInput((x, y, keyboard) => {
-                foreach (var page in _pages.Values) if (page.Ready && page.Control.Visible &&
-                    LocalBrowserPhysicalInput.GetAncestor(page.Control.Handle, 2) == LocalBrowserPhysicalInput.GetForegroundWindow() &&
-                    (keyboard ? page.NativeFocused : HitPage(page.Control, x, y))) { _captures = new BrowserMediaCapture[0]; page.PhysicalInput(); }
-            }); } catch (InvalidOperationException) { /* Manual page execution remains available; agent input requires physical attribution. */ }
             _parent = parent; _shell = shell; _environment = environment; _plugins = plugins; _assets = assets; _content = content;
             _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Browser UI dispatcher is required.");
             parent.Resize += InvalidatePlacement; shell.SizeChanged += InvalidatePlacement; shell.LocationChanged += InvalidatePlacement; shell.ZoomFactorChanged += InvalidatePlacement; shell.VisibleChanged += InvalidatePlacement;
@@ -56,6 +50,10 @@ namespace RNAssistant.Office.WebView
                 token.ThrowIfCancellationRequested();
                 if (_closed) throw new ObjectDisposedException(nameof(LocalBrowserRenderer));
                 LocalBrowserPage page; _pages.TryGetValue(state.BrowserTabId, out page);
+                var controlCommand = command.Action == BrowserCommandKind.ResumeAgent || command.Action == BrowserCommandKind.TakeControl;
+                if (controlCommand && (page == null || !page.Ready || page.State.SessionId != state.SessionId ||
+                    command.Generation != page.State.DocumentGeneration))
+                    throw new InvalidOperationException("Страница Browser изменилась. Откройте меню заново.");
                 if (page != null && (!page.State.OwnerScope.Matches(state.OwnerScope) || page.State.ChatBound != state.ChatBound))
                     _manual.Remove(state.SessionId); // A previous chat's paused run is never resumed by the new binding.
                 if (page != null && page.State.SessionId == state.SessionId && page.State.DocumentGeneration > state.DocumentGeneration) {
@@ -67,7 +65,7 @@ namespace RNAssistant.Office.WebView
                     state.ViewportRevision = page.State.ViewportRevision = Math.Max(page.State.ViewportRevision, state.ViewportRevision);
                     state.LayoutRevision = page.State.LayoutRevision = Math.Max(page.State.LayoutRevision, state.LayoutRevision);
                     if (command.Action == BrowserCommandKind.Layout || command.Action == BrowserCommandKind.Focus || command.Action == BrowserCommandKind.Stop ||
-                        command.Action == BrowserCommandKind.VisualControl || command.Action == BrowserCommandKind.ResumeAgent) state = page.State;
+                        command.Action == BrowserCommandKind.VisualControl || controlCommand) state = page.State;
                 }
                 if (command.NativeHistoryEntryId.HasValue || command.NativeLocator != null) {
                     if (page == null || page.State.SessionId != state.SessionId) throw new InvalidOperationException("Native history is unavailable.");
@@ -86,7 +84,7 @@ namespace RNAssistant.Office.WebView
                     command.Action != BrowserCommandKind.Reload && command.Action != BrowserCommandKind.Navigate && command.Action != BrowserCommandKind.NavigateUser && command.Action != BrowserCommandKind.Bind && command.Action != BrowserCommandKind.Back && command.Action != BrowserCommandKind.Forward) return state;
                 if (page == null && state.Attached) {
                     page = new LocalBrowserPage(_parent, _environment, _plugins, _assets, state, _content, _bindings, _pauseRun,
-                        command.TransientContent) { InputAvailable = _physical != null };
+                        command.TransientContent) { FocusShell = () => { if (_shell.Visible) _shell.Focus(); } };
                     LocalBrowserPage.ManualOwner manual;
                     if (!_manual.TryGetValue(state.SessionId, out manual)) _manual.Add(state.SessionId, manual = new LocalBrowserPage.ManualOwner());
                     page.Manual = manual;
@@ -107,11 +105,15 @@ namespace RNAssistant.Office.WebView
                     if (command.Action == BrowserCommandKind.Stop) page.Core.Stop();
                     if (command.Action == BrowserCommandKind.Focus) page.Focus();
                     if (command.Action == BrowserCommandKind.ResumeAgent) page.ResumeAgent(command.ControlRevision);
+                    if (command.Action == BrowserCommandKind.TakeControl) await page.TakeControlAsync(command.ControlRevision);
                     if (command.Action == BrowserCommandKind.VisualControl) await page.VisualControlAsync(command.Visual);
                     if (command.Bounds != null) Place(page, command.Bounds);
                     if (command.Action == BrowserCommandKind.Attach) command.NativeAttachmentVisible = page.HasUnobstructedViewport;
-                    if (page.HasLoaded) state.Status = BrowserPageStatus.Ready; state.Reason = BrowserRefusalCode.None; state.Message = _physical == null ? "Страница работает. Ввод агента недоступен: не установлен контроль физического ввода." : null;
-                    state.Target.Capabilities.Preview = true; state.Target.Capabilities.Interact = _physical != null && page.HasLoaded;
+                    state.NativeInputBlocked = page.NativeInputBlocked;
+                    if (page.HasLoaded && state.Status != BrowserPageStatus.Ready) {
+                        state.Status = BrowserPageStatus.Ready; state.Reason = BrowserRefusalCode.None; state.Message = null;
+                    }
+                    state.Target.Capabilities.Preview = true; state.Target.Capabilities.Interact = page.HasLoaded;
                     state.Target.Capabilities.Media = page.HasLoaded; state.Target.Capabilities.PreviewReason = BrowserRefusalCode.None;
                     state.AnnotationContext = page.AnnotationContext(); state.Target.Capabilities.Annotations = page.HasLoaded && state.AnnotationContext != null;
                     state.Target.ContentRevision = page.Content.Target.ContentRevision;
@@ -155,11 +157,6 @@ namespace RNAssistant.Office.WebView
             }
             return region;
         }
-        private static bool HitPage(Control control, int x, int y)
-        {
-            var point = control.PointToClient(new Point(x, y));
-            return control.ClientRectangle.Contains(point) && (control.Region?.IsVisible(point) ?? true);
-        }
         private void InvalidatePlacement(object sender, EventArgs args)
         {
             foreach (var page in _pages.Values) {
@@ -193,7 +190,7 @@ namespace RNAssistant.Office.WebView
         public Task ResetAsync() => OnUi(async () => { var pages = _pages.Values.ToArray(); _pages.Clear(); _manual.Clear(); RefreshHandles(); foreach (var page in pages) page.Dispose(); await Task.WhenAll(pages.Select(page => page.Drained)); return true; });
         public void Dispose()
         {
-            if (_closed) return; _closed = true; _physical?.Dispose();
+            if (_closed) return; _closed = true;
             _parent.Resize -= InvalidatePlacement; _shell.SizeChanged -= InvalidatePlacement; _shell.LocationChanged -= InvalidatePlacement; _shell.ZoomFactorChanged -= InvalidatePlacement; _shell.VisibleChanged -= InvalidatePlacement;
             foreach (var page in _pages.Values) page.Dispose(); _pages.Clear(); _manual.Clear();
         }

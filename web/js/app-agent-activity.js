@@ -108,7 +108,7 @@ function renderActivityRow(activity, current, expandable, context) {
 function activityCompletedRowCopy(activity, result) {
   var evidence = activityValue(activity, "ExecutionEvidence", "executionEvidence", null);
   var effect = activityValue(evidence, "Effect", "effect", "");
-  if (effect === "VerifiedChange" || effect === "VerifiedNoChange") return { title: result, result: "" };
+  if (effect === "VerifiedChange" || effect === "VerifiedNoChange" || effect === "ObservedAfterInput") return { title: result, result: "" };
   var operation = activityOperation(activity);
   if (operation === "read") {
     var read = activityReadSummary(activity);
@@ -435,6 +435,7 @@ function activityDisplayResult(activity) {
   }
   if (!activityToolId(activity)) return activityResultMessage(activity);
   if (effect === "VerifiedNoChange") return "Без изменений";
+  if (effect === "ObservedAfterInput") return "Ввод завершён";
   if (effect === "VerifiedChange") {
     var toolId = activityToolId(activity);
     if (activityOperation(activity) === "delete") return "Удалено";
