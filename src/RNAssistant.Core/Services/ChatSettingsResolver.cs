@@ -73,7 +73,7 @@ namespace RNAssistant.Core.Services
             return effective;
         }
 
-        private static string EndpointSha256(string baseUrl)
+        internal static string EndpointSha256(string baseUrl)
         {
             using (var sha = System.Security.Cryptography.SHA256.Create())
             {

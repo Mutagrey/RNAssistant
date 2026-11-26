@@ -26,6 +26,7 @@ namespace RNAssistant.Office.Contracts
         public bool AutoConfirmToolActions { get; set; }
         public bool EnableAgentJavaScript { get; set; }
         public bool SmartChatTitles { get; set; }
+        public bool? ChatFollowUpSuggestions { get; set; }
         public int MaxAgentIterations { get; set; }
         public int MaxCollaborationAgents { get; set; } = AppSettings.DefaultMaxCollaborationAgents;
         public int MaxConcurrentAgentSteps { get; set; } = AppSettings.DefaultMaxConcurrentAgentSteps;
@@ -77,6 +78,7 @@ namespace RNAssistant.Office.Contracts
                 AutoConfirmToolActions = settings.AutoConfirmToolActions,
                 EnableAgentJavaScript = settings.EnableAgentJavaScript,
                 SmartChatTitles = settings.SmartChatTitles,
+                ChatFollowUpSuggestions = settings.ChatFollowUpSuggestions,
                 MaxAgentIterations = settings.MaxAgentIterations,
                 MaxCollaborationAgents = settings.MaxCollaborationAgents,
                 MaxConcurrentAgentSteps = settings.MaxConcurrentAgentSteps,
@@ -129,6 +131,7 @@ namespace RNAssistant.Office.Contracts
             result.AutoConfirmToolActions = AutoConfirmToolActions;
             result.EnableAgentJavaScript = EnableAgentJavaScript;
             result.SmartChatTitles = SmartChatTitles;
+            result.ChatFollowUpSuggestions = ChatFollowUpSuggestions ?? source.ChatFollowUpSuggestions;
             result.MaxAgentIterations = MaxAgentIterations;
             if (MaxCollaborationAgents < 0 || MaxCollaborationAgents > 64) throw new System.ArgumentOutOfRangeException(nameof(MaxCollaborationAgents));
             result.MaxCollaborationAgents = MaxCollaborationAgents;

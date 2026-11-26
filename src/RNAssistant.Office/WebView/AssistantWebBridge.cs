@@ -179,6 +179,7 @@ namespace RNAssistant.Office.WebView
         {
             string id = null;
             CancellationTokenSource cancellationSource = null;
+            AssistantController followUpController = null;
             bool registered = false;
             try
             {
@@ -202,7 +203,9 @@ namespace RNAssistant.Office.WebView
                         type == BridgeOperationId.ClearRuntimeData;
                     if (!independentOfBinding && (_hostSwitchPending || (needsExclusiveBinding && _requestsInFlight != 0)))
                         throw new BridgeSwitchBusyException();
-                    if (!independentOfBinding)
+                    // Keep the optional addressed read on the captured controller's lifetime.
+                    if (type == BridgeOperationId.GetChatFollowUp) followUpController = _controller;
+                    else if (!independentOfBinding)
                     {
                         _requestsInFlight++;
                         registered = true;
@@ -403,6 +406,11 @@ namespace RNAssistant.Office.WebView
                         var getChat = Payload<ChatPayload>(payload);
                         responsePayload = await RunBridgeWorkAsync(
                             () => _controller.GetChatDetail(getChat.ChatId, reportStage),
+                            cancellationToken).ConfigureAwait(false);
+                        break;
+                    case BridgeOperationId.GetChatFollowUp:
+                        var followUp = Payload<ChatFollowUpRequest>(payload);
+                        responsePayload = await Task.Run(() => followUpController.GetChatFollowUpAsync(followUp, cancellationToken),
                             cancellationToken).ConfigureAwait(false);
                         break;
                     case BridgeOperationId.GetPreviousChatMessages:

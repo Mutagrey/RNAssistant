@@ -7,9 +7,12 @@
     var sources = Object.create(null), owner = "office", selected = "", generation = 0, bound = false, disposed = false;
     var edits = new Map(), listeners = [], frames = new Set(), preferenceWrites = new Set(), draftBinding = null;
     var clipboardRead = 0, insertingClipboardText = false;
+    var lastCompletion = null, followUp = null, composing = false;
     function invalidate() {
       ++generation;
       frames.forEach(function (frame) { window.cancelAnimationFrame(frame); }); frames.clear();
+      lastCompletion = null;
+      dismissFollowUp();
     }
     function context() {
       var adapter = sources[owner], target = adapter && adapter.target ? adapter.target() : null;
@@ -118,6 +121,7 @@
     }
     function startEdit(target, details) {
       if (!current(target)) return null;
+      dismissFollowUp();
       var input = nodes.input, previous = edit(target);
       if (previous) return null;
       invalidate();
@@ -150,9 +154,58 @@
       listeners.push(function () { node.removeEventListener(event, action); });
     }
     function inputChanged(immediateResize) {
+      dismissFollowUp();
       var value = edit(context().target);
       if (value) value.text = nodes.input.value;
       dispatch("input", immediateResize);
+    }
+    function renderFollowUp(text) {
+      if (!nodes.followUpText) return;
+      var hidden = !text;
+      if (nodes.followUpText.textContent !== text) nodes.followUpText.textContent = text;
+      if (nodes.followUpText.hidden === hidden) return;
+      nodes.followUpText.hidden = nodes.acceptFollowUp.hidden = hidden;
+      if (hidden) nodes.input.removeAttribute("aria-describedby");
+      else nodes.input.setAttribute("aria-describedby", nodes.followUpText.id);
+    }
+    function dismissFollowUp() {
+      followUp = null;
+      renderFollowUp("");
+    }
+    function updateFollowUp(view) {
+      var run = view.run;
+      if (view.observed) {
+        var terminal = run && ["completed", "failed", "cancelled"].indexOf(run.lifecycle) >= 0;
+        var completion = terminal ? JSON.stringify([run.runId, run.turnId, run.lifecycle]) : "";
+        if (completion !== lastCompletion) {
+          var observedBefore = lastCompletion !== null;
+          lastCompletion = completion;
+          followUp = observedBefore && terminal ? { runId: run.runId, turnId: run.turnId,
+            sessionRevision: view.sessionRevision, requested: false, text: "" } : null;
+        }
+      }
+      if (!view.enabled || view.blocked || composing || nodes.input.value) dismissFollowUp();
+      if (!followUp || view.busy) { renderFollowUp(""); return; }
+      if (!followUp.requested) {
+        var request = followUp, scope = capture();
+        request.requested = true;
+        Promise.resolve(scope.invoke("requestFollowUp", request)).then(function (text) {
+          if (!scope.isCurrent() || followUp !== request) return;
+          request.text = text || "";
+          scope.invoke("followUpChanged");
+        }, function () {});
+      }
+      renderFollowUp(followUp.text);
+    }
+    function acceptFollowUp() {
+      var input = nodes.input;
+      if (!followUp || !followUp.text || nodes.acceptFollowUp.hidden || composing || input.value ||
+          input.disabled || input.readOnly || input.closest("[inert]")) return false;
+      input.value = followUp.text;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+      inputChanged(true);
+      return true;
     }
     function openInputMenu(event) {
       var input = nodes.input, scope = capture();
@@ -207,20 +260,30 @@
       listen(nodes.form, "submit", function (event) { event.preventDefault(); submit(); });
       listen(nodes.input, "contextmenu", openInputMenu);
       listen(nodes.input, "blur", function () { ++clipboardRead; });
+      listen(nodes.input, "compositionstart", function () { composing = true; dismissFollowUp(); });
+      listen(nodes.input, "compositionend", function () { composing = false; });
       listen(nodes.input, "input", function (event) {
         if (!insertingClipboardText) inputChanged(event.inputType === "insertLineBreak" || /\r|\n/.test(event.data || ""));
       });
       listen(nodes.input, "keydown", function (event) {
-        if (event.key === "Escape" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        var plain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (!event.defaultPrevented && plain && !composing && !event.isComposing && event.key === "Tab" && acceptFollowUp()) {
+          event.preventDefault(); return;
+        }
+        if (event.key === "Escape" && plain) {
           if (edit(context().target) && nodes.cancelEdit && nodes.cancelEdit.disabled) event.preventDefault();
+          else if (followUp && !nodes.acceptFollowUp.hidden && !event.isComposing && !composing) {
+            dismissFollowUp(); event.preventDefault();
+          }
           else dispatch("escape", event);
         }
-        if (!event.defaultPrevented && event.key === "Enter" && !event.isComposing &&
+        if (!event.defaultPrevented && event.key === "Enter" && !event.isComposing && !composing &&
             !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
           event.preventDefault(); submit();
         }
       });
       listen(nodes.stop, "click", function () { dispatch("stop"); });
+      listen(nodes.acceptFollowUp, "click", acceptFollowUp);
       listen(nodes.clear, "click", function () { nodes.input.value = ""; inputChanged(true); nodes.input.focus(); });
       listen(nodes.cancelEdit, "click", function () { dispatch("cancelEdit"); });
     }
@@ -229,6 +292,7 @@
       capture: capture, dispatch: dispatch, sync: context, current: current, defer: defer,
       preferences: preferences, setPreference: setPreference, preferenceBusy: preferenceBusy,
       captureDraft: captureDraft, restoreDraft: restoreDraft, acceptDraft: acceptDraft, appendDraft: appendDraft,
+      updateFollowUp: updateFollowUp, hideFollowUp: function () { renderFollowUp(""); },
       edit: edit, startEdit: startEdit, cancelEdit: cancelEdit, bind: bind,
       dispose: function () {
         if (disposed) return;

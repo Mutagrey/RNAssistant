@@ -387,6 +387,7 @@ function renderSettings(options) {
   }
   updateHistoryProtectionControls();
   $("smartChatTitlesInput").checked = (s.SmartChatTitles !== false && s.smartChatTitles !== false);
+  $("chatFollowUpSuggestionsInput").checked = chatFollowUpSuggestionsEnabled();
   $("maxAgentIterationsInput").value = s.MaxAgentIterations || s.maxAgentIterations || agentSettingsDefaults.maxAgentIterations;
   $("maxConsecutiveReflectionsInput").value = compatibilityValue(s, "MaxConsecutiveReflections", "maxConsecutiveReflections", agentSettingsDefaults.maxConsecutiveReflections);
   $("maxAgentFormatRetriesInput").value = s.MaxAgentFormatRetries || s.maxAgentFormatRetries || agentSettingsDefaults.maxAgentFormatRetries;
@@ -451,6 +452,7 @@ function readSettings() {
     HistoryEncryptionMode: $("historyEncryptionInput").checked ? "aes256_cbc_hmac_sha256" : "none",
     HistoryKeySource: $("historyKeySourceInput").value,
     SmartChatTitles: $("smartChatTitlesInput").checked,
+    ChatFollowUpSuggestions: $("chatFollowUpSuggestionsInput").checked,
     MaxAgentIterations: Number($("maxAgentIterationsInput").value || agentSettingsDefaults.maxAgentIterations),
     MaxConsecutiveReflections: Math.max(0, Math.min(20, Math.trunc(Number($("maxConsecutiveReflectionsInput").value)))),
     MaxAgentFormatRetries: Math.max(1, Math.min(20, Number($("maxAgentFormatRetriesInput").value || agentSettingsDefaults.maxAgentFormatRetries))),
@@ -521,6 +523,10 @@ async function persistSettingsFromForm() {
 function compatibilityValue(source, pascal, camel, fallback) {
   source = source || {};
   return source[pascal] !== undefined ? source[pascal] : (source[camel] !== undefined ? source[camel] : fallback);
+}
+
+function chatFollowUpSuggestionsEnabled() {
+  return compatibilityValue(state.settings, "ChatFollowUpSuggestions", "chatFollowUpSuggestions", true) !== false;
 }
 
 function markSettingsDirty() {

@@ -47,6 +47,7 @@ namespace RNAssistant.Office.Contracts
         GetChatDrafts,
         SaveChatDraft,
         GetChatState,
+        [BridgeOperationPolicy(true, 30)] GetChatFollowUp,
         GetPreviousChatMessages,
         [BridgeOperationPolicy(true, 300)] GetChatTrajectory,
         [BridgeOperationPolicy(true, 300)] ExportChatTrajectory,

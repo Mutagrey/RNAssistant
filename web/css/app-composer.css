@@ -626,6 +626,10 @@
 }
 
 .composer-input-wrap {
+  --composer-input-padding: 8px;
+  --composer-input-control-space: 34px;
+  --composer-input-line-height: 1.45;
+  --composer-field-button-size: 24px;
   position: relative;
   order: 1;
 }
@@ -639,19 +643,20 @@
   background: transparent;
   color: var(--composer-text);
   border-color: transparent;
-  padding: 8px 34px 8px 8px;
+  padding-block: var(--composer-input-padding);
+  padding-inline: var(--composer-input-padding) var(--composer-input-control-space);
   box-shadow: none;
-  line-height: 1.45;
+  line-height: var(--composer-input-line-height);
   overflow-y: hidden;
   resize: none;
 }
 
-.composer-clear-button {
+.composer-field-button {
   position: absolute;
-  top: 4px;
-  right: 2px;
-  width: 24px;
-  height: 24px;
+  inset-block-start: 4px;
+  inset-inline-end: 2px;
+  width: var(--composer-field-button-size);
+  height: var(--composer-field-button-size);
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -659,12 +664,12 @@
   opacity: 0.82;
 }
 
-.composer-clear-button:hover {
+.composer-field-button:hover {
   background: var(--composer-control-hover);
   color: var(--composer-text);
 }
 
-.composer-clear-button:disabled {
+.composer-field-button:disabled {
   opacity: 0.35;
 }
 
@@ -673,8 +678,33 @@
   height: 13px;
 }
 
+.composer-follow-up {
+  position: absolute;
+  inset-block-start: calc(var(--composer-input-padding) + 1px);
+  inset-inline: calc(var(--composer-input-padding) + 1px) calc(var(--composer-input-control-space) + 1px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: var(--composer-input-line-height);
+  color: var(--composer-muted);
+  pointer-events: none;
+}
+
+.composer .composer-follow-up-button {
+  --control: var(--composer-field-button-size);
+  padding: 0;
+  font-size: var(--text-xs);
+  box-shadow: inset 0 0 0 1px var(--composer-divider);
+}
+
 .composer textarea::placeholder {
   color: var(--composer-muted);
+}
+
+.composer textarea:has(+ .composer-follow-up:not([hidden]))::placeholder {
+  color: transparent;
 }
 
 .composer textarea:focus,

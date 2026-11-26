@@ -435,6 +435,7 @@
       transcript: function () { return transcriptData(snapshot()); },
       pendingUnits: function () { return pendingUnits(component, createMessagePresentation(component.view, transcriptData(snapshot()), composer.capture())); },
       runView: function () { return RNAssistantRunViewState.normalize(field(state(), "runViewState")); },
+      sessionRevision: function () { return field(state(), "revision"); },
       header: function () { var project = snapshot().project || {}; return { title: field(state(), "title") || "Чат проекта",
         label: project.name || target.workspaceId, detail: project.rootPath, unavailable: project.available === false }; },
       questions: function () {

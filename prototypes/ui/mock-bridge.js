@@ -248,15 +248,17 @@
   }
   function projectChatState(payload) {
     var entry = requireWorkspace(payload), chat = requireProjectChat(payload), run = projectRuns[chat.Id];
+    var messages = projectMessages[chat.Id] || [];
+    var terminal = chat.RunStatus === "completed" && messages.slice().reverse().find(function (message) { return message.RunViewState; });
     return { project: clone(entry), sessionId: chat.Id,
       state: { id: chat.Id, workspaceId: entry.workspaceId, title: chat.Title, model: chat.Model || null,
         revision: projectRevisions[chat.Id] || 0,
         status: run ? "running" : chat.RunStatus, runId: run && run.runId || null,
         cursor: run && run.cursor || "preview-project-cursor", userInput: null,
+        runViewState: run ? Object.assign(runView(run.runId, run.startedUtc), { Lifecycle: "running", Reason: "" }) : terminal && terminal.RunViewState,
         modelProgress: run && run.modelProgress || null },
       pendingId: null, pendingTool: null, pendingArguments: null,
-      messages: clone(projectMessages[chat.Id] || []), messageStartIndex: 0,
-      messageTotalCount: (projectMessages[chat.Id] || []).length };
+      messages: clone(messages), messageStartIndex: 0, messageTotalCount: messages.length };
   }
   function pluginChatState(pluginId) {
     var plugin = [pluginItem].concat(extraPlugins).find(function (item) { return item.pluginId === pluginId && !item.hidden; });
@@ -525,6 +527,17 @@
     if (type === "listChats" || type === "getChatState") {
       if (type === "getChatState") requireArtifactReader(payload);
       return chatState(type === "listChats" ? null : payload.chatId);
+    }
+    if (type === "getChatFollowUp") {
+      if (!payload.workspaceId) requireArtifactReader(payload);
+      var followUpRun = payload.workspaceId
+        ? projectChatState({ workspaceId: payload.workspaceId, sessionId: payload.chatId }).state.runViewState
+        : chatState(payload.chatId).runViewState;
+      var followUpAllowed = settings.ChatFollowUpSuggestions !== false && followUpRun &&
+        followUpRun.RunId === payload.runId && followUpRun.TurnId === payload.turnId &&
+        ["completed", "failed", "cancelled"].indexOf(followUpRun.Lifecycle) >= 0;
+      return { chatId: payload.chatId, workspaceId: payload.workspaceId, runId: payload.runId, turnId: payload.turnId,
+        text: followUpAllowed ? "Покажи, как проверить результат, и предложи один следующий шаг." : null };
     }
     if (type === "getActiveChatRuns") {
       var activeRequests = Object.keys(previewRuns).map(function (chatId) {
@@ -836,7 +849,7 @@
         setTimeout(function () {
           if (projectRuns[submitting.Id] === run) {
             var sourcePlugin = requireWorkspace(payload).pluginId;
-            projectMessages[submitting.Id].push({ Id: run.runId + "-answer", Role: "assistant", Content: sourcePlugin
+            projectMessages[submitting.Id].push({ Id: run.runId + "-answer", Role: "assistant", RunViewState: runView(run.runId, run.startedUtc), Content: sourcePlugin
               ? "Изменение исходников смоделировано в preview. Файлы плагина не менялись."
               : "Проектный пример: план и файлы проекта можно обсудить здесь. Модель в preview не запускалась." });
             if (sourcePlugin) pluginSourceRevision[sourcePlugin] = (pluginSourceRevision[sourcePlugin] || 0) + 1;

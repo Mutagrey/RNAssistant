@@ -435,6 +435,7 @@
     <Compile Include="Storage\ConversationJournal.LegacyImport.cs" />
     <Compile Include="Storage\ConversationJournal.LegacyResources.cs" />
     <Compile Include="Storage\ConversationJournal.Store.cs" />
+    <Compile Include="Storage\ConversationJournal.FollowUp.cs" />
     <Compile Include="Storage\ConversationJournal.Delete.cs" />
     <Compile Include="Storage\ConversationJournal.DeleteDocument.cs" />
     <Compile Include="Storage\ConversationJournal.Move.cs" />

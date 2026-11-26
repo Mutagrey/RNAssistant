@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="css/app.css?v=plugin-materials-20261103">
   <link rel="stylesheet" href="css/app-chat.css?v=unified-workspace-20261111-selected-inspector-20261113">
   <link rel="stylesheet" href="css/app-markdown.css?v=theme-tokens-20261019-1-visuals-20261118-1">
-  <link rel="stylesheet" href="css/app-composer.css?v=chat-input-20261120">
+  <link rel="stylesheet" href="css/app-composer.css?v=chat-follow-up-20261125">
   <link rel="stylesheet" href="css/app-reasoning.css?v=accent-chat-20261012-1">
   <link rel="stylesheet" href="css/app-context-chips.css?v=shared-palette-20261025-2">
   <link rel="stylesheet" href="css/app-models.css?v=settings-dock-20261102">
@@ -166,7 +166,10 @@
           </div>
           <div class="composer-input-wrap">
             <textarea id="chatInput" rows="2" placeholder="Напишите сообщение…"></textarea>
-            <button type="button" class="icon-btn composer-clear-button" id="clearInputButton" title="Очистить ввод" aria-label="Очистить ввод" hidden>
+            <span class="composer-follow-up" id="chatFollowUpText" hidden></span>
+            <button type="button" class="icon-btn composer-field-button composer-follow-up-button" id="acceptChatFollowUpButton"
+              title="Вставить подсказку (Tab)" aria-label="Вставить подсказку" hidden>Tab</button>
+            <button type="button" class="icon-btn composer-field-button composer-clear-button" id="clearInputButton" title="Очистить ввод" aria-label="Очистить ввод" hidden>
               <svg data-rna-icon="close" viewBox="0 0 24 24" aria-hidden="true"></svg>
             </button>
           </div>
@@ -783,6 +786,7 @@
               </div>
               <div class="setting-note">Ширина относится к отдельному окну, не к панели Office.</div>
               <label class="checkline settings-full-toggle"><input id="smartChatTitlesInput" type="checkbox"><span>Умные названия чатов</span></label>
+              <label class="checkline settings-full-toggle"><input id="chatFollowUpSuggestionsInput" type="checkbox"><span>Подсказки следующего сообщения</span></label>
               <div class="form-grid two-columns">
                 <label><span>Сообщения во время работы агента</span>
                   <select id="runningMessageDelivery">
@@ -1179,7 +1183,7 @@
   <script src="js/app-editors.js?v=file-navigation-20261120"></script>
   <script src="js/app-chat-visuals.js?v=chat-visuals-20261119-1-static-only"></script>
   <script src="js/app-markdown.js?v=accent-chat-20261012-1-visuals-20261119-1"></script>
-  <script src="js/app-settings.js?v=deployment-config-20261112"></script>
+  <script src="js/app-settings.js?v=chat-follow-up-20261125"></script>
   <script src="js/app-logs.js?v=diagnostic-files-20261116"></script>
   <script src="js/app-legacy-recovery.js?v=legacy-migration-20261118-1"></script>
   <script src="js/app-diagnostics-navigation.js?v=legacy-migration-20261118-1"></script>
@@ -1256,16 +1260,16 @@
   <script src="js/app-reasoning.js?v=chat-continuity-20261103"></script>
   <script src="js/app-attachments.js?v=chat-views-20261103-html-editors-20261103-1-native-selection-20261113"></script>
   <script src="js/app-chat-session.js?v=chat-folder-20261120"></script>
-  <script src="js/app-chat-composer.js?v=chat-input-20261120"></script>
+  <script src="js/app-chat-composer.js?v=chat-follow-up-20261125"></script>
   <script src="js/app-chat-inbox.js?v=chat-input-20261120"></script>
   <script src="js/app-chat-run.js?v=chat-input-20261120"></script>
   <script src="js/app-chat.js?v=unified-workspace-20261111"></script>
   <script src="js/app-chat-edit.js?v=chat-views-20261103"></script>
-  <script src="js/app-workspace-chat.js?v=workspace-send-20261120"></script>
-  <script src="js/app-office-chat-view.js?v=chat-question-state-20261120"></script>
+  <script src="js/app-workspace-chat.js?v=chat-follow-up-20261125"></script>
+  <script src="js/app-office-chat-view.js?v=chat-follow-up-20261125"></script>
   <script src="js/app-agent-recovery.js?v=agent-recovery-20261104"></script>
   <script src="js/app-agent-communication.js?v=agent-recovery-menu-20261104"></script>
-  <script src="js/app-conversation-panel.js?v=chat-question-state-20261120"></script>
+  <script src="js/app-conversation-panel.js?v=chat-follow-up-20261125"></script>
   <script src="js/app-plugins.js?v=workspace-send-20261120"></script>
   <script src="js/app-project-markdown-graph.js?v=vis-graph-20261120"></script>
   <script src="js/app-project-chats.js?v=vis-graph-20261120"></script>

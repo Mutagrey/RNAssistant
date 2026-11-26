@@ -71,6 +71,7 @@ namespace RNAssistant.Office
         private readonly OfficeContextCaptureService _officeContextCapture;
         private readonly LlmClient _llmClient;
         private readonly LlmCompletionDelegate _llmCompletion;
+        private readonly ChatFollowUpService _chatFollowUps;
         private readonly object _syncRoot;
         private readonly Dictionary<string, PendingAgentTool> _pendingAgentTools;
         private readonly ConversationRunOwner _activeRuns;
@@ -218,6 +219,7 @@ namespace RNAssistant.Office
                 return result;
             };
             _llmCompletion = completion;
+            _chatFollowUps = new ChatFollowUpService(_conversationRouter, completion, _lifetimeCancellation.Token);
             _attachmentAnalysisService = new AttachmentAnalysisService(completion);
             _contextCompactionService = new ContextCompactionService(completion, _toolExecutor.ResourceAuthority, _toolExecutor.Payloads,
                 (session, capturedTools, capturedSkills) => {

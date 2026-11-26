@@ -196,6 +196,23 @@ namespace RNAssistant.Office.Contracts
         public string ChatId { get; set; }
     }
 
+    public sealed class ChatFollowUpRequest : ChatPayload
+    {
+        [JsonProperty("workspaceId")] public string WorkspaceId { get; set; }
+        [JsonProperty("runId")] public string RunId { get; set; }
+        [JsonProperty("turnId")] public string TurnId { get; set; }
+        [JsonProperty("sessionRevision")] public long SessionRevision { get; set; }
+    }
+
+    public sealed class ChatFollowUpResponse
+    {
+        [JsonProperty("chatId")] public string ChatId { get; set; }
+        [JsonProperty("workspaceId")] public string WorkspaceId { get; set; }
+        [JsonProperty("runId")] public string RunId { get; set; }
+        [JsonProperty("turnId")] public string TurnId { get; set; }
+        [JsonProperty("text")] public string Text { get; set; }
+    }
+
     public sealed class ChatMessagePagePayload : ChatPayload
     {
         [JsonProperty("beforeIndex")]

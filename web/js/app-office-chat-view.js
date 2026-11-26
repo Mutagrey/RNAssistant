@@ -222,6 +222,7 @@
       transcript: function () { return officeTranscriptData(snapshot()); },
       pendingUnits: function () { return buildPendingInputUnits(component); }, renderUtilities: renderUtilities,
       runView: function () { return snapshot().activeRunViewState; },
+      sessionRevision: function () { return snapshot().sessionRevision; },
       header: function () {
         var chat = (window.state.chats || []).find(function (value) { return chatId(value) === id; });
         return { title: chat ? chatTitle(chat) : "Новый чат", label: chat ? chatDocumentTitle(chat) : "Документ",

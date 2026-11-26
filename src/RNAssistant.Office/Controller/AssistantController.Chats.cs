@@ -380,6 +380,23 @@ namespace RNAssistant.Office
             return LoadChatDetail(chatId, true);
         }
 
+        public async Task<ChatFollowUpResponse> GetChatFollowUpAsync(ChatFollowUpRequest request, CancellationToken token)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.ChatId) || string.IsNullOrWhiteSpace(request.RunId) ||
+                string.IsNullOrWhiteSpace(request.TurnId) || request.SessionRevision <= 0)
+                throw new ArgumentException("A chat and its observed run completion are required.", nameof(request));
+            CancellationToken lifetime;
+            try { lifetime = _lifetimeCancellation.Token; }
+            catch (ObjectDisposedException) { throw new OperationCanceledException("The controller is closing."); }
+            using (var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime))
+            {
+                requestLifetime.Token.ThrowIfCancellationRequested();
+                var settings = _settingsService.Load();
+                var address = settings.ChatFollowUpSuggestions ? LoadDiagnosticsMetadata(request.ChatId, request.WorkspaceId) : null;
+                return await _chatFollowUps.GetAsync(address, request, settings, requestLifetime.Token).ConfigureAwait(false);
+            }
+        }
+
         public ChatStateResponse GetChatDetail(string chatId, Action<string, long> reportStage = null)
         {
             // An unaddressed read completes the deferred startup with its catalog.

@@ -42,6 +42,7 @@
     view.begin(address); view.bind();
     var composer = RNAssistantChatComposer.create({ form: node("chatForm"), input: node("chatInput"),
       send: node("sendButton"), stop: node("stopButton"), clear: node("clearInputButton"), cancelEdit: node("cancelMessageEditButton"),
+      followUpText: node("chatFollowUpText"), acceptFollowUp: node("acceptChatFollowUpButton")
       });
     view.composer = composer;
     var component = { target: address, route: route(address), element: root, view: view, composer: composer, node: node,
@@ -87,6 +88,7 @@
       activate: function () { streamMode = ""; view.setVisible(true, render); render(); if (adapter.activate) adapter.activate(); },
       deactivate: function () {
         streamMode = ""; view.setVisible(false, render); stopHeaderTimer(); cancelComposerInputResize(node("chatInput"));
+        composer.hideFollowUp();
         RNAssistantActionMenu.closeWithin(root);
       },
       layout: function () {
@@ -126,6 +128,15 @@
       appendDraft: function (text) {
         composer.appendDraft(address, { read: adapter.draft, write: adapter.writeDraft }, text); renderControls();
       },
+      requestFollowUp: function (completion) {
+        return send("getChatFollowUp", { chatId: address.sessionId, workspaceId: address.workspaceId,
+          runId: completion.runId, turnId: completion.turnId, sessionRevision: completion.sessionRevision }).then(function (response) {
+          if (response && response.chatId === address.sessionId && (response.workspaceId || "") === (address.workspaceId || "") &&
+              response.runId === completion.runId && response.turnId === completion.turnId && typeof response.text === "string")
+            return response.text;
+        });
+      },
+      followUpChanged: function () { renderControls({ inputOnly: true }); },
       refresh: render, preferenceChanged: renderControls, preferenceFailed: component.notice,
       preferenceUnavailable: component.notice
     };
@@ -222,8 +233,16 @@
         loading: component.loading, loadError: component.loadError, unavailable: state.bridgeUnavailable, noChat: !address.sessionId,
         preparing: preparing, inputReadOnly: disabled || presentation.readOnly || !!(editing && editing.busy) }), node);
       var content = !!node("chatInput").value.trim() || !editing && adapter.hasAttachments();
-      node("sendButton").disabled = disabled || preparing || presentation.readOnly || presentation.sendBlocked || !content || !!(editing && editing.busy) || !!(adapter.draft() && adapter.draft().pendingVisualAnnotation);
+      var draft = adapter.draft(), annotationPending = !!(draft && draft.pendingVisualAnnotation);
+      node("sendButton").disabled = disabled || preparing || presentation.readOnly || presentation.sendBlocked || !content || !!(editing && editing.busy) || annotationPending;
       renderComposerInputState(content, node, { immediateResize: !(options && options.inputOnly) || !!(options && options.immediateResize) });
+      var revision = adapter.sessionRevision();
+      composer.updateFollowUp({ run: adapter.runView(), sessionRevision: revision,
+        observed: component.hasSnapshot && !component.loading && Number.isSafeInteger(revision) && revision >= 0,
+        enabled: chatFollowUpSuggestionsEnabled(),
+        blocked: disabled || presentation.readOnly || presentation.awaitingApproval || !node("chatQuestions").hidden ||
+          !!editing || content || annotationPending,
+        busy: preparing || presentation.running || presentation.canceling || presentation.sendBlocked });
       if (options && options.inputOnly) return;
       setComposerPickerDisabled(node("composerAddPicker"), disabled || preparing || !!editing);
       var preferences = composer.preferences(), plan = node("chatPlanButton");

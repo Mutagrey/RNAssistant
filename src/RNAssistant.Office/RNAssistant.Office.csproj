@@ -334,6 +334,7 @@
     <Compile Include="Services\ModelCapabilityService.cs" />
     <Compile Include="Services\ModelDiagnosticsService.cs" />
     <Compile Include="Services\ChatSessionService.cs" />
+    <Compile Include="Services\ChatFollowUpService.cs" />
     <Compile Include="Services\RunCausalTrace.cs" />
     <Compile Include="Services\HtmlWorkspaceArtifactService.cs" />
     <Compile Include="Services\HtmlWorkspacePublication.cs" />
