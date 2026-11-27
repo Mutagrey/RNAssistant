@@ -220,7 +220,7 @@ namespace RNAssistant.Harness
                 {
                     var workspace = new WorkspaceStore(paths).Open(Path.Combine(paths.Root, "overview"));
                     var source = service.CreateSession(workspace, "Organizer"); var target = service.CreateSession(workspace, "Chess");
-                    var store = new ChatStore(paths); var id = AgentChatAddress.IdFor(target.Id);
+                    var id = AgentChatAddress.IdFor(target.Id);
                     listener.Prefixes.Add("http://127.0.0.1:" + port + "/"); listener.Start();
                     var server = Task.Run(async () => {
                         var calls = new[] {
@@ -232,7 +232,7 @@ namespace RNAssistant.Harness
                         {
                             var context = await listener.GetContextAsync();
                             var content = step < calls.Length ? ModelProtocolWire.WriteAcceptedCall("Organize chats", null, calls[step]) :
-                                ScriptedVerifiedFinish(store.Load(source.Id), "Renamed", "Готово.", "Renamed chat", "chat.rename");
+                                ScriptedVerifiedFinish(service.ConversationStore.Load(source.Id), "Renamed", "Готово.", "Renamed chat", "chat.rename");
                             var response = new JObject { ["choices"] = new JArray(new JObject { ["message"] = new JObject { ["content"] = content } }) }.ToString();
                             var bytes = Encoding.UTF8.GetBytes(response); context.Response.ContentType = "application/json";
                             context.Response.ContentLength64 = bytes.Length; await context.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
@@ -253,7 +253,7 @@ namespace RNAssistant.Harness
                         server.GetAwaiter().GetResult();
                         AssertEqual("Chess rules", service.ListSessions(workspace).Single(chat => chat.Id == target.Id).Title,
                             "workspace routes the same discovery/read/rename contract");
-                        AssertTrue(store.Load(target.Id).LastRun == null, "reading and renaming never runs the target");
+                        AssertTrue(service.ConversationStore.Load(target.Id).LastRun == null, "reading and renaming never runs the target");
                     }
                     finally { listener.Stop(); }
                 }

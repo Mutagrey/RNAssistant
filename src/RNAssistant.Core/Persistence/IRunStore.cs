@@ -22,6 +22,9 @@ namespace RNAssistant.Core.Persistence
         // means no run facts exist. Return a strictly newer cursor only after
         // durability. Stale continuations must fail before another dispatch.
         Task<long> AppendAsync(AgentRunEvent fact, long expectedRevision, CancellationToken cancellationToken);
+        // Invoke select once with the queue's paused flag and persist that kernel
+        // fact under the same lock as Stop. Tool/model waits stay outside the lock.
+        Task<long> AppendWaitAsync(Func<bool, AgentRunEvent> select, long expectedRevision);
         // Exact proposed call only: history length must not disable ordinary work.
         Task<RNAssistant.Core.Tools.ToolExecutionProgress> ReadReplayGuardAsync(ToolCall call,
             long expectedRevision, CancellationToken cancellationToken);

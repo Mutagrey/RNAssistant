@@ -35,6 +35,8 @@ namespace RNAssistant.Harness
                 var runs = new ConversationRunOwner(leases);
                 var cancel = scenario.StartsWith("cancel", StringComparison.Ordinal);
                 var cold = scenario.StartsWith("cancel-cold", StringComparison.Ordinal);
+                var liveWait = scenario == "cancel-wait";
+                var controlBeforeClaim = liveWait || scenario == "wait";
                 var pausedCancel = scenario == "cancel-paused" || scenario == "cancel-cold-paused";
                 var unknown = scenario == "unknown" || scenario == "cancel-unknown";
                 var communication = new AgentCommunicationService(() => 2);
@@ -88,7 +90,7 @@ namespace RNAssistant.Harness
                                         outcome: ConversationOutcome.Completed, results: new ConversationResultClaim[0]);
                                     if (++targetRound == 1)
                                     {
-                                        if (scenario == "wait" || cold && !pausedCancel) await SteeringReply(request, ModelProtocolWire.WriteAcceptedCall("Observe input", null,
+                                        if (controlBeforeClaim || cold && !pausedCancel) await SteeringReply(request, ModelProtocolWire.WriteAcceptedCall("Observe input", null,
                                             new ConversationToolCall { Name = AgentCommunicationToolCatalog.Wait,
                                                 Arguments = new JObject { ["timeout_seconds"] = 1 } })).ConfigureAwait(false);
                                         else { requested.Set(); firstReply = Task.Run(async () => {
@@ -148,7 +150,7 @@ namespace RNAssistant.Harness
                                     service.ExecuteAsync(chat.Mode, message.Content, chat, chat.Context, settings,
                                         executor.GetControllerTools().ToArray(), null, (phase, text, activity) => {
                                             if (chat.Id == target.Id && cold && phase == "waiting_agents") requested.Set();
-                                            if (chat.Id == target.Id && scenario == "wait" && phase == "waiting_agents")
+                                            if (chat.Id == target.Id && controlBeforeClaim && phase == "waiting_agents")
                                             { requested.Set(); AssertTrue(release.Task.Wait(5000), "control precedes the pending-wait claim"); }
                                         }, null, null, runCancellation?.Token ?? CancellationToken.None,
                                         appendUserMessage: false).GetAwaiter().GetResult();
@@ -159,7 +161,7 @@ namespace RNAssistant.Harness
                                         new DocumentArtifactStore(resources, resources, payloads), files, payloads,
                                         new WorkspaceWebSnapshotStore(paths, files), workspace, chat, settings, () => "fixture-key", frame => {
                                             if (chat.Id == target.Id && cold && frame.Kind == "ToolWaiting") requested.Set();
-                                            if (chat.Id == target.Id && scenario == "wait" && frame.Kind == "ToolWaiting")
+                                            if (chat.Id == target.Id && controlBeforeClaim && frame.Kind == "ToolWaiting")
                                             { requested.Set(); AssertTrue(release.Task.Wait(5000), "control precedes the pending-wait claim"); }
                                         },
                                         agentCommunication: communication, agentInbox: inbox, resourceAuthority: resources, resourceMutations: resources);
@@ -192,6 +194,7 @@ namespace RNAssistant.Harness
                             AssertTrue(ConversationInboxService.HasPendingWait(target), "cold cancellation starts from a saved wait");
                         }
                         target = store.Load(target.Id);
+                        var pendingWaitCallId = liveWait ? target.LastRun.KernelState.Summary.PendingWait.Context.Call.Id : null;
                         if (cancel) inbox.Submit(target, InboxInput("cancel-retains-input", "Keep this queued", InputDelivery.Queue));
                         var beforeCancel = journal.CurrentRun(target.Id).Fact;
                         if (scenario == "cancel-cold-busy") heldLease = leases.Reserve(target.Id);
@@ -220,7 +223,19 @@ namespace RNAssistant.Harness
                             var cancelSourceEvents = cancelEvents.Read(ConversationMetadata.From(source), SessionEventReadMode.RequireComplete);
                             AssertEqual(busy ? 0 : pausedCancel ? 2 : 1, cancelSourceEvents.Count(item => item.Type == "agent.control"), "one cancel request or no dispatch on a competing lease");
                             journal.Rebuild(); inbox = new ConversationInboxService(journal);
-                            var snapshot = inbox.Snapshot(store.Load(target.Id));
+                            var restoredTarget = store.Load(target.Id);
+                            if (liveWait)
+                            {
+                                var waitResult = restoredTarget.Messages.Single(item => item.ProtocolMessage && item.Role != "assistant" &&
+                                    item.ToolName == AgentCommunicationToolCatalog.Wait);
+                                var terminal = journal.ReadWindow(target.Id, long.MaxValue, 8).Single().Fact.Result;
+                                AssertEqual(pendingWaitCallId, terminal.ToolCallId, "the original waiting call resolves once");
+                                AssertEqual(terminal.ToolCallId, waitResult.ToolCallId, "the visible protocol result matches the journal");
+                                AssertEqual(ToolExecutionOutcome.NotDispatched, terminal.ExecutionProgress.Outcome, "cancelled wait outcome survives rebuild");
+                                AssertTrue(restoredTarget.LastRun.KernelState.Summary.Lifecycle == RunLifecycle.Cancelled &&
+                                    restoredTarget.LastRun.KernelState.Summary.PendingWait == null, "the terminal run reloads with the wait closed");
+                            }
+                            var snapshot = inbox.Snapshot(restoredTarget);
                             AssertTrue(snapshot.Paused && snapshot.Items.Count == 1, "restart keeps queued input paused without replaying cancel");
                             AssertEqual(0, catalogReads, "native cancel addresses its indexed peer");
                             if (!office)

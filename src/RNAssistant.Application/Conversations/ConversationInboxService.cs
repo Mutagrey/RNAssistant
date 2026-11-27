@@ -602,10 +602,14 @@ namespace RNAssistant.Application.Conversations
                 return input;
             }
         }
-        internal void Pause(ChatSession session, string reason)
+        internal void Pause(ChatSession session, string reason, Action cancelActiveRun = null)
         {
             var box = Get(session);
-            lock (box.Sync) PauseLocked(box, reason);
+            lock (box.Sync)
+            {
+                try { cancelActiveRun?.Invoke(); }
+                finally { PauseLocked(box, reason); }
+            }
         }
         internal bool PauseForRun(ChatSession session, string runId, string reason = "Остановлено пользователем")
         {

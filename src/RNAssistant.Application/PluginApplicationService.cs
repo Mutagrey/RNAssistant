@@ -1115,18 +1115,18 @@ namespace RNAssistant.Application
             using (PluginStore.AcquireRuntimeUse(_paths))
             {
             var workspace = RequireProjectWorkspace(request?.WorkspaceId);
-            var session = Conversations.GetSession(workspace, request.SessionId);
-            if (session == null) throw new PluginException("project_chat_missing", "The chat is not in this workspace.");
+            var observed = Conversations.ReadRunForControl(workspace, request.SessionId, token);
+            if (observed.Head == null) throw new PluginException("project_chat_missing", "The chat is not in this workspace.");
             RNAssistant.Runtime.Contracts.WorkspaceCancellationReceipt cancellation = null;
-            if (cancel) cancellation = await Conversations.CancelRunAsync(workspace, new RNAssistant.Runtime.Contracts.WorkspaceRunControlRequest {
-                SessionId = session.Id, RunId = request.RunId, Cursor = request.Cursor }, token).ConfigureAwait(false);
+            if (cancel) cancellation = await Conversations.CancelObservedRunAsync(new RNAssistant.Runtime.Contracts.WorkspaceRunControlRequest {
+                SessionId = request.SessionId, RunId = request.RunId, Cursor = request.Cursor }, observed, token).ConfigureAwait(false);
             else
             {
                 try
                 {
-                    await Conversations.AdmitPendingAsync(workspace, session.Id, request.PendingId, request.Approve,
+                    await Conversations.AdmitPendingAsync(workspace, request.SessionId, request.PendingId, request.Approve,
                         settings, key, progress: progress, cancellationToken: token,
-                        modelDigest: session.LastRun?.ModelConfiguration?.Digest).ConfigureAwait(false);
+                        modelDigest: observed.Run?.ModelConfiguration?.Digest).ConfigureAwait(false);
                 }
                 catch (WorkspaceSessionLeaseUnavailableException)
                 {

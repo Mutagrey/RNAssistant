@@ -134,8 +134,15 @@ namespace RNAssistant.Core.Agent
             var context = pending.Context;
             state.PendingWait = pending;
             // Claim under CAS while retaining a recoverable wait if the process exits here.
-            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged,
-                state.Summary(RunLifecycle.Waiting, "waiting_agents"), claimsContinuation: true)).ConfigureAwait(false);
+            var claim = await AppendWaitAsync(state, queuePaused => queuePaused && cancellationToken.IsCancellationRequested && _suspendOnCancellation?.Invoke() != true
+                ? CancelWait(new AgentRunState(restored.Summary, restored.Limits))
+                : new AgentRunEvent(AgentRunEventKind.SummaryChanged,
+                    state.Summary(RunLifecycle.Waiting, "waiting_agents"), claimsContinuation: true)).ConfigureAwait(false);
+            if (claim.Summary.Lifecycle == RunLifecycle.Cancelled)
+            {
+                state.Messages.Add(AgentMessage.ToolResult(claim.Execution));
+                return state.Result(claim.Summary);
+            }
             ToolExecutionRecord record;
             try
             {
@@ -162,11 +169,12 @@ namespace RNAssistant.Core.Agent
             state.Messages.Add(AgentMessage.ToolResult(record));
             state.ConsecutiveReflections = 0; state.ReflectionFeedbackIssued = false;
             if (record.Outcome != ToolExecutionOutcome.NotDispatched) state.FinishCorrection = null;
-            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.ToolCompleted, state.Summary(),
+            var completed = await AppendWaitAsync(state, _ => new AgentRunEvent(AgentRunEventKind.ToolCompleted,
+                record.WasCancelled || cancellationToken.IsCancellationRequested
+                    ? state.Summary(RunLifecycle.Cancelled, "cancelled", "Run cancelled while waiting.") : state.Summary(),
                 context.StepId, execution: record)).ConfigureAwait(false);
             state.Progress.Observe(context.Call, ToolExecutionProgress.Capture(record), record.Message, record.ResourceEvidence, record.ResourceEffect);
-            if (record.WasCancelled || cancellationToken.IsCancellationRequested)
-                return await FinishAsync(state, RunLifecycle.Cancelled, "cancelled", "Run cancelled while waiting.").ConfigureAwait(false);
+            if (completed.Summary.Lifecycle == RunLifecycle.Cancelled) return state.Result(completed.Summary);
             return await LoopAsync(state, cancellationToken).ConfigureAwait(false);
         }
 
@@ -176,8 +184,11 @@ namespace RNAssistant.Core.Agent
             var control = _input as IRunPauseChannel;
             if (control == null) throw new InvalidOperationException("Paused run requires its input control owner.");
             // Claim the checkpoint under CAS, preserving it through runtime shutdown.
-            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged,
-                state.Summary(RunLifecycle.Waiting, "paused"), claimsContinuation: true)).ConfigureAwait(false);
+            var claim = await AppendWaitAsync(state, queuePaused => queuePaused && token.IsCancellationRequested && _suspendOnCancellation?.Invoke() != true
+                ? new AgentRunEvent(AgentRunEventKind.SummaryChanged, state.Summary(RunLifecycle.Cancelled, "cancelled", "Run paused or stopped."))
+                : new AgentRunEvent(AgentRunEventKind.SummaryChanged,
+                    state.Summary(RunLifecycle.Waiting, "paused"), claimsContinuation: true)).ConfigureAwait(false);
+            if (claim.Summary.Lifecycle == RunLifecycle.Cancelled) return state.Result(claim.Summary);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -191,7 +202,9 @@ namespace RNAssistant.Core.Agent
                     suspend ? "paused" : "cancelled", "Run paused or stopped.").ConfigureAwait(false);
             }
             state.PauseId = null;
-            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged, state.Summary())).ConfigureAwait(false);
+            var resumed = await AppendWaitAsync(state, _ => new AgentRunEvent(AgentRunEventKind.SummaryChanged,
+                token.IsCancellationRequested ? state.Summary(RunLifecycle.Cancelled, "cancelled", "Run paused or stopped.") : state.Summary())).ConfigureAwait(false);
+            if (resumed.Summary.Lifecycle == RunLifecycle.Cancelled) return state.Result(resumed.Summary);
             return await LoopAsync(state, token).ConfigureAwait(false);
         }
 
@@ -764,8 +777,7 @@ namespace RNAssistant.Core.Agent
             if (lifecycle != RunLifecycle.Waiting) { state.PendingWait = null; state.PauseId = null; }
             var summary = state.Summary(lifecycle, reason, message);
             await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged, summary)).ConfigureAwait(false);
-            return new AgentRunResult(summary, state.Limits, state.Revision, state.Messages, state.AcceptedIds,
-                state.ConsecutiveReflections, state.ReflectionFeedbackIssued, state.FinishCorrection);
+            return state.Result(summary);
         }
 
         private DateTime CompletionTime(ToolExecutionContext context)
@@ -774,17 +786,27 @@ namespace RNAssistant.Core.Agent
             return now < context.StartedUtc ? context.StartedUtc : now;
         }
 
-        private async Task AppendAsync(State state, AgentRunEvent fact)
+        private Task<AgentRunEvent> AppendWaitAsync(State state, Func<bool, AgentRunEvent> select)
+        { return AppendAsync(state, null, select); }
+
+        private async Task<AgentRunEvent> AppendAsync(State state, AgentRunEvent fact, Func<bool, AgentRunEvent> select = null)
         {
             try
             {
                 // Finish the mandatory append, then observe cancellation at the
                 // next dispatch boundary. Cancellation cannot discard evidence.
-                fact.SetReflectionState(state.ConsecutiveReflections, state.ReflectionFeedbackIssued);
-                fact.SetFinishCorrection(state.FinishCorrection);
-                var revision = await _store.AppendAsync(fact, state.Revision, CancellationToken.None).ConfigureAwait(false);
+                AgentRunEvent Prepare(bool queuePaused)
+                {
+                    if (select != null) fact = select(queuePaused);
+                    fact.SetReflectionState(state.ConsecutiveReflections, state.ReflectionFeedbackIssued);
+                    fact.SetFinishCorrection(state.FinishCorrection);
+                    return fact;
+                }
+                var revision = await (select == null ? _store.AppendAsync(Prepare(false), state.Revision, CancellationToken.None)
+                    : _store.AppendWaitAsync(Prepare, state.Revision)).ConfigureAwait(false);
                 if (revision <= state.Revision) throw new InvalidOperationException("Run store did not advance its cursor.");
                 state.Revision = revision;
+                return fact;
             }
             catch (Exception ex)
             {
@@ -844,6 +866,8 @@ namespace RNAssistant.Core.Agent
             {
                 return new RunSummary(RunId, TurnId, lifecycle, Counts, Iterations, ToolSteps, message, reason, Pending, PendingWait, lifecycle == RunLifecycle.Waiting ? PauseId : null);
             }
+            internal AgentRunResult Result(RunSummary summary)
+            { return new AgentRunResult(summary, Limits, Revision, Messages, AcceptedIds, ConsecutiveReflections, ReflectionFeedbackIssued, FinishCorrection); }
         }
     }
 }

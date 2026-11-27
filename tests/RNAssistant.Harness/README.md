@@ -2258,6 +2258,9 @@ event-driven long tasks. It does not qualify Office STA or Windows WebView2 timi
 cancellation before admission while waiting for a lease, detachment of transport
 cancellation after admission, exact Stop and owner shutdown. Both paths persist
 kernel cancellation, drain workers and release session/runtime leases.
+With 96 earlier messages, stale Stop reads one checkpoint body (previously 200
+body reads). The correct cursor still stops the run with an older message body
+unavailable, and the same request from a different workspace is rejected.
 `plugins: approval continuation belongs to application` creates a real pending file
 write, holds the post-approval model response and checks early bridge admission,
 busy/cancel before admission, duplicate refusal (including after restart), bridge

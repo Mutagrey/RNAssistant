@@ -76,6 +76,8 @@ namespace RNAssistant.Core.Services
         { return Encode(session.Id, session.Revision, session.StorageHeadHash); }
         public static string Cursor(SessionEvent fact)
         { return Encode(fact.SessionId, fact.Sequence, fact.Hash); }
+        internal static string Cursor(SessionEventPosition position)
+        { return Encode(position.SessionId, position.Sequence, position.Hash); }
 
         private static string Encode(string sessionId, long sequence, string hash)
         {

@@ -60,12 +60,10 @@ namespace RNAssistant.Office
         public ChatInboxResponse StopChatInbox(string chatId)
         {
             var session = LoadInboxSession(chatId);
-            try { _inbox.Pause(session, "Остановлено пользователем"); }
-            finally
-            {
+            _inbox.Pause(session, "Остановлено пользователем", () => {
                 var run = _activeRuns.Get(chatId);
                 if (run != null) _activeRuns.Cancel(chatId, run.RunId);
-            }
+            });
             return InboxResponse(_inbox.Snapshot(session));
         }
 

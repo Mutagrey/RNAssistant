@@ -169,7 +169,26 @@ namespace RNAssistant.Harness
                 var provider = new ExternalBrowserResourceProvider(() => null, authority: restartedAuthority);
                 var restored = provider.ResolveSemanticTarget(new ChatSession { Id = session.Id }, savedTarget);
                 AssertEqual(evidence.Resource.Uri, restored.Reference.Uri, "discovery after restart uses existing persisted authority");
-                AssertEqual(2, provider.List(session, ExternalBrowserResourceProvider.ObservationKind, null, 10).Total, "bounded discovery exposes both sources after close");
+                var generation = store.CaptureAddressed(scope, new ResourceIdentity[0]).Generation;
+                var unrelated = Enumerable.Range(0, 128).Select(index => {
+                    var id = new ResourceIdentity(ResourceUri.Create("state", scope.Kind, scope.Id, "other-" + index));
+                    return new ResourceHeadChange(id, null, ResourceHeadState.Unknown(id, generation + 1, "fixture"));
+                }).ToArray();
+                var fullHeads = 0;
+                var counted = new DiscoveryPageStore(store, store) { FullScopeCaptured = heads => fullHeads += heads };
+                var bounded = new ExternalBrowserResourceProvider(() => null,
+                    authority: new ResourceAuthorityService(counted, counted, store, executor.Payloads));
+                var beforeChange = bounded.List(session, ExternalBrowserResourceProvider.ObservationKind, null, 1);
+                store.Publish(ResourceAuthorityCommit.Create(scope, generation, null, unrelated, AuthorityCommitReason.DerivedPublication), false);
+                AssertEqual("resource_revision_changed", RuntimeThrows<ResourceRequestException>(() => bounded.List(session,
+                    ExternalBrowserResourceProvider.ObservationKind, beforeChange.NextCursor, 1)).ErrorCode, "unrelated publication invalidates the page cursor");
+                counted.HeadPages = counted.ViewReads = fullHeads = 0;
+                var page = bounded.List(session, ExternalBrowserResourceProvider.ObservationKind, null, 2);
+                AssertEqual(2, page.Total, "bounded discovery exposes both sources after close");
+                AssertTrue(page.Items.Any(item => item.Reference.Uri == restored.Reference.Uri && item.Reference.Revision == restored.Reference.Revision),
+                    "the listed head retains the exact published revision");
+                AssertEqual(0, fullHeads, "heads materialized by full conversation captures for a two-observation page");
+                AssertTrue(counted.HeadPages == 1 && counted.ViewReads == 4, "one range page reads only the two observations' source and media metadata");
                 AssertEqual(1, provider.Search(session, "article-a", ExternalBrowserResourceProvider.ObservationKind, 10, 100).Matches.Count,
                     "source address is searchable without opening the page");
                 var foreign = new ChatSession { Id = "foreign" };

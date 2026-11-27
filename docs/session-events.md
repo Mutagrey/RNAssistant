@@ -2125,6 +2125,12 @@ remain with the respective adapter; neither path retries a tool.
 
 ### Workspace run control
 
+Workspace and plugin Stop read the scoped chat head and its run checkpoint from the
+same journal receipt. Stop checks the run ID and event cursor before signalling,
+and the live owner checks the cursor again. An unavailable message on an older
+history page cannot block cancellation. Approval uses the same scoped read for
+the model digest, then loads continuation state under its existing session lease.
+
 The project-chat submit/approval boundary reports an unavailable session run
 lease as typed `project_chat_busy`. It does not accept input while another
 process owns that chat; the UI can refresh its state before another submission.

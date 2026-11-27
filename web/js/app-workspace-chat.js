@@ -1,6 +1,7 @@
 (function () {
   "use strict";
   var selectedSessions = new Map();
+  var normalizedRuns = new WeakMap();
   var viewNodes = { Messages: "messages", Form: "chatForm", Input: "chatInput", Send: "sendButton", Stop: "stopButton",
     Notice: "inboxStatus" };
   function selected() { return window.RNAssistantConversationPanel && RNAssistantConversationPanel.selected(); }
@@ -16,16 +17,20 @@
     if (sessionId) selectedSessions.set(workspaceId, sessionId); else selectedSessions.delete(workspaceId);
   }
   function field(value, key) { return value && (value[key] !== undefined ? value[key] : value[key[0].toUpperCase() + key.slice(1)]); }
+  function runView(state) {
+    var raw = field(state, "runViewState");
+    if (!raw || typeof raw !== "object") return null;
+    // Snapshots replace the wire DTO. Live progress updates only its sibling fields.
+    if (!normalizedRuns.has(raw)) normalizedRuns.set(raw, window.RNAssistantRunViewState.normalize(raw));
+    return normalizedRuns.get(raw);
+  }
   function runStatus(snapshot) {
-    return window.RNAssistantConversationState.lifecycle(field(snapshot, "status"), field(snapshot, "runId"),
-      window.RNAssistantRunViewState.normalize(field(snapshot, "runViewState")));
+    return window.RNAssistantConversationState.lifecycle(field(snapshot, "status"), field(snapshot, "runId"), runView(snapshot));
   }
   function readOnly(snapshot) { return !!field(field(snapshot, "state"), "readOnly"); }
   function runNotice(snapshot) {
     if (readOnly(snapshot)) return { title: "Чат доступен только для чтения", text: "Старый протокол. Создайте новый чат для продолжения.", warning: false };
-    var state = field(snapshot, "state");
-    return window.RNAssistantRunViewState.runNotice(
-      window.RNAssistantRunViewState.normalize(field(state, "runViewState")));
+    return window.RNAssistantRunViewState.runNotice(runView(field(snapshot, "state")));
   }
   function latestSnapshot(current, incoming, options) {
     if (!current || field(current, "sessionId") !== field(incoming, "sessionId") ||
@@ -384,7 +389,7 @@
         finally { cancelling = false; component.controls(); }
       },
       resolve: function (value) {
-        var current = RNAssistantRunViewState.normalize(field(state(), "runViewState"));
+        var current = runView(state());
         if (!value || !current || value.runId !== current.runId || !current.pendingConfirmation ||
             current.pendingConfirmation.pendingId !== value.pendingId || pending() || component.loading || component.loadError) return false;
         return run(function () { return send("resolveProjectChat", { workspaceId: target.workspaceId,
@@ -434,7 +439,7 @@
       renderUtilities: renderUtilities,
       transcript: function () { return transcriptData(snapshot()); },
       pendingUnits: function () { return pendingUnits(component, createMessagePresentation(component.view, transcriptData(snapshot()), composer.capture())); },
-      runView: function () { return RNAssistantRunViewState.normalize(field(state(), "runViewState")); },
+      runView: function () { return runView(state()); },
       sessionRevision: function () { return field(state(), "revision"); },
       header: function () { var project = snapshot().project || {}; return { title: field(state(), "title") || "Чат проекта",
         label: project.name || target.workspaceId, detail: project.rootPath, unavailable: project.available === false }; },
@@ -459,7 +464,7 @@
   window.RNAssistantWorkspaceChat = { createPanelAdapter: createPanelAdapter, transcriptData: transcriptData,
     mount: mount, owner: owner, node: node,
     snapshot: function () { var component = selected(); return component && component.target.source === "workspace" ? component.snapshot() : null; },
-    runStatus: runStatus, readOnly: readOnly, runNotice: runNotice,
+    runView: runView, runStatus: runStatus, readOnly: readOnly, runNotice: runNotice,
     rememberSession: rememberSession, selectedSession: function (workspaceId) { return selectedSessions.get(workspaceId); },
     latestSnapshot: latestSnapshot, prependMessages: prependMessages, snapshotSource: snapshotSource,
     createRunObserver: createRunObserver,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using RNAssistant.Application.Contracts;
 using RNAssistant.Core.Tools;
 using RNAssistant.Core.Models;
@@ -100,26 +101,57 @@ namespace RNAssistant.Office.Tools
             }
         }
 
+        private static string[] UploadTargets(ToolHandlerContext context)
+        {
+            var files = context.Arguments["files"];
+            return (files as JArray ?? JArray.FromObject(files)).Values<string>().ToArray();
+        }
+
+        private ResourceDescriptor WorkspaceUploadAttachment(string target)
+        {
+            if (!string.IsNullOrEmpty(_session.DocumentAuthorityId) || string.IsNullOrEmpty(_session.WorkspaceId) ||
+                !target.StartsWith(ChatMessageAttachmentService.TargetPrefix, StringComparison.Ordinal)) return null;
+            var binding = ChatMessageAttachmentService.ResolveWorkspace(_session, target);
+            var attachment = binding.Attachment;
+            return new ResourceDescriptor { Reference = binding.Reference, Provider = "chat", Title = attachment.FileName,
+                MimeType = attachment.ContentType, ByteLength = attachment.ContentByteLength,
+                Payload = new PayloadRef(attachment.ContentSha256, attachment.ContentByteLength.Value, attachment.ContentType) };
+        }
+
+        private void VerifyUploadSources(ToolHandlerContext context, ResourceRef[] prepared)
+        {
+            var targets = UploadTargets(context);
+            if (targets.Length != prepared.Length) throw Error("The prepared upload selection changed.", "browser_upload_unavailable");
+            for (var index = 0; index < prepared.Length; index++)
+            {
+                var reference = prepared[index];
+                var current = WorkspaceUploadAttachment(targets[index])?.Reference ?? _gateway.Resolve(_session, reference.Uri).Resource.Reference;
+                if (current.Uri != reference.Uri || current.Revision != reference.Revision)
+                    throw Error("An upload resource changed before Browser input.", "browser_upload_unavailable");
+            }
+        }
+
         private BrowserUploadFile[] ResolveUploadFiles(ToolHandlerContext context, System.Threading.CancellationToken token)
         {
             if (_gateway == null) throw Error("Browser upload requires the existing resource authority.", "browser_upload_unavailable");
-            var names = JsonConvert.DeserializeObject<string[]>(JsonConvert.SerializeObject(context.Arguments["files"]));
             var files = new List<BrowserUploadFile>();
             var totalBytes = 0L;
-            foreach (var name in names)
+            foreach (var name in UploadTargets(context))
             {
                 token.ThrowIfCancellationRequested();
-                var selected = _gateway.ResolveIntentTarget(_session, name).Descriptor;
+                var workspace = WorkspaceUploadAttachment(name);
+                var selected = workspace ?? _gateway.ResolveIntentTarget(_session, name).Descriptor;
                 if (selected.Provider != "chat" && selected.Provider != "browser" || selected.ByteLength == null ||
                     selected.ByteLength.Value > BrowserCompletedDownload.MaximumBytes - totalBytes)
                     throw Error("Choose bounded attachment or retained Browser download resources.", "browser_upload_unavailable");
-                var file = _gateway.Read(_session, new ResourceReadRequest { Reference = selected.Reference, Representation = ResourceRepresentations.Raw }, token).Result;
-                var payload = file.Binary?.Payload;
-                if (payload == null || payload.ByteLength > BrowserCompletedDownload.MaximumBytes - totalBytes)
+                var payload = workspace?.Payload ?? _gateway.Read(_session, new ResourceReadRequest {
+                    Reference = selected.Reference, Representation = ResourceRepresentations.Raw }, token).Result.Binary?.Payload;
+                if (payload == null || payload.ByteLength != selected.ByteLength)
                     throw Error("The exact upload bytes are unavailable.", "browser_upload_unavailable");
-                totalBytes += payload.ByteLength;
                 var bytes = _gateway.BrowserUploadBytes(payload);
-                files.Add(new BrowserUploadFile { Reference = file.Resource.Reference.Copy(), Name = selected.Title, MediaType = selected.MimeType, Bytes = bytes });
+                if (bytes == null) throw Error("The exact upload bytes are unavailable.", "browser_upload_unavailable");
+                totalBytes += payload.ByteLength;
+                files.Add(new BrowserUploadFile { Reference = selected.Reference.Copy(), Name = selected.Title, MediaType = selected.MimeType, Bytes = bytes });
             }
             return files.ToArray();
         }

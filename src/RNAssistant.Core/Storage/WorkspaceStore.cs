@@ -281,7 +281,7 @@ namespace RNAssistant.Core.Storage
             return chats.Delete("Workspace", workspace.WorkspaceId, sessionId);
         }
 
-        private static void ValidateDescriptor(WorkspaceDescriptor value)
+        internal static void ValidateDescriptor(WorkspaceDescriptor value)
         {
             if (value == null || !ValidId(value.WorkspaceId) || string.IsNullOrWhiteSpace(value.RootPath))
                 throw new ArgumentException("An opened workspace is required.", nameof(value));

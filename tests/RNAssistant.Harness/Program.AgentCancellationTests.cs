@@ -230,7 +230,7 @@ namespace RNAssistant.Harness
                                 new ConversationToolCall { Name = "agents.wait", Arguments = new JObject { ["timeout_seconds"] = 10 } }) :
                                 index == 1 ? ModelProtocolWire.WriteAcceptedCall("Stop peer", null,
                                 new ConversationToolCall { Name = "agents.cancel", Arguments = new JObject { ["agent_id"] = AgentChatAddress.IdFor(target.Id) } }) :
-                                ScriptedVerifiedFinish(new ChatStore(paths).Load(source.Id), "Signal sent", "Cancellation requested.",
+                                ScriptedVerifiedFinish(activeRuntime.GetSession(workspace, source.Id), "Signal sent", "Cancellation requested.",
                                     "Only the cancellation request was accepted; target termination is not claimed", "agents.cancel")).ConfigureAwait(false);
                         }
                     });
@@ -252,8 +252,8 @@ namespace RNAssistant.Harness
                         {
                             foreach (var chatId in new[] { target.Id, source.Id })
                             {
-                                var observed = new ChatStore(paths).Load(chatId);
-                                Console.WriteLine("cancel pending: " + observed.Title + " " + observed.LastRun.KernelState.Summary.Lifecycle + " " + observed.LastRun.KernelState.Summary.Reason);
+                                var observed = activeRuntime.GetSession(workspace, chatId);
+                                Console.WriteLine("cancel pending: " + observed.Title + " " + observed.LastRun?.KernelState?.Summary?.Lifecycle + " " + observed.LastRun?.KernelState?.Summary?.Reason);
                                 foreach (var item in observed.Messages.Where(message => message.ProtocolMessage).TakeLast(2))
                                     Console.WriteLine(item.Content);
                             }
@@ -263,7 +263,7 @@ namespace RNAssistant.Harness
                         AssertEqual(RunLifecycle.Completed, controller.Result.Summary.Lifecycle, "sender continues independently");
                         AssertEqual(3, calls, "no extra target model dispatch");
                         AssertTrue(server.Wait(1000), "all scripted model requests completed");
-                        var saved = new ChatStore(paths).Load(target.Id);
+                        var saved = projects.Conversations.GetSession(workspace, target.Id);
                         AssertEqual(RunLifecycle.Cancelled, saved.LastRun.KernelState.Summary.Lifecycle, "terminal survives reload");
                     }
                     catch (Exception error) { Console.WriteLine("cancel wire diagnostic: calls=" + calls + " server=" + server.Status + " " + server.Exception + " " + error); throw; }

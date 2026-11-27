@@ -50,9 +50,44 @@ namespace RNAssistant.Office.Services
                 _lastModel?.DeliveredEvidenceReferences ?? new string[0]));
         }
 
-        public async Task<long> AppendAsync(AgentRunEvent fact, long expectedRevision, CancellationToken cancellationToken)
+        public Task<long> AppendAsync(AgentRunEvent fact, long expectedRevision, CancellationToken cancellationToken)
+        { return AppendEventAsync(fact, expectedRevision, null); }
+
+        public Task<long> AppendWaitAsync(Func<bool, AgentRunEvent> select, long expectedRevision)
+        { return AppendEventAsync(null, expectedRevision, select); }
+
+        private async Task<long> AppendEventAsync(AgentRunEvent fact, long expectedRevision, Func<bool, AgentRunEvent> select)
         {
             if (expectedRevision != _cursor) throw new InvalidOperationException("Stale kernel continuation cursor.");
+            ChatMessage activity;
+            if (select == null) activity = PersistEvent(fact);
+            else
+            {
+                var inbox = _inbox?.Get(_session);
+                lock (inbox?.Sync ?? _session)
+                {
+                    fact = select(inbox?.Paused == true);
+                    activity = PersistEvent(fact);
+                }
+            }
+            _saved?.Invoke(_session);
+            if (fact.Kind == AgentRunEventKind.ToolCompleted && fact.Summary.Lifecycle != RunLifecycle.Cancelled)
+            {
+                // Counts and the completed activity are already durable. Context/media
+                // preparation cannot rewrite a known effect or cause a tool retry.
+                var firstMessage = _session.Messages.Count;
+                await MaterializeResultAsync(fact.Execution).ConfigureAwait(false);
+                var appended = _session.Messages.GetRange(firstMessage, _session.Messages.Count - firstMessage);
+                StampMessages(appended);
+                Save(fact, appended, activity, true);
+            }
+            _cursor = _session.Revision;
+            Report(fact, activity);
+            return _cursor;
+        }
+
+        private ChatMessage PersistEvent(AgentRunEvent fact)
+        {
             var firstMessage = _session.Messages.Count;
             var run = _session.LastRun;
             ConversationRunProjection.Apply(run, fact);
@@ -112,6 +147,15 @@ namespace RNAssistant.Office.Services
                     break;
                 case AgentRunEventKind.ToolCompleted:
                     activity = ProjectToolCompletion(fact);
+                    if (fact.Summary.Lifecycle == RunLifecycle.Cancelled)
+                    {
+                        // A stopped wait has no following model step. Persist its actual
+                        // result and terminal diagnostic in the same checkpoint.
+                        var record = fact.Execution;
+                        _session.Messages.Add(ToolResultPersistence.Create(record.Context.Call.Id, record.Context.Call.Name,
+                            record.Context.StepId, TerminalMaterialization(record), _executor.Payloads, fact.Summary.RunId));
+                        AppendTerminalMessage(fact.Summary);
+                    }
                     break;
                 case AgentRunEventKind.SummaryChanged:
                     AppendTerminalMessage(fact.Summary);
@@ -138,7 +182,7 @@ namespace RNAssistant.Office.Services
             }
             var appended = _session.Messages.GetRange(firstMessage, _session.Messages.Count - firstMessage);
             StampMessages(appended);
-            try { Save(fact, appended, fact.Kind == AgentRunEventKind.ResponseAccepted ? null : activity); }
+            try { Save(fact, appended, fact.Kind == AgentRunEventKind.ResponseAccepted ? null : activity, notify: false); }
             catch when (fact.Kind == AgentRunEventKind.ModelAttemptRetained)
             {
                 _session.Messages.RemoveRange(firstMessage, _session.Messages.Count - firstMessage);
@@ -148,23 +192,11 @@ namespace RNAssistant.Office.Services
                         fact.RetainedAttempt.Body, fact.RetainedAttempt) });
                 throw;
             }
-            if (fact.Kind == AgentRunEventKind.ToolCompleted)
-            {
-                // Counts and the completed activity are already durable. Context/media
-                // preparation cannot rewrite a known effect or cause a tool retry.
-                firstMessage = _session.Messages.Count;
-                await MaterializeResultAsync(fact.Execution).ConfigureAwait(false);
-                appended = _session.Messages.GetRange(firstMessage, _session.Messages.Count - firstMessage);
-                StampMessages(appended);
-                Save(fact, appended, activity, true);
-            }
-            _cursor = _session.Revision;
-            Report(fact, activity);
-            return _cursor;
+            return activity;
         }
 
         private void Save(AgentRunEvent fact = null, IEnumerable<ChatMessage> appended = null,
-            ChatMessage activity = null, bool resultProjection = false)
+            ChatMessage activity = null, bool resultProjection = false, bool notify = true)
         {
             // LLM causal trace/progress may advance this same session's global CAS
             // revision between kernel appends. The private cursor guards this port;
@@ -183,7 +215,7 @@ namespace RNAssistant.Office.Services
                     resultProjection, _pendingMessageUpdates).Persist(_conversations.CommitRun, _session);
                 _pendingMessageUpdates.Clear();
             }
-            if (_saved != null) _saved(_session);
+            if (notify) _saved?.Invoke(_session);
         }
 
         private ChatMessage ProjectToolCompletion(AgentRunEvent fact)

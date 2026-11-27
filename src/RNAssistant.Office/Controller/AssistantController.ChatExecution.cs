@@ -20,14 +20,7 @@ namespace RNAssistant.Office
     public sealed partial class AssistantController
     {
         public bool CancelChatRun(string chatId, string runId)
-        {
-            var active = _activeRuns.Get(chatId);
-            if (active == null || !string.Equals(active.RunId, runId, StringComparison.Ordinal)) return false;
-            var cancelled = false;
-            try { _inbox.Pause(LoadAddressedSession(chatId), "Остановлено пользователем"); }
-            finally { cancelled = _activeRuns.Cancel(chatId, runId); }
-            return cancelled;
-        }
+        { return StopActiveChatRun(chatId, runId); }
 
         private static void AnnotateRunMessages(ChatSession session, int firstIndex, string runId)
         {

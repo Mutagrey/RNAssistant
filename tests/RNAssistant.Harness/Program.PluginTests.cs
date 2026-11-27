@@ -314,6 +314,16 @@ namespace RNAssistant.Harness
                             AssertTrue(cancelledBeforeAdmission && service.Conversations.ConversationStore.Load(chat.SessionId).Messages.Count == 0,
                                 "cancel before admission records no input and starts no model");
                         }
+                        var session = service.Conversations.GetSession(workspace, chat.SessionId);
+                        var journal = ((ConversationJournalRouter)service.Conversations.ConversationStore)
+                            .ForAddress(ConversationMetadata.From(session));
+                        if (!closeOwner)
+                        {
+                            var history = Enumerable.Range(0, 96).Select(i =>
+                                new ChatMessage { Role = "assistant", Content = "Prior reply " + i }).ToArray();
+                            session.Messages.AddRange(history);
+                            service.Conversations.ConversationStore.Commit(session, new ConversationCommit(history));
+                        }
                         var accepted = service.SubmitProjectChatAsync(request, settings, () => "", transport.Token,
                             value => {
                                 if (value.Summary?.Lifecycle == RunLifecycle.Cancelled)
@@ -331,16 +341,33 @@ namespace RNAssistant.Harness
                         else
                         {
                             var current = service.ProjectChat(request);
+                            var other = service.CreateProjectWorkspace(new ProjectConnectionRequest {
+                                RootPath = Path.Combine(paths.Root, "other-owner") }).SelectedWorkspaceId;
+                            PluginFailure(() => service.ControlProjectChatAsync(new ProjectChatRequest {
+                                WorkspaceId = other, SessionId = chat.SessionId, RunId = current.State.RunId, Cursor = current.State.Cursor
+                            }, true, settings, () => "", CancellationToken.None).GetAwaiter().GetResult(), "project_chat_missing");
+                            var reads = journal.ChatBodyReads;
                             PluginFailure(() => service.ControlProjectChatAsync(new ProjectChatRequest {
                                 WorkspaceId = workspaceId, SessionId = chat.SessionId,
                                 RunId = current.State.RunId, Cursor = chat.State.Cursor }, true,
                                 settings, () => "", CancellationToken.None).GetAwaiter().GetResult(), "project_chat_stale");
                             AssertTrue(!worker.IsCompleted, "stale cancellation leaves the run active for an addressed refresh");
-                            var cancelled = service.ControlProjectChatAsync(new ProjectChatRequest {
-                                WorkspaceId = workspaceId, SessionId = chat.SessionId,
-                                RunId = current.State.RunId, Cursor = current.State.Cursor }, true,
-                                settings, () => "", CancellationToken.None).GetAwaiter().GetResult();
-                            AssertEqual(WorkspaceCancellationStatus.Requested, cancelled.CancelStatus.Value, "explicit Stop reaches the exact run owner");
+                            var staleReads = journal.ChatBodyReads - reads;
+                            Console.WriteLine("Chat body reads for stale Stop with 96 prior messages: {0}", staleReads);
+                            var path = Directory.EnumerateFiles(paths.ChatBlobDirectory, TextPatternEngine.Sha256("Prior reply 0") + ".blob",
+                                SearchOption.AllDirectories).Single();
+                            File.Move(path, path + ".fixture");
+                            try
+                            {
+                                var cancelled = service.ControlProjectChatAsync(new ProjectChatRequest {
+                                    WorkspaceId = workspaceId, SessionId = chat.SessionId,
+                                    RunId = current.State.RunId, Cursor = current.State.Cursor }, true,
+                                    settings, () => "", CancellationToken.None).GetAwaiter().GetResult();
+                                AssertEqual(WorkspaceCancellationStatus.Requested, cancelled.CancelStatus.Value,
+                                    "Stop reaches the exact owner with an unavailable earlier message");
+                                AssertTrue(staleReads <= 1, "control reads at most the run checkpoint body");
+                            }
+                            finally { File.Move(path + ".fixture", path); }
                             AssertTrue(worker.Wait(5000), "cancelled run drains");
                             AssertTrue(terminalLeaseHeld.Task.Wait(5000), "terminal projection reaches the bridge");
                             AssertTrue(!terminalLeaseHeld.Task.Result,

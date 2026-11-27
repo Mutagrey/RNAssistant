@@ -216,9 +216,7 @@ namespace RNAssistant.Office.Tools
                     prepared = JsonConvert.DeserializeObject<ExternalBrowserPrepared>(context.PreparedStateJson);
                     if (prepared?.Target == null || source == null || prepared.Target.ChatId != _session.Id ||
                         !source.TargetsFor(_session.Id).Any(prepared.Target.Matches)) throw Error("The prepared browser owner changed.", "browser_document_stale");
-                    if (prepared.UploadResources != null && prepared.UploadResources.Any(reference =>
-                        _gateway.Resolve(_session, reference.Uri).Resource.Reference.Revision != reference.Revision))
-                        throw Error("An upload resource changed before Browser input.", "browser_upload_unavailable");
+                    if (prepared.UploadResources != null) VerifyUploadSources(context, prepared.UploadResources);
                     var navigation = context.Execution.Call.Name == Navigate || PageCommand(context.Execution.Call.Name);
                     var native = prepared.Dialog == null
                         ? source.ActAsync(prepared.Target, prepared.PreparationId, context.MarkDispatchPossible, token, navigation).GetAwaiter().GetResult()

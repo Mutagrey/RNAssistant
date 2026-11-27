@@ -13,6 +13,7 @@ using RNAssistant.Core.Storage;
 using RNAssistant.Harness;
 using RNAssistant.Office;
 using RNAssistant.Office.Contracts;
+using RNAssistant.Office.Services;
 using RNAssistant.Office.Tools;
 using RNAssistant.Office.WebView;
 
@@ -119,6 +120,7 @@ namespace RNAssistant.MockDemo
                     if (!completed.Messages.Any(message => message.Activity?.ToolCallId != null && !string.IsNullOrEmpty(message.Activity.ResultMessage)) ||
                         prompts.Last().Contains("\ntool: "))
                         throw new InvalidOperationException("The suggestion prompt must exclude the saved tool activity cards.");
+                    await CheckFollowUpCacheAsync(paths, settings.Load(), chatId, completed).ConfigureAwait(false);
 
                     var failed = await SubmitAndWaitAsync(controller, failingInput, chatId).ConfigureAwait(false);
                     if (failed.RunViewState?.Lifecycle != RunViewLifecycles.Failed || await Read(failed).ConfigureAwait(false) != followUp ||
@@ -149,6 +151,33 @@ namespace RNAssistant.MockDemo
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        private static async Task CheckFollowUpCacheAsync(AppDataPaths paths, AppSettings settings, string chatId, ChatStateResponse state)
+        {
+            var router = new ConversationJournalRouter(paths, (host, key) => throw new InvalidOperationException("Expected the exact chat address."));
+            var address = router.ReadMetadata(chatId);
+            var journal = router.ForAddress(address);
+            var calls = 0;
+            var service = new ChatFollowUpService(router, (profile, messages, options, progress, token) => {
+                calls++;
+                return Task.FromResult(new LlmCompletionResult { Content = "Incomplete provider narration", NativeToolCallsObserved = true });
+            }, CancellationToken.None);
+            var request = new ChatFollowUpRequest { ChatId = chatId, RunId = state.RunViewState.RunId,
+                TurnId = state.RunViewState.TurnId, SessionRevision = state.SessionRevision };
+            var changedEndpoint = settings.Clone();
+            changedEndpoint.BaseUrl += "/different";
+            var initialReads = journal.ChatBodyReads;
+            if ((await service.GetAsync(address, request, changedEndpoint, CancellationToken.None).ConfigureAwait(false)).Text != null ||
+                journal.ChatBodyReads != initialReads || calls != 0)
+                throw new InvalidOperationException("A changed endpoint must be rejected before loading chat bodies.");
+            var first = await service.GetAsync(address, request, settings, CancellationToken.None).ConfigureAwait(false);
+            var reads = journal.ChatBodyReads;
+            var second = await service.GetAsync(address, request, settings, CancellationToken.None).ConfigureAwait(false);
+            if (reads <= initialReads || journal.ChatBodyReads != reads)
+                throw new InvalidOperationException("Repeated follow-up request reread " + (journal.ChatBodyReads - reads) + " chat bodies.");
+            if (calls != 1 || first.Text != null || second.Text != null)
+                throw new InvalidOperationException("A provider tool call must never become a suggested user message.");
         }
     }
 }

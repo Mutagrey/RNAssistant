@@ -7,6 +7,7 @@ using RNAssistant.Application.Conversations;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
+using RNAssistant.Core.Storage;
 using RNAssistant.Core.Llm;
 using RNAssistant.Runtime.Contracts;
 
@@ -14,17 +15,35 @@ namespace RNAssistant.Runtime
 {
     public sealed partial class WorkspaceConversationService
     {
+        internal (SessionEventPosition Head, ChatRunRecord Run) ReadRunForControl(WorkspaceDescriptor workspace,
+            string sessionId, CancellationToken token)
+        {
+            WorkspaceStore.ValidateDescriptor(workspace);
+            if (string.IsNullOrWhiteSpace(sessionId)) return default;
+            var address = new ConversationMetadata(sessionId, 0, "Workspace", workspace.WorkspaceId, workspace.WorkspaceId);
+            return _conversationRouter.ForAddress(address).ReadRunForControl(address, token);
+        }
+
         public async Task<WorkspaceCancellationReceipt> CancelRunAsync(WorkspaceDescriptor workspace,
             WorkspaceRunControlRequest request, CancellationToken cancellationToken = default(CancellationToken))
         {
             ValidateControl(request);
+            var observed = ReadRunForControl(workspace, request.SessionId, cancellationToken);
+            return await CancelObservedRunAsync(request, observed, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal async Task<WorkspaceCancellationReceipt> CancelObservedRunAsync(WorkspaceRunControlRequest request,
+            (SessionEventPosition Head, ChatRunRecord Run) observed, CancellationToken cancellationToken)
+        {
+            ValidateControl(request);
             var receipt = new WorkspaceCancellationReceipt { SessionId = request.SessionId, RunId = request.RunId };
-            var session = GetSession(workspace, request.SessionId);
-            if (session?.LastRun?.RunId != request.RunId || ConversationEventFeed.Cursor(session) != request.Cursor)
+            var run = observed.Run;
+            if (observed.Head?.SessionId != request.SessionId || run?.RunId != request.RunId ||
+                ConversationEventFeed.Cursor(observed.Head) != request.Cursor)
                 receipt.Status = WorkspaceCancellationStatus.StaleState;
-            else if (session.LastRun.KernelState == null)
+            else if (run.KernelState == null)
                 receipt.Status = WorkspaceCancellationStatus.Unconfirmed;
-            else if ((session.LastRun.KernelState.Summary.Lifecycle != RunLifecycle.Running && session.LastRun.KernelState.Summary.Lifecycle != RunLifecycle.Waiting))
+            else if (run.KernelState.Summary.Lifecycle != RunLifecycle.Running && run.KernelState.Summary.Lifecycle != RunLifecycle.Waiting)
                 receipt.Status = WorkspaceCancellationStatus.AlreadyStopped;
             else receipt.Status = await WorkspaceRunControl.SendAsync(_paths.WorkspaceDirectory, request, cancellationToken).ConfigureAwait(false);
             return receipt;

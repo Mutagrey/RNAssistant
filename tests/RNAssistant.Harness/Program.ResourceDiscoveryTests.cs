@@ -620,13 +620,20 @@ namespace RNAssistant.Harness
             internal int ViewReads; internal int HeadPages;
             internal Action<ResourceRevisionView> ViewRegistered;
             internal Action HeadPageRead;
+            internal Action<int> FullScopeCaptured;
             internal DiscoveryPageStore(ResourceAuthorityStore inner) : this(inner, inner) { }
             internal DiscoveryPageStore(IResourceAuthorityStore authority, IResourceRevisionStore revisions)
             { _authority = authority; _revisions = revisions; }
             public event EventHandler<ResourceAuthorityChangedEventArgs> Changed { add { _authority.Changed += value; } remove { _authority.Changed -= value; } }
             public ResourceAuthoritySnapshot Capture(ResourceAuthorityScopeId scope) { throw new InvalidOperationException("Discovery must not copy the full authority."); }
             public ResourceAuthoritySnapshot CaptureAddressed(ResourceAuthorityScopeId scope, IReadOnlyList<ResourceIdentity> identities) { throw new InvalidOperationException("Discovery must not copy a broad authority."); }
-            public ResourceAuthoritySnapshotSet CaptureMany(IReadOnlyList<ResourceAuthorityScopeId> scopes) { throw new InvalidOperationException("Discovery must not copy the full authority."); }
+            public ResourceAuthoritySnapshotSet CaptureMany(IReadOnlyList<ResourceAuthorityScopeId> scopes)
+            {
+                if (FullScopeCaptured == null) throw new InvalidOperationException("Discovery must not copy the full authority.");
+                var snapshot = _authority.CaptureMany(scopes);
+                foreach (var scope in scopes) FullScopeCaptured(snapshot.Get(scope).Heads.Count);
+                return snapshot;
+            }
             public ResourceHeadState GetHead(ResourceAuthorityScopeId scope, ResourceIdentity identity) { return _authority.GetHead(scope, identity); }
             public ResourceHeadPage ReadHeads(ResourceAuthorityScopeId scope, IReadOnlyList<ResourceHeadRange> ranges, int offset, int limit)
             { HeadPages++; var page = _authority.ReadHeads(scope, ranges, offset, limit); HeadPageRead?.Invoke(); return page; }

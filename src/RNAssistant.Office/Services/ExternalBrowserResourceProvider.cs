@@ -312,24 +312,26 @@ namespace RNAssistant.Office.Services
         private static bool IsObservation(ChatSession session, string uri)
         { return uri != null && uri.StartsWith(ObservationRoot(session), StringComparison.Ordinal); }
 
-        private ResourceHeadPage ObservationHeads(ChatSession session, string prefix, int offset, int limit)
+        private ResourceAuthorityScopeId ObservationScope(ChatSession session)
         {
             if (_authority == null) throw Error("Browser observation storage is unavailable.", "RESOURCE_AUTHORITY_NOT_READY");
-            var scope = _authority.Scope(session, false);
-            _authority.CaptureMany(new[] { scope }); // Complete existing owner recovery before reading its projection.
-            return _authority.Store.ReadHeads(scope, new[] { new ResourceHeadRange(prefix, prefix + '\uffff') }, offset, limit);
+            return _authority.Scope(session, false);
         }
+
+        private ResourceHeadPage ObservationHeads(ResourceAuthorityScopeId scope, string prefix, int offset, int limit)
+        { return _authority.ReadPublishedHeads(scope, new ResourceHeadRange(prefix, prefix + '\uffff'), offset, limit); }
 
         private ResourceListPage ListObservations(ChatSession session, string cursor, int limit)
         {
             var binding = ResourceReadCursor.ListBinding(Id, ObservationKind);
             var position = ResourceReadCursor.ParseRevisionBound(cursor, binding);
-            var heads = ObservationHeads(session, ObservationRoot(session), position.Offset, Math.Max(1, Math.Min(50, limit)));
+            var scope = ObservationScope(session);
+            var heads = ObservationHeads(scope, ObservationRoot(session), position.Offset, Math.Max(1, Math.Min(50, limit)));
             var generation = heads.Generation.ToString(CultureInfo.InvariantCulture);
             ResourceReadCursor.ValidateContinuation(position, generation);
             var result = new ResourceListPage { Total = heads.Total, Truncated = heads.NextOffset.HasValue,
                 NextCursor = heads.NextOffset.HasValue ? ResourceReadCursor.CreateRevisionBound(heads.NextOffset.Value, generation, binding) : null };
-            foreach (var head in heads.Items) result.Items.Add(DescribeObservation(session, head.Identity.Uri));
+            foreach (var head in heads.Items) result.Items.Add(DescribeObservation(scope, head));
             return result;
         }
 
@@ -347,19 +349,26 @@ namespace RNAssistant.Office.Services
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp))
                 throw Error("Copy an exact Browser observation target from a read or discovery.", "resource_target_not_found");
             var prefix = ObservationRoot(session) + timestamp.Ticks.ToString("D19", CultureInfo.InvariantCulture) + "/";
-            var heads = ObservationHeads(session, prefix, 0, 2);
+            var scope = ObservationScope(session);
+            var heads = ObservationHeads(scope, prefix, 0, 2);
             if (heads.Total != 1) throw Error("The captured page target is missing or ambiguous.",
                 heads.Total == 0 ? "resource_target_not_found" : "resource_target_ambiguous");
-            return DescribeObservation(session, heads.Items[0].Identity.Uri);
+            return DescribeObservation(scope, heads.Items[0]);
         }
 
         private ResourceDescriptor DescribeObservation(ChatSession session, string uri)
         {
-            var scope = _authority.Scope(session, false);
-            var snapshot = _authority.CaptureMany(new[] { scope }).Get(scope);
-            var head = snapshot.GetHead(new ResourceIdentity(uri));
+            var scope = ObservationScope(session);
+            var identity = new ResourceIdentity(uri);
+            return DescribeObservation(scope, _authority.CapturePublishedHead(scope, identity).GetHead(identity));
+        }
+
+        private ResourceDescriptor DescribeObservation(ResourceAuthorityScopeId scope, ResourceHeadState head)
+        {
             if (head?.Knowledge != HeadKnowledge.Known) throw Error("The captured page is unavailable.", "RESOURCE_SNAPSHOT_UNAVAILABLE");
-            var revision = _authority.RequirePublished(snapshot, head.Revision, session);
+            // The captured head pins a published revision in this scope. Its metadata and views are immutable.
+            var revision = _authority.Revisions.GetRevision(scope, head.Revision);
+            if (revision == null) throw Error("The exact revision metadata is missing.", "RESOURCE_SNAPSHOT_METADATA_MISSING");
             var view = _authority.Revisions.GetView(scope, head.Revision, "browser-source");
             if (view?.Payload == null || view.Payload.ByteLength > 65536)
                 throw Error("The captured source metadata is unavailable.", "RESOURCE_SNAPSHOT_UNAVAILABLE");

@@ -112,6 +112,15 @@ namespace RNAssistant.Office.Services
             return snapshot;
         }
 
+        internal ResourceHeadPage ReadPublishedHeads(ResourceAuthorityScopeId scope, ResourceHeadRange range, int offset, int limit)
+        {
+            var scopes = new[] { scope };
+            EnsureReady(scopes);
+            var page = _authority.ReadHeads(scope, new[] { range }, offset, limit);
+            EnsureReady(scopes);
+            return page;
+        }
+
         private void EnsureReady(IEnumerable<ResourceAuthorityScopeId> scopes)
         {
             if (_mutations != null && _mutations.Unresolved().Any(attempt =>

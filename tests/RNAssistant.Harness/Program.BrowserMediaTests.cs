@@ -166,6 +166,51 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void BrowserWorkspaceUpload()
+        {
+            WithTempPaths(paths => {
+                var session = new ChatSession { Host = "Workspace", WorkspaceId = "fixture-workspace" };
+                var upload = JournalUpload(paths, session, "sample.txt", "original bytes");
+                var message = new ChatMessage { Role = "user", Attachments = new List<ChatAttachment> { upload } };
+                LinkJournalUpload(paths, session, message);
+                var source = new HarnessBrowserActionSource { Target = new BrowserPageHandle(session.Id, "page", 1) };
+                var resources = new ResourceJournal(paths);
+                var contribution = new BrowserCapabilityService(() => source).ForOwner(ExternalBrowserResourceProvider.Owner(session),
+                    session, new AppSettings(), "run", null, resources, resources, resources, new ChatBlobStore(paths));
+                var readCall = new ToolCall("read", "core.read", "{}");
+                var readContext = new ToolExecutionContext(readCall, new ToolPolicySnapshot(readCall.Name, "test", ResourceReadToolHandler.Policy),
+                    "run", "turn", "read-step", DateTime.UtcNow, false, 1);
+                var observed = contribution.ResourceRead.ExecuteAsync(new ToolHandlerContext(readContext, new Dictionary<string, object> {
+                    ["target"] = source.Target.Target, ["representation"] = "text" }), CancellationToken.None).GetAwaiter().GetResult();
+                session.Messages.Add(new ChatMessage { Role = "tool", RunId = "run", ToolName = readCall.Name, ResourceEvidence = observed.ResourceEvidence.ToList() });
+                var call = new ToolCall("upload", "browser.upload", "{}");
+                var entry = contribution.Tools.Single(item => item.Entry.Id == call.Name);
+                var execution = new ToolExecutionContext(call, new ToolPolicySnapshot(call.Name, "test", entry.Entry.Policy),
+                    "run", "turn", "upload-step", DateTime.UtcNow, false, 1);
+                session.Messages.Add(new ChatMessage { Role = "assistant", RunId = "run", ToolCallId = call.Id,
+                    AcceptedCallOrigin = new AcceptedToolCallOrigin(execution.StepId, "attempt", 0), ResourceEvidence = observed.ResourceEvidence.ToList() });
+                var arguments = new Dictionary<string, object> { ["target"] = source.Target.Target, ["name"] = "File",
+                    ["files"] = new[] { ChatMessageAttachmentService.Target(message, upload) } };
+                var handler = (ExternalBrowserToolHandler)entry.Handler;
+                var prepared = handler.PrepareAsync(new ToolHandlerContext(execution, arguments), CancellationToken.None).GetAwaiter().GetResult();
+                AssertEqual(ToolResultStatus.Ok, prepared.Result.Status, "accepted Workspace attachment prepares: " + prepared.Result.Message);
+                var file = source.LastRequest.UploadFiles.Single();
+                AssertEqual(upload.FileName, file.Name, "the browser receives the original file name");
+                AssertEqual("original bytes", System.Text.Encoding.UTF8.GetString(file.Bytes), "the browser receives the verified original bytes");
+                Func<ToolHandlerResult> execute = () => handler.ExecuteAsync(new ToolHandlerContext(execution, arguments, prepared.PreparedStateJson),
+                    CancellationToken.None).GetAwaiter().GetResult();
+                AssertEqual(ToolResultStatus.Ok, execute().Result.Status, "exact Workspace attachment passes the dispatch guard");
+                session.Messages.Remove(message);
+                AssertEqual(ToolResultStatus.Error, execute().Result.Status, "a removed message binding refuses dispatch");
+                var replacement = JournalUpload(paths, session, upload.FileName, "replacement");
+                replacement.CreatedUtc = upload.CreatedUtc;
+                LinkJournalUpload(paths, session, new ChatMessage { Role = "user", CreatedUtc = message.CreatedUtc,
+                    Attachments = new List<ChatAttachment> { replacement } });
+                AssertEqual(ToolResultStatus.Error, execute().Result.Status, "the same display target cannot substitute another exact file");
+                AssertEqual(1, source.Dispatches, "only the current attachment reached the renderer");
+            });
+        }
+
         private static void BrowserMediaProvenance()
         {
             WithTempPaths(paths => {

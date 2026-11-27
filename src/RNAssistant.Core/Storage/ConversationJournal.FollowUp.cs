@@ -42,11 +42,11 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        internal bool IsCurrentFollowUp(ConversationMetadata address, string runId, string turnId,
-            long observedRevision, string checkpointHash, CancellationToken token)
+        internal RunCheckpointReceipt CurrentFollowUp(ConversationMetadata address, string runId, string turnId,
+            long observedRevision, CancellationToken token)
         {
             return Access((db, cursor) => FollowUpCheckpoint(db, TextChat(db, address.Id), address,
-                runId, turnId, observedRevision)?.Position.Hash == checkpointHash, token);
+                runId, turnId, observedRevision), token);
         }
 
         private RunCheckpointReceipt FollowUpCheckpoint(SqliteConnection db, ConversationChatReceipt chat,

@@ -323,7 +323,8 @@ namespace RNAssistant.Harness
                     var id = projects.CreateProjectWorkspace(new ProjectConnectionRequest { RootPath = Path.Combine(paths.Root, "pause-team") }).SelectedWorkspaceId;
                     var workspace = new WorkspaceStore(paths).OpenConnected(id);
                     var target = runtime.CreateSession(workspace, "Target"); var source = runtime.CreateSession(workspace, "Controller");
-                    var store = new ChatStore(paths);
+                    var journal = new ConversationJournal(paths, "workspace:" + id);
+                    var store = (IConversationStore)journal;
                     var settings = new AppSettings { BaseUrl = "http://127.0.0.1:" + port, Model = "pause-model", AgentResponseMode = "json_object",
                         StreamResponses = false, SmartChatTitles = false, AutoCompressContext = false, MaxAgentIterations = 5 };
                     listener.Prefixes.Add(settings.BaseUrl + "/"); listener.Start();
@@ -374,14 +375,17 @@ namespace RNAssistant.Harness
                         AssertTrue(!peer.IsCompleted, "requesting pause does not cancel the model");
                         releaseFirst.TrySetResult(true);
                         AssertTrue(SpinWait.SpinUntil(() => {
-                            var saved = store.Load(target.Id);
-                            return saved.LastRun?.KernelState?.Summary.PauseId != null &&
-                                new ConversationInputJournal(EventStore(store)).Read(saved, false).LastOrDefault()?.Change.Paused == true;
-                        }, 5000), "kernel reaches and persists a safe pause");
+                            var run = journal.CurrentRun(target.Id)?.Fact;
+                            var control = journal.QueueControl(target.Id)?.Fact;
+                            return run?.Resume == true && run.Lifecycle == RunLifecycle.Waiting && run.PauseId != null &&
+                                control?.Action == QueueControlAction.AgentPauseAcknowledged && control.PauseId == run.PauseId;
+                        }, 5000), "kernel claims the acknowledged safe pause");
                         var checkpoint = store.Load(target.Id); var runId = checkpoint.LastRun.RunId;
                         var shown = runtime.ReadState(workspace, target.Id);
-                        AssertTrue(shown.RunPaused && shown.HasPendingWait && shown.WaitTarget.RunId == runId &&
-                            shown.WaitTarget.Revision == checkpoint.Revision, "typed live pause and exact target reach Workspace projection");
+                        AssertTrue(shown.RunPaused && shown.HasPendingWait && shown.Revision >= checkpoint.Revision,
+                            "the Workspace projection exposes the saved live pause");
+                        AssertEqual(runId, shown.WaitTarget?.RunId, "the wait target addresses the paused run");
+                        AssertEqual(shown.Revision, shown.WaitTarget?.Revision, "the wait target addresses the displayed revision");
                         AssertEqual(1, targetCalls, "paused owner makes no background model calls");
                         if (action == "resume")
                         {
@@ -434,7 +438,7 @@ namespace RNAssistant.Harness
                         else
                         {
                             var receipt = runtime.CancelRunAsync(workspace, new WorkspaceRunControlRequest { SessionId = target.Id,
-                                RunId = runId, Cursor = ConversationEventFeed.Cursor(checkpoint) }).GetAwaiter().GetResult();
+                                RunId = runId, Cursor = shown.Cursor }).GetAwaiter().GetResult();
                             AssertEqual(WorkspaceCancellationStatus.Requested, receipt.Status, "user Stop reaches paused owner");
                             AssertTrue(peer.Wait(5000), "paused async wait responds to Stop");
                         }

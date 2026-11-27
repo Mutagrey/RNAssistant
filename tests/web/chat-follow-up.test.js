@@ -83,6 +83,11 @@ const { chromium } = require("playwright");
     assert.equal(await input(office).inputValue(), suggestion);
     assert.equal(await input(office).evaluate(element => document.activeElement === element && element.selectionStart === element.value.length), true);
     assert.equal(await page.evaluate(() => RNAssistantConversationPanel.office("preview-chat").draft().text), suggestion);
+    await input(office).press("ControlOrMeta+z");
+    assert.equal(await input(office).inputValue(), "", "native Undo removes the inserted suggestion");
+    assert.equal(await page.evaluate(() => RNAssistantConversationPanel.office("preview-chat").draft()?.text || ""), "");
+    await input(office).press("ControlOrMeta+Shift+z");
+    assert.equal(await input(office).inputValue(), suggestion, "Redo restores the draft");
     await input(office).press("Tab");
     assert.equal(await input(office).evaluate(element => document.activeElement === element), false, "Tab navigates normally after insertion");
     assert.equal(await page.evaluate(() => submissions), 1, "insertion does not submit");
@@ -101,6 +106,22 @@ const { chromium } = require("playwright");
     await button(workspace).click();
     assert.equal(await input(workspace).inputValue(), "Покажи результаты проекта.");
     assert.equal(await input(office).inputValue(), suggestion, "neighbors keep separate drafts and suggestions");
+    const repeatedReads = await input(workspace).evaluate(input => {
+      const runView = window.RNAssistantRunViewState;
+      let normalizations = 0;
+      window.RNAssistantRunViewState = { ...runView, normalize(source) {
+        normalizations++;
+        return runView.normalize(source);
+      } };
+      try {
+        for (let i = 0; i < 10; i++) {
+          input.value += "а";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        return normalizations;
+      } finally { window.RNAssistantRunViewState = runView; }
+    });
+    assert.equal(repeatedReads, 0, "typing reuses the accepted Workspace run view");
 
     await submit(office, "Запрос с поздней подсказкой.");
     await waitForRequest(3);

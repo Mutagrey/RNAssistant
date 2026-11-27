@@ -111,6 +111,21 @@ namespace RNAssistant.Core.Storage
         ConversationMetadata IConversationStore.ReadMetadata(string id)
         { var receipt = ReadChat(id); return receipt == null ? null : ChatMetadata(receipt); }
 
+        internal (SessionEventPosition Head, ChatRunRecord Run) ReadRunForControl(
+            ConversationMetadata address, CancellationToken token)
+        {
+            using (RuntimeStorageActivity.Acquire(_paths, token))
+            {
+                RequireTextRoot();
+                var receipt = Access((db, cursor) => TextChat(db, address.Id), token);
+                if (!MatchesAddress(receipt, address.Host, address.DocumentKey) ||
+                    receipt.Fact.Card.Address.WorkspaceId != address.WorkspaceId ||
+                    receipt.Fact.Card.Address.DocumentAuthorityId != address.DocumentAuthorityId) return default;
+                var head = new SessionEventPosition(address.Id, receipt.Position.Sequence, receipt.Position.Hash);
+                return (head, LoadChatRun(receipt.Fact));
+            }
+        }
+
         bool IConversationStore.IsPersisted(ChatSession session)
         { return session != null && MatchesAddress(ReadChat(session.Id), session.Host, session.DocumentKey); }
 

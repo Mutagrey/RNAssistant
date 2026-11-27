@@ -2038,8 +2038,58 @@ namespace RNAssistant.Runtime
             }
 
             public Task<long> AppendAsync(AgentRunEvent fact, long expectedRevision, CancellationToken cancellationToken)
+            { return AppendEvent(fact, expectedRevision, cancellationToken, null); }
+
+            public Task<long> AppendWaitAsync(Func<bool, AgentRunEvent> select, long expectedRevision)
+            { return AppendEvent(null, expectedRevision, CancellationToken.None, select); }
+
+            private Task<long> AppendEvent(AgentRunEvent fact, long expectedRevision, CancellationToken cancellationToken,
+                Func<bool, AgentRunEvent> select)
             {
                 if (expectedRevision != _cursor) throw new InvalidOperationException("Stale workspace run cursor.");
+                ChatMessage activity;
+                List<ChatMessage> appended;
+                if (select == null) PersistEvent(fact, cancellationToken, out activity, out appended);
+                else
+                {
+                    var inbox = _agentInbox?.Get(_session);
+                    lock (inbox?.Sync ?? _session)
+                    {
+                        fact = select(inbox?.Paused == true);
+                        PersistEvent(fact, cancellationToken, out activity, out appended);
+                    }
+                }
+                if (fact.Kind == AgentRunEventKind.ToolCompleted &&
+                    fact.Execution.Outcome != ToolExecutionOutcome.AwaitingConfirmation && _callable != null)
+                    foreach (var message in appended)
+                        _callable.StageReadResult(message.ToolName == CapabilityToolCatalog.ReadToolId
+                            ? ToolResultPersistence.Hydrate(message, _payloads) : message);
+                _cursor++;
+                if (fact.Kind == AgentRunEventKind.ResponseAccepted || fact.Summary.Lifecycle != RunLifecycle.Running)
+                    _modelProgress?.Invoke(null);
+                if (_progress != null)
+                {
+                    var record = fact.Execution;
+                    var toolActivity = record == null ? null : new WorkspaceToolActivity
+                    {
+                        Outcome = record.Outcome,
+                        Message = PresentationText(record.Message, 512),
+                        File = FileActivity(record.Context.Call.Name, record.Context.Call.ArgumentsJson,
+                            record.Outcome, record.ResourceEffect, record.Result),
+                        Verification = record.Context.Call.Name == "web.verify"
+                            ? VerificationSummary(_webSnapshots, _workspace, _session.Id, record.Context.RunId,
+                                record.Context.Call.Id, record.Result?.Resources) : null
+                    };
+                    _progress(new WorkspaceRunEvent(fact.Kind.ToString(), fact.Summary,
+                        fact.ToolContext?.Call.Name ?? record?.Context.Call.Name,
+                        ConversationEventFeed.Cursor(_session), activity: toolActivity,
+                        progressActivity: ChatActivityViewProjector.From(activity?.Activity)));
+                }
+                return Task.FromResult(_cursor);
+            }
+
+            private void PersistEvent(AgentRunEvent fact, CancellationToken cancellationToken, out ChatMessage activity, out List<ChatMessage> appended)
+            {
                 var firstMessage = _session.Messages.Count;
                 ConversationRunProjection.Apply(_session.LastRun, fact);
                 if (fact.Kind == AgentRunEventKind.ModelAttemptRetained)
@@ -2049,7 +2099,7 @@ namespace RNAssistant.Runtime
                     foreach (var message in accepted) message.ResourceEvidence = _delivered.Where(item => item.Key.StartsWith("request:", StringComparison.Ordinal)).Select(item => item.Value).ToList();
                     _session.Messages.AddRange(accepted);
                 }
-                ChatMessage activity = null;
+                activity = null;
                 if (fact.Kind == AgentRunEventKind.ToolStarted || fact.Kind == AgentRunEventKind.ToolCompleted || fact.Kind == AgentRunEventKind.ToolWaiting)
                     activity = ProjectToolActivity(fact);
                 if (fact.Kind == AgentRunEventKind.ToolCompleted &&
@@ -2086,7 +2136,7 @@ namespace RNAssistant.Runtime
                         record.Context.StepId, materialized, _payloads, fact.Summary.RunId));
                     if (media != null) { _session.Messages.Add(media); ChatMessageAttachmentService.LinkMedia(_session, media); }
                 }
-                if (fact.Kind == AgentRunEventKind.SummaryChanged)
+                if (fact.Kind == AgentRunEventKind.SummaryChanged || fact.Summary.Lifecycle == RunLifecycle.Cancelled)
                 {
                     var diagnostic = RunViewStateProjector.TerminalDiagnostic(fact.Summary);
                     if (diagnostic != null || fact.Summary.Reason == "provider_refused")
@@ -2102,7 +2152,7 @@ namespace RNAssistant.Runtime
                 var runView = RunViewStateProjector.StampCurrentRun(_session, includeProtocolResponses: true);
                 var projected = _session.Messages.LastOrDefault(message => runView != null &&
                     ReferenceEquals(message.RunViewState, runView));
-                var appended = _session.Messages.GetRange(firstMessage, _session.Messages.Count - firstMessage);
+                appended = _session.Messages.GetRange(firstMessage, _session.Messages.Count - firstMessage);
                 // Serialize native checkpoint construction/cursor publication with
                 // the existing live Inbox controls; model/UI waits stay outside.
                 try
@@ -2121,33 +2171,6 @@ namespace RNAssistant.Runtime
                     throw;
                 }
                 _mediaUpdates.Clear();
-                if (fact.Kind == AgentRunEventKind.ToolCompleted &&
-                    fact.Execution.Outcome != ToolExecutionOutcome.AwaitingConfirmation && _callable != null)
-                    foreach (var message in appended)
-                        _callable.StageReadResult(message.ToolName == CapabilityToolCatalog.ReadToolId
-                            ? ToolResultPersistence.Hydrate(message, _payloads) : message);
-                _cursor++;
-                if (fact.Kind == AgentRunEventKind.ResponseAccepted || fact.Summary.Lifecycle != RunLifecycle.Running)
-                    _modelProgress?.Invoke(null);
-                if (_progress != null)
-                {
-                    var record = fact.Execution;
-                    var toolActivity = record == null ? null : new WorkspaceToolActivity
-                    {
-                        Outcome = record.Outcome,
-                        Message = PresentationText(record.Message, 512),
-                        File = FileActivity(record.Context.Call.Name, record.Context.Call.ArgumentsJson,
-                            record.Outcome, record.ResourceEffect, record.Result),
-                        Verification = record.Context.Call.Name == "web.verify"
-                            ? VerificationSummary(_webSnapshots, _workspace, _session.Id, record.Context.RunId,
-                                record.Context.Call.Id, record.Result?.Resources) : null
-                    };
-                    _progress(new WorkspaceRunEvent(fact.Kind.ToString(), fact.Summary,
-                        fact.ToolContext?.Call.Name ?? record?.Context.Call.Name,
-                        ConversationEventFeed.Cursor(_session), activity: toolActivity,
-                        progressActivity: ChatActivityViewProjector.From(activity?.Activity)));
-                }
-                return Task.FromResult(_cursor);
             }
 
             private IReadOnlyList<string> _deliveredEvidenceReferences = new string[0];

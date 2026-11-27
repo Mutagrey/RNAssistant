@@ -38,22 +38,29 @@ namespace RNAssistant.Office.Services
         {
             var response = new ChatFollowUpResponse { ChatId = request.ChatId, WorkspaceId = request.WorkspaceId,
                 RunId = request.RunId, TurnId = request.TurnId };
-            if (!settings.ChatFollowUpSuggestions || address == null || address.Revision <= 0) return response;
+            if (!settings.ChatFollowUpSuggestions || address == null || address.Revision <= 0 ||
+                string.IsNullOrWhiteSpace(settings.BaseUrl)) return response;
 
             var journal = _conversations.ForAddress(address);
-            var context = journal.ReadFollowUpContext(address, request.RunId, request.TurnId, request.SessionRevision, token);
-            var model = context?.Run.ModelConfiguration;
-            if (string.IsNullOrWhiteSpace(model?.Model) || string.IsNullOrWhiteSpace(settings.BaseUrl) ||
+            var checkpoint = journal.CurrentFollowUp(address, request.RunId, request.TurnId, request.SessionRevision, token);
+            var model = checkpoint?.Fact.Model;
+            if (string.IsNullOrWhiteSpace(model?.Model) ||
                 model.EndpointSha256 != ChatSettingsResolver.EndpointSha256(settings.BaseUrl)) return response;
 
             Task<string> suggestion;
-            lock (_sync)
+            var hash = checkpoint.Position.Hash;
+            if (!_suggestions.TryGet(hash, out suggestion))
             {
-                token.ThrowIfCancellationRequested();
-                if (!_suggestions.TryGet(context.CheckpointHash, out suggestion))
+                var context = journal.ReadFollowUpContext(address, request.RunId, request.TurnId, request.SessionRevision, token);
+                if (context?.CheckpointHash != hash) return response;
+                lock (_sync)
                 {
-                    suggestion = GenerateAsync(settings, context);
-                    _suggestions.Set(context.CheckpointHash, suggestion);
+                    token.ThrowIfCancellationRequested();
+                    if (!_suggestions.TryGet(hash, out suggestion))
+                    {
+                        suggestion = GenerateAsync(settings, context);
+                        _suggestions.Set(hash, suggestion);
+                    }
                 }
             }
             if (!suggestion.IsCompleted)
@@ -64,8 +71,8 @@ namespace RNAssistant.Office.Services
             }
             token.ThrowIfCancellationRequested();
             var text = await suggestion.ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(text) && journal.IsCurrentFollowUp(address, request.RunId, request.TurnId,
-                request.SessionRevision, context.CheckpointHash, token)) response.Text = text;
+            if (!string.IsNullOrEmpty(text) && journal.CurrentFollowUp(address, request.RunId, request.TurnId,
+                request.SessionRevision, token)?.Position.Hash == hash) response.Text = text;
             return response;
         }
 
@@ -98,8 +105,9 @@ namespace RNAssistant.Office.Services
                 }, null, _lifetime).ConfigureAwait(false);
                 var text = result?.Content?.Trim();
                 return string.IsNullOrWhiteSpace(text) || text.Length > 240 || text.Any(char.IsControl) ||
-                    string.Equals(text, "NONE", StringComparison.OrdinalIgnoreCase) ||
-                    result.Termination == LlmCompletionTermination.OutputLimit || result.Termination == LlmCompletionTermination.Filtered
+                    string.Equals(text, "NONE", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(result.RefusalContent) ||
+                    result.NativeToolCallsObserved || result.NativeToolCalls?.Count > 0 ||
+                    result.Termination != LlmCompletionTermination.Completed && result.Termination != LlmCompletionTermination.Unspecified
                     ? null : text;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { throw; }

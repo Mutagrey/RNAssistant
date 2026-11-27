@@ -6,7 +6,7 @@
   function create(nodes) {
     var sources = Object.create(null), owner = "office", selected = "", generation = 0, bound = false, disposed = false;
     var edits = new Map(), listeners = [], frames = new Set(), preferenceWrites = new Set(), draftBinding = null;
-    var clipboardRead = 0, insertingClipboardText = false;
+    var clipboardRead = 0, insertingText = false;
     var lastCompletion = null, followUp = null, composing = false;
     function invalidate() {
       ++generation;
@@ -159,6 +159,15 @@
       if (value) value.text = nodes.input.value;
       dispatch("input", immediateResize);
     }
+    function insertText(text) {
+      // Apply one native undoable edit and resize the draft once, including multiline text.
+      var inserted;
+      insertingText = true;
+      try { inserted = document.execCommand("insertText", false, text); }
+      finally { insertingText = false; }
+      if (inserted) inputChanged(true);
+      return inserted;
+    }
     function renderFollowUp(text) {
       if (!nodes.followUpText) return;
       var hidden = !text;
@@ -201,11 +210,9 @@
       var input = nodes.input;
       if (!followUp || !followUp.text || nodes.acceptFollowUp.hidden || composing || input.value ||
           input.disabled || input.readOnly || input.closest("[inert]")) return false;
-      input.value = followUp.text;
+      var suggestion = followUp;
       input.focus({ preventScroll: true });
-      input.setSelectionRange(input.value.length, input.value.length);
-      inputChanged(true);
-      return true;
+      return document.activeElement === input && followUp === suggestion && !input.value && insertText(suggestion.text);
     }
     function openInputMenu(event) {
       var input = nodes.input, scope = capture();
@@ -238,12 +245,7 @@
           scope.invoke("clipboardNotice", "В буфере обмена нет текста.");
           return;
         }
-        // Keep native undo and process multiline insertion as one draft change.
-        var inserted;
-        insertingClipboardText = true;
-        try { inserted = document.execCommand("insertText", false, result.text); }
-        finally { insertingClipboardText = false; }
-        if (inserted) inputChanged(true);
+        var inserted = insertText(result.text);
         scope.invoke("clipboardNotice", inserted ? "" : "Не удалось вставить текст.");
       }
       window.RNAssistantActionMenu.open(input, [
@@ -263,7 +265,7 @@
       listen(nodes.input, "compositionstart", function () { composing = true; dismissFollowUp(); });
       listen(nodes.input, "compositionend", function () { composing = false; });
       listen(nodes.input, "input", function (event) {
-        if (!insertingClipboardText) inputChanged(event.inputType === "insertLineBreak" || /\r|\n/.test(event.data || ""));
+        if (!insertingText) inputChanged(event.inputType === "insertLineBreak" || /\r|\n/.test(event.data || ""));
       });
       listen(nodes.input, "keydown", function (event) {
         var plain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
@@ -364,7 +366,7 @@ function renderChatRunNotice(component) {
   var root = $("chatRunNotice");
   if (!root) return;
   var workspace = component && component.target.source === "workspace";
-  var run = workspace ? RNAssistantRunViewState.normalize(state.state && (state.state.runViewState || state.state.RunViewState)) : state.activeRunViewState;
+  var run = workspace ? RNAssistantWorkspaceChat.runView(state.state) : state.activeRunViewState;
   var runNotice = workspace ? RNAssistantWorkspaceChat.runNotice(state) : RNAssistantRunViewState.runNotice(run);
   var retainedFailure = run && run.lifecycle === "failed" && (state.messages || []).some(function (message) {
     var saved = message.RunViewState;

@@ -223,6 +223,8 @@ namespace RNAssistant.Office
         }
         public Task<ModelContextResponse> GetModelContextAsync(ModelContextQuery query, CancellationToken token)
         { return Task.FromResult(new ModelContextResponse { ChatId = query.ChatId }); }
+        public Task<ChatFollowUpResponse> GetChatFollowUpAsync(ChatFollowUpRequest request, CancellationToken token)
+        { throw new NotSupportedException("Follow-up generation is exercised with the real controller in MockDemo."); }
         public Task<ModelContextPayloadResponse> GetModelContextPayloadAsync(ModelContextPayloadQuery query, CancellationToken token)
         { return Task.FromResult(new ModelContextPayloadResponse { ChatId = query.ChatId, EventId = query.EventId }); }
 

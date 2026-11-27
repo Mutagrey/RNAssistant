@@ -328,7 +328,8 @@ namespace RNAssistant.Harness
 
         private static async Task KernelDurableWaitContinuation()
         {
-            foreach (var mode in new[] { "resume", "cancel", "binding_changed" })
+            foreach (var mode in new[] { "resume", "cancel", "stop_after_result", "binding_changed" })
+            using (var stop = new CancellationTokenSource())
             {
                 var f = new KernelFixture(KernelResponse(KernelCall("wait")), KernelResponse());
                 f.Tools.Policies["wait"] = new ToolPolicySnapshot("wait", "v1", new ToolPolicy(ToolEffect.Read,
@@ -370,6 +371,7 @@ namespace RNAssistant.Harness
                 var completions = 0;
                 f.Tools.OnWait = (wait, token) => {
                     completions++;
+                    if (mode == "stop_after_result") f.Store.BeforeWaitCommit = stop.Cancel;
                     AssertEqual(pending.Context.Call.Id, wait.Context.Call.Id, "same call resumed");
                     AssertEqual(pending.Condition.DeadlineUtc, wait.Condition.DeadlineUtc, "no deadline reset");
                     return Task.FromResult(new ToolExecutionRecord(wait.Context, ToolExecutionOutcome.Ok,
@@ -378,21 +380,30 @@ namespace RNAssistant.Harness
                         result: RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Wait elapsed"), waitTimedOut: true));
                 };
                 if (mode == "binding_changed") f.Tools.Policies["wait"] = f.Tools.Policies["read"];
-                var result = await f.Kernel.ResumeWaitAsync(mode == "resume" ? live : restored, mode == "cancel" ? new CancellationToken(true) : CancellationToken.None);
+                if (mode == "cancel") stop.Cancel();
+                var result = await f.Kernel.ResumeWaitAsync(mode == "resume" ? live : restored, stop.Token);
                 AssertEqual("run", result.Summary.RunId, "same run resumed");
                 AssertEqual("turn", result.Summary.TurnId, "same turn resumed");
                 AssertEqual(0, result.Summary.ToolCounts.WriteOk, "earlier run effects do not become current counts");
                 if (mode == "resume") AssertTrue(f.Model.Requests.Last().AcceptedMessages.Any(message => message.ToolCallId == earlier.Call.Id),
                     "earlier context is retained without importing its calls into current finish evidence");
                 AssertEqual(1, f.Tools.Calls.Count, "initial handler never re-executed");
-                AssertEqual(mode == "resume" ? 1 : 0, completions, "cancel and changed binding stop before handler");
+                var observed = mode == "resume" || mode == "stop_after_result";
+                AssertEqual(observed ? 1 : 0, completions, "cancel and changed binding stop before handler");
                 AssertEqual(1, result.Summary.ToolStepsUsed, "wait charged exactly once");
                 AssertEqual(1, f.Store.Events.Count(e => e.Kind == AgentRunEventKind.ToolStarted), "no duplicate start");
                 AssertEqual(1, f.Store.Events.Count(e => e.Kind == AgentRunEventKind.ToolCompleted), "one terminal fact");
                 AssertTrue(result.Summary.PendingWait == null, "terminal result clears pending wait");
-                AssertEqual(mode == "cancel" ? RunLifecycle.Cancelled : RunLifecycle.Completed, result.Summary.Lifecycle, "terminal lifecycle");
+                AssertEqual(mode == "cancel" || mode == "stop_after_result" ? RunLifecycle.Cancelled : RunLifecycle.Completed, result.Summary.Lifecycle, "terminal lifecycle");
+                if (mode == "stop_after_result")
+                {
+                    var terminal = f.Store.Events.Single(item => item.Kind == AgentRunEventKind.ToolCompleted);
+                    AssertEqual(RunLifecycle.Cancelled, terminal.Summary.Lifecycle, "Stop and the observed result share a durable fact");
+                    AssertEqual(ToolExecutionOutcome.Ok, terminal.Execution.Outcome, "Stop preserves the result observed before commit");
+                    AssertEqual(1, f.Model.Requests.Count, "Stop prevents the next model step");
+                }
                 await KernelThrowsAsync<RunStoreException>(() => f.Kernel.ResumeWaitAsync(restored, CancellationToken.None));
-                AssertEqual(mode == "resume" ? 1 : 0, completions, "stale resume cannot observe again");
+                AssertEqual(observed ? 1 : 0, completions, "stale resume cannot observe again");
             }
         }
 
@@ -1786,6 +1797,13 @@ namespace RNAssistant.Harness
         // Only a port fake. This is not existing ChatStore replay or crash recovery coverage.
         private sealed class KernelStoreFake : IRunStore
         {
+            public Action BeforeWaitCommit;
+            public Task<long> AppendWaitAsync(Func<bool, AgentRunEvent> select, long expectedRevision)
+            {
+                BeforeWaitCommit?.Invoke();
+                return AppendAsync(select(false), expectedRevision, CancellationToken.None);
+            }
+
             internal readonly List<AgentRunEvent> Events = new List<AgentRunEvent>();
             internal Action<AgentRunEvent> OnAppended;
             internal Func<AgentRunEvent, bool> FailOn;
