@@ -492,6 +492,7 @@
       renderRunJournal(response, keepScroll !== false ? currentJournalScrollTop() : 0, loadedLimitReached);
     }
     result = adapter.render(root, events, {
+      appVersion: state.appVersion,
       controls: $("trajectoryJournalControls"), commands: $("trajectoryCommands"),
       filter: journalFilter,
       selectedId: journalSelectedId,

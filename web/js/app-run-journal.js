@@ -786,6 +786,22 @@
     return heading;
   }
 
+  function renderProblemLocation(host, rows, options, shownSummary) {
+    var first = null;
+    rows.forEach(function (row) {
+      if (!isProblem(row) && !correlation(row, "ErrorCode") && rowStatus(row) !== "cancelled") return;
+      if (!first || firstSequence(row) < firstSequence(first)) first = row;
+    });
+    if (!first) return;
+    var code = correlation(first, "ErrorCode"), run = correlation(first, "RunId"), step = correlation(first, "StepId");
+    var fields = [rows.length > 1 ? "Первый сбой в выборке · #" + firstSequence(first) : "",
+      code, run && "Run " + run, step && "Step " + step, options.appVersion && "Открыто в RNAssistant " + options.appVersion];
+    var location = fields.filter(Boolean).join(" · ");
+    if (location) appendText(host, "p", "rn-run-journal-detail-meta", location);
+    var cause = boundedText(value(first, "Summary", "summary", ""), 2000);
+    if (cause && cause !== shownSummary) appendText(host, "p", "rn-run-journal-note", cause);
+  }
+
   function renderEventDetail(host, row, options) {
     var heading = detailHeading(host, titleLabel(row), hasUnknownEffect(row) ? "Не подтверждено" : statusLabel(rowStatus(row)));
     var actions = actionMenu(heading, "Переходы события");
@@ -794,6 +810,7 @@
     appendText(host, "p", "rn-run-journal-detail-meta", ["#" + firstSequence(row), timeLabel(row),
       duration === null ? "" : Number(duration) + " мс", identityText(row), correlation(row, "Target")].filter(Boolean).join(" · "));
     var note = displayCause(row) || effectExplanation(row) || rowNote(row);
+    renderProblemLocation(host, [row], options, note);
     if (note) appendText(host, "p", "rn-run-journal-note", note);
     renderRequestCause(host, row, options);
     var controls = appendText(host, "div", "rn-run-journal-part-controls", "");
@@ -1008,6 +1025,7 @@
     if (node.type === "run" || node.type === "action") {
       var summary = groupSummary(node);
       if (summary) appendText(host, "p", "rn-run-journal-result-summary", summary);
+      renderProblemLocation(host, node.rows, options, summary);
     }
     var target = node.type === "action" && node.rows.map(function (row) { return correlation(row, "Target"); }).filter(Boolean)[0];
     if (target) appendText(host, "p", "rn-run-journal-detail-meta", target);

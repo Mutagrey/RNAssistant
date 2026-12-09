@@ -93,7 +93,7 @@ const rows = [
   row(2, "model.request.prepared", "prepared", { RunId: "run-1", ModelAttemptId: "attempt-1",
     DataJson: '{"payload":{"eventId":"evt-2"}}' }),
   row(3, "llm.response", "received", { RunId: "run-1", ModelAttemptId: "attempt-1" }),
-  row(4, "model.attempt.rejected", "rejected", { RunId: "run-1", ModelAttemptId: "attempt-1", FailureCount: 1, DataTruncated: true,
+  row(4, "model.attempt.rejected", "rejected", { RunId: "run-1", StepId: "step-4", ErrorCode: "invalid_call", ModelAttemptId: "attempt-1", FailureCount: 1, DataTruncated: true,
     DataJson: '{"payload":{"eventId":"evt-4"}}' }),
   row(5, "tool.call.recorded", "accepted", { RunId: "run-1", ToolCallId: "call-1", ToolId: "html.source.write" }),
   row(6, "domain.effect.verified", "committed", { RunId: "run-1", ToolCallId: "call-1", MutationId: "mutation-1" }),
@@ -120,7 +120,7 @@ function selectTree(key) {
   const payloadEventIds = [];
   const expanded = {};
   const options = {
-    filter: "all", expanded, activeRunId: "run-1",
+    filter: "all", expanded, activeRunId: "run-1", appVersion: "test-build",
     onFilterChange(value) { filter = value; },
     onExpandedChange(id, open) { expanded[id] = open; },
     onNavigate(field, value, view) { navigation = { field, value, view }; },
@@ -150,6 +150,7 @@ function selectTree(key) {
   assert.deepEqual(payloadEventIds, ["evt-2"]);
   assert.match(root.querySelector(".rn-run-journal-detail").textContent, /messages/);
   selectTree(rows[3].Id);
+  assert.match(root.querySelector(".rn-run-journal-detail").textContent, /invalid_call · Run run-1 · Step step-4 · Открыто в RNAssistant test-build/);
   assert.equal(mounts.at(-1).options.completeness, "preview");
   const rejectionChoice = root.querySelector(".rn-run-journal-data-kind");
   rejectionChoice.value = "payload"; rejectionChoice.dispatch("change");

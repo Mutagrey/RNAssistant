@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.17-dev
+
+- Журнал показывает код первого сбоя в загруженной выборке, запуск, шаг и версию панели. При масштабе 125% детали помещаются в узкую вкладку диагностики.
+
 ### 17.12.16-dev
 
 - В поставку добавлены лицензии и уведомления для YamlDotNet, libyaml, PdfPig, SQLitePCLRaw и вспомогательных пакетов .NET.
