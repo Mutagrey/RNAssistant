@@ -1,5 +1,42 @@
 # RNAssistant backlog
 
+## Очередь стабилизации — 2026-12-10
+
+1. Владельцы kernel, Workspace и журнала проверяют потерю результата, повтор
+   действия и зависание. В первую очередь разобрать отказ записи при параллельных
+   ожиданиях и восстановление смешанной истории. Для Office, Workspace и
+   плагина пройти отмену, повторное открытие и поздний ответ одного запуска.
+2. Владельцы Harness разбирают исходный прогон по первому расхождению.
+   На `5c6926b6` прошли 1353 из 1541, упали 188. Среди них 35 с префиксом
+   `vba:`, 20 `agent:`, 10 `resource cutover:`, 9 `tools:`. Встречаются
+   старые форматы ответа и устаревшие адреса ресурсов. В тестах VBA заменить
+   вызовы снятого `vba.module.patch` актуальным маршрутом `core.patch` с проверкой
+   допуска, резервной копии и чтения результата. В каждом случае сверить контракт
+   и фактический эффект.
+   После основных исправлений повторить полный прогон на согласованном состоянии.
+3. Поставка требует проверки [локальности зависимостей](../dependencies.md),
+   Windows и Office. Открытые условия перечислены в [рисках](RISK_REGISTER.md).
+   Состояние старого Tabular, `RetainedReplayGuards` и `chatComposer()` сверено
+   с вызывающим кодом. У всех есть потребители. Условия удаления ведёт
+   [карта миграции](MIGRATION_MAP.md).
+4. Дальше измерить повторные чтения CAS с проверкой порчи между записями,
+   сложные фильтры Inspector, длинные чаты, крупные PDF и отклик Browser.
+   Оставшиеся редакторы, Библиотека, VBA и проекты проходят поэтапное ревью
+   по [плану UI](../ui/UI_MIGRATION_PLAN.md).
+5. После стабилизации вернуться к iframe, буферу обмена, сложным элементам
+   и диалогам Browser, зависимостям, предпросмотру, отмене, переименованию
+   и удалению Power Query, восстановлению смешанных профилей после сбоя.
+
+После исправлений точечно прошли 16 сценариев из исходных 188 падений.
+Сюда входят две проверки архитектуры, два сценария закрытого документа,
+восстановление плагина, два отказа доступа к неопубликованной копии,
+одновременные ожидания Workspace, пять сценариев replay, два восстановления
+подтверждения и контракт типов событий. Весь набор replay прошёл 10 из 10.
+Для параллельных ожиданий открыт редкий отказ записи журнала.
+Остальные 172 требуют сверки на актуальном коде. В Chromium прошли
+`model-settings`, `model-navigation`, `chat-visuals`, `ui-lazy-runtime`,
+`chat-inspector` и `diagnostics-navigation`. Ниже сохранены датированные проверки.
+
 ## Legacy Web fixtures — 2026-11-20
 
 На `d6e7230d` воспроизводятся прежние падения `tool-package-actions`
@@ -32,20 +69,10 @@ Harness `plan mode: native question` останавливается на про�
 
 ## Plugin Harness sweep and shutdown split — 2026-11-19
 
-The canonical macOS temporary root was used for this recheck. `plugins: admitted run
-cancellation and shutdown belong to application` passes in 2.8 seconds. The complete
-`plugins:` filter finishes in 32.6 seconds without the reported >60-second hang, but
-is not green: 19 passed / 3 failed / 22 total. The independent failures are
-`plugins: approval continuation belongs to application`, `plugins: input receipt
-reconnect is read-only and scoped` and `plugins: project chat recovers abandoned run
-under lease`.
-
-Do not diagnose those failures as the shutdown hang or weaken run/data leases to make
-them pass. Separate the admitted-run path from native worker/command and transport
-teardown as described in
-[RISK_REGISTER](RISK_REGISTER.md#plugin-runtime-shutdown-hang--open-2026-11-19).
-Windows x64 / Office x64 / WebView2 evidence remains the next gate for the native
-shutdown wait.
+В прогоне на `5c6926b6` прошёл 21 из 22 сценариев `plugins:`, включая
+подтверждение и повторный запрос квитанции. Восстановление прерванного запуска
+прошло отдельно после исправления проекции. Открыто [завершение нативного
+плагина](RISK_REGISTER.md#plugin-runtime-shutdown-hang--open-2026-11-19).
 
 ## Harness regression sweep — focused recheck 2026-11-19
 
@@ -54,8 +81,7 @@ Owner: Harness fixtures, Workspace steering and plugin run lifetime. The histori
 all seven named filters and `plugins: admitted run cancellation and shutdown belong to
 application` pass on the current host-neutral tree. The fixtures were aligned to the
 current explicit-workspace, publication and journal-native contracts; the product
-guards were not weakened. A full Harness sweep has still not been rerun, so this is
-not a green-baseline claim or Windows evidence.
+guards were not weakened. The later full run is recorded at the top of this backlog.
 
 The later `tool pack: optional schema requires exact admission` fixture also now
 creates its explicit HTML workspace before exercising optional schema admission and

@@ -1,5 +1,11 @@
 # Trajectory query projection
 
+Raw queries with only inclusive sequence bounds use the same index as the
+unfiltered page. Total events count the whole snapshot. Matches count the range
+before the exclusive cursor. Visibility includes later commits outside the
+range. More complex raw filters still read history, select sequence and event
+type before projecting details, and retain only the requested result page.
+
 Native raw pages use sequence locators in the disposable journal index. The Inspector request list uses per-chat request ordinals and the optional run and step identifiers. Opening a payload validates the exact event locator and chat revision. In the run view, typed operations in a verified `chat.committed` frame supply accepted calls, results and runtime acceptance. The accepted response text is read from its addressed CAS body when needed. The selected run uses indexed event locators for that run, including tool, input, peer and control correlations. Its counts refer to that run. Pagination binds a cursor to the chat, run and frozen source sequence. Whole-chat derived correlations and free-text filters still reconstruct the complete projection.
 
 Phase 9A exposes a host-neutral `run-causal` projection over these source events.
