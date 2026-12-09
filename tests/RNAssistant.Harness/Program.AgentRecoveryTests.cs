@@ -173,13 +173,15 @@ namespace RNAssistant.Harness
                             var waits = 0;
                             var runs = ids.Select(chat => runtime.SubmitInputAsync(workspace, new WorkspaceSubmitInputRequest {
                                 SessionId = chat, RequestId = "initial-" + chat, Message = "Wait for peers" }, settings, () => "test", frame => {
-                                    if (frame.Kind == "ToolWaiting" && Interlocked.Increment(ref waits) == 2)
-                                        Task.Run(async () => { await Task.Delay(50).ConfigureAwait(false); await runtime.CloseAsync().ConfigureAwait(false); });
+                                    if (frame.Kind == "ToolWaiting") Interlocked.Increment(ref waits);
                                 })).ToArray();
-                            AssertTrue(Task.WaitAll(runs, 6000), "both concurrent waits persist before shutdown");
+                            AssertTrue(SpinWait.SpinUntil(() => Volatile.Read(ref waits) == ids.Length || runs.Any(run => run.IsFaulted), 6000),
+                                "both concurrent waits persist before shutdown");
+                            foreach (var failed in runs.Where(run => run.IsFaulted)) failed.GetAwaiter().GetResult();
+                            AssertTrue(runtime.CloseAsync().Wait(6000), "shutdown drains both waiting runs");
                             AssertTrue(runs.All(run => run.Result.Summary.Lifecycle == RunLifecycle.Waiting), "shutdown retains both waits");
                         }
-                        var store = new ChatStore(paths); var saved = ids.Select(store.Load).ToArray();
+                        var store = projects.Conversations.ConversationStore; var saved = ids.Select(store.Load).ToArray();
                         using (var runtime = new WorkspaceConversationService(paths))
                         {
                             runtime.RegisterAgentScope(workspace, settings, () => "test");

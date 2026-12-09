@@ -289,6 +289,8 @@ publication dependencies; the latter selects host metadata. Office's catalog
 provider delegates skill reads to that owner and retains its bounded continuation
 and host/runtime guards. Tools and prompts keep their existing publication owners.
 There is no second catalog store; selection is part of the existing run record.
+Concurrent chat starts serialize built-in publication under the catalog lease.
+Each caller checks the published digest while holding the lease and reuses a matching revision.
 
 The CLI supplies only enabled skill metadata to the model. It exposes bounded
 `core.find(type="skill", query?)` (up to 50 entries, explicit

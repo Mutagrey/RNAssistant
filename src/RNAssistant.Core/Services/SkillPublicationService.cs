@@ -222,7 +222,7 @@ namespace RNAssistant.Core.Services
 
         private void PublishBuiltIns()
         {
-            using (_journal.AcquireScope(ScopeId))
+            using (_journal.AcquireScope(ScopeId, waitForOwner: true))
             {
                 var state = CaptureReady().Get(ScopeId);
                 var identity = new ResourceIdentity(ResourceUri.Create("catalog", BuiltInKind));
