@@ -632,8 +632,8 @@ reads may share a batch. The next mutation is proposed after the previous result
 reaches the model. Reuse its included complete current after-state; read again only
 when the required source body is absent or invalidated.
 Unknown mutation effects remain in cumulative run health and terminal details,
-but do not stop the current run by themselves. Schema 41 and v7 require
-an explicit model action: `tool`, `done`, `blocked` or `needs_input`.
+but do not stop the current run by themselves. The v8 actions are
+`execute`, `reflection` and `finish`. A finish includes a nonblank answer, outcome and results.
 `ToolExecutionOutcome.NotDispatched` alone is not a cancellation. The runtime's
 explicit `WasCancelled` fact identifies cancelled/superseded calls; rejected
 replays and other undispatched work retain their error code and explanation in
@@ -850,7 +850,7 @@ model wait cannot pass using an old head. An unavailable refresh fails assessmen
 The workspace CLI uses the existing `AppSettings.SystemPromptRole` for its frozen
 instruction message: `--instruction-role` / `RNA_INSTRUCTION_ROLE` selects `system`
 or `developer` (default). Changing the role does not change the instruction text,
-v7 schema/parser or tool-result role. Runtime rejects other roles before starting
+v8 schema/parser or tool-result role. Runtime rejects other roles before starting
 a run. The selected role is saved in `ModelRunMetadata`; approval inherits it when
 omitted and rejects an explicit/environment mismatch before dispatch. A historical
 run whose model metadata lacks the role cannot be approved by guessing it; denial
@@ -868,7 +868,7 @@ accepted IDs. R72 switches the active response intent contract from v4 to v5 by
 adding required `final`. Full-history/context preflight rejects incompatible
 chats before preparation or confirmation; no historical migration or dual-write is
 performed. v6 replaced `final` with explicit actions; v7 removes no-call continuation.
-See the [canonical v7 contract](protocols/CONVERSATION_RESPONSE_V7.md).
+The current wire follows the [v8 contract](protocols/CONVERSATION_RESPONSE_V8.md).
 
 ### Workspace CLI modes and questions
 
@@ -3203,7 +3203,7 @@ family-specific удалением полей, JSON summaries и отдельн�
 | Append-only events + CAS | Полная история, исходные ошибки, точные bytes, повторная материализация и диагностика | Выбранная проекция; сохранённый объект сам по себе не означает, что модель его прочитала |
 | `ContextAtom`, `CompletedToolOperation`, `ResourceObservationNotice`, structured claims | Подготовка следующего запроса, независимые операция/наблюдение/интерпретация | Обязательные ограничения, незавершённая работа, нужные текущие данные и receipts |
 | Tool Result v1 | `tool_call_id`, `name`, `status`, `message`, `data`; durable `resources` | Та же корреляция, semantic metadata и domain content; runtime refs исключаются |
-| Conversation Response v7 | Собственный JSON `message + action + tool_calls`; call IDs назначает runtime | Модель выбирает действие и semantic arguments; не формирует guards/revisions |
+| Conversation Response v8 | JSON с `action`, `reason` и полями выбранного действия; call IDs назначает runtime | Модель выбирает действие и semantic arguments; не формирует guards/revisions |
 | `ToolResultPresentationDto` / activity diagnostics | Читаемое представление и техническая диагностика в UI | UI JSON не является источником model request |
 
 `current` означает соответствие frozen authority, известной runtime. Это не

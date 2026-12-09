@@ -74,19 +74,10 @@ versions are source-build identifiers, not a published update channel: the lexic
 SemVer transition from `dev` to `alpha.N` does not express an upgrade sequence.
 Published candidates/releases must advance relative to prior published versions.
 
-At adoption, the tracked value is still `16.1.0-alpha.1`, prepared on 2026-10-26
-in `4bd9fa55`, with 250 subsequent commits observed during the review. It is not a
-tagged or qualified distribution. The docs-only policy change does not bump it.
-At the next completed product change, account for the accumulated functionality
-with one minor bump to `16.2.0-dev`, unless a published-contract incompatibility
-requires an explicit major decision. Summarize the accumulated delivered scope in
-Unreleased; do not manufacture versions or tags for the intervening commits.
-
-The previous freeze was documentary: this policy, `AGENTS.md` and development rules
-allowed bumps only at a release milestone. `ValidateVersionFormat` already accepts
-other valid numeric versions. The remaining `16.1.0` restriction is in the release
-script; see its [implementation boundary](RELEASE_PROCESS.md#current-validation-boundary).
-It blocks releasing another version with that script, not development bumps.
+The previous freeze ended with the transition from `16.1.0-alpha.1` to
+`16.2.0-dev`. Subsequent changes follow the ordinary bump rules above.
+Release preparation uses the tracked numeric prefix and checks the candidate
+suffix and evidence at finalization. See the [release process](RELEASE_PROCESS.md#current-validation-boundary).
 
 ## Version fields
 

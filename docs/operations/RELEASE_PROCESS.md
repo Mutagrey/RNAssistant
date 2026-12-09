@@ -11,9 +11,7 @@ An existing integration branch may still be selected deliberately during transit
 For the selected numeric version `X.Y.Z`, the candidate sequence is
 `vX.Y.Z-alpha.1` (testable alpha), `vX.Y.Z-beta.1` (declared slices working on Windows),
 `vX.Y.Z-rc.1` (all release gates passed), then `vX.Y.Z`.
-Stages may be skipped. The release owner selects the current development prefix;
-do not downgrade it to the historical `16.1.0` target. The script still has a
-[16.1.0 implementation restriction](#current-validation-boundary).
+Stages may be skipped. Use the numeric prefix tracked in `Directory.Build.props`.
 
 Within an explicitly opened candidate cycle, fixes for that target advance the
 prerelease number (for example beta.1 → beta.2), with a new build and evidence.
@@ -45,13 +43,13 @@ certificate in `Cert:\CurrentUser\My`, and substantive user-visible notes under
 Choose the current `main` or existing `stabilization/16.1` branch explicitly;
 scripts never switch branches. The branch name does not confer a quality level.
 
-Command example for the script's existing `16.1.0` contour, not a prescribed next
-product version. Update the script restriction before preparing a newer prefix;
-do not run it merely to bump a development version:
+Example for the first release candidate of the tracked version.
 
 ```powershell
+[xml]$props = Get-Content -Raw ./Directory.Build.props
+$prefix = $props.SelectSingleNode("//RNAssistantVersionPrefix").InnerText
 ./tools/Prepare-Release.ps1 `
-  -Version 16.1.0-rc.1 `
+  -Version "$prefix-rc.1" `
   -Branch main `
   -BuildNumber 1 `
   -BuildEvidenceSignerSha256 <lowercase-certificate-der-sha256>
@@ -60,7 +58,7 @@ do not run it merely to bump a development version:
 This preparation invocation:
 
 1. checks clean tree, exact selected branch, version format and local/remote tag absence;
-2. updates only the product prefix/suffix and moves Unreleased notes into a dated
+2. verifies the tracked prefix, sets the suffix and moves Unreleased notes into a dated
    release section, retaining an empty Unreleased section.
 3. checks version/changelog and runs the full host-neutral harness;
 4. refuses concurrent HEAD/branch changes or unexpected changed files;
@@ -85,8 +83,10 @@ distributable files, then signs it without overwriting an earlier envelope:
 Review the recorded Windows results and unchanged candidate artifacts, then finalize:
 
 ```powershell
+[xml]$props = Get-Content -Raw ./Directory.Build.props
+$prefix = $props.SelectSingleNode("//RNAssistantVersionPrefix").InnerText
 ./tools/Prepare-Release.ps1 `
-  -Version 16.1.0-rc.1 `
+  -Version "$prefix-rc.1" `
   -Branch main `
   -BuildNumber 1 `
   -BuildEvidenceSignerSha256 <lowercase-certificate-der-sha256> `
@@ -126,14 +126,11 @@ Remote inspection failures fail closed, including when credentials/network are u
 
 ## Current validation boundary
 
-`tools/Prepare-Release.ps1` currently accepts only `16.1.0` with an optional
-alpha/beta/rc suffix (`ValidatePattern` on `Version`). Its branch allowlist is
-`main` / `stabilization/16.1`. The MSBuild version/release targets already accept
-other valid numeric prefixes, but the script cannot yet prepare/finalize them.
-This is a release-tooling limitation, not a restriction on changing
-`Directory.Build.props` in an ordinary product commit. The scoped follow-up and
-acceptance are in [BACKLOG](../stabilization/BACKLOG.md#release-script-version-range--2026-11-11).
-Do not lower the product version or bypass finalization gates to fit the script.
+Preparation checks the exact tracked numeric prefix before writing either file.
+Use the stable version or append `-alpha.N`, `-beta.N` or `-rc.N` with a positive
+integer and no leading zeros. MSBuild checks numeric bounds. The allowed branches
+are `main` and `stabilization/16.1`. Finalization checks the tracked suffix too.
+The tag and optional atomic push use the commit named by verified signed evidence.
 
 The PowerShell release workflow has not been executed for the current working baseline.
 This Mac has no `pwsh`; execution on the release workstation and Office/VSTO

@@ -1088,6 +1088,13 @@ namespace RNAssistant.Harness
             }
             var releaseScript = File.ReadAllText(Path.Combine(
                 FindHarnessRepositoryRoot(), "tools", "Prepare-Release.ps1"));
+            var versionPattern = Regex.Match(releaseScript, @"ValidatePattern\('([^']+)'\)").Groups[1].Value;
+            foreach (var version in new[] { "17.12.4", "17.13.0-beta.2", "18.0.0-rc.1", "16.1.0-alpha.1" })
+                AssertTrue(Regex.IsMatch(version, versionPattern, RegexOptions.IgnoreCase), "release version accepted " + version);
+            foreach (var version in new[] { "01.2.3", "1.02.3", "1.2", "1.2.3-dev", "1.2.3-RC.2", "1.2.3-rc.0", "1.2.3-rc.01", "1.2.3\n" })
+                AssertTrue(!Regex.IsMatch(version, versionPattern, RegexOptions.IgnoreCase), "invalid release version rejected " + version);
+            AssertContains(releaseScript, "Value -cne $versionPrefix", "preparation checks tracked prefix");
+            AssertContains(releaseScript, "$releaseTag, $releaseCommit,", "tag points to the qualified commit");
             AssertContains(releaseScript, "Assert-TrackedReleaseVersion",
                 "finalization checks the tracked source version, not only MSBuild overrides");
             AssertContains(releaseScript, "Assert-SignedBuildEvidence",

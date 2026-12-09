@@ -85,14 +85,14 @@ The CLI requests 4096 output tokens; `RNA_REASONING_MODE` defaults to
 `reasoning_effort`. Set `RNA_THINKING=on` only for a deliberate reasoning-mode
 comparison. `--response-mode` / `RNA_RESPONSE_MODE` explicitly selects
 `json_schema` (CLI default) or `json_object` for an endpoint that needs it;
-both use the same v7 parser and agent loop. The run saves model, Ollama digest
+both use the same v8 parser and agent loop. The run saves model, Ollama digest
 when available, context, response mode, instruction/result roles and reasoning mode;
 `rna inspect` shows that snapshot. `--instruction-role` / `RNA_INSTRUCTION_ROLE`
 selects `developer` (default) or `system` using the existing `SystemPromptRole`
 setting, with identical instruction text. Select a role that the endpoint's model
 template actually renders. `--tool-result-role` / `RNA_TOOL_RESULT_ROLE` selects
 `user` (default), `developer`, or `tool` (native accepted call/result pairs).
-This uses the existing `ToolResultRole` setting; generation still uses v7 JSON,
+This uses the existing `ToolResultRole` setting; generation still uses v8 JSON,
 with no second native tool catalog or loop. The common compiler keeps the latest
 pair and compresses older write frames only under context pressure. Source bodies
 can be omitted or marked stale independently; an omitted read cannot authorize
@@ -381,8 +381,8 @@ the adoption step from the previous freeze is in
 
 A development bump needs no release approval or Windows qualification. Annotated
 tags, distribution and qualification belong to explicit release milestones under
-[RELEASE_PROCESS.md](docs/operations/RELEASE_PROCESS.md); the script's remaining
-`16.1.0` limit is documented there. Never move or reuse a tag, or tag an ordinary
+[RELEASE_PROCESS.md](docs/operations/RELEASE_PROCESS.md). Preparation requires the
+tracked numeric prefix. Never move or reuse a tag, or tag an ordinary
 commit. Keep open platform evidence visible; version numbers do not close it.
 
 ## Visual Studio Debug

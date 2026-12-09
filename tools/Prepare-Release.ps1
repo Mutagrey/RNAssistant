@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^16\.1\.0(-(alpha|beta|rc)\.[1-9][0-9]*)?$')]
+    [ValidatePattern('\A(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(-(?-i:alpha|beta|rc)\.[1-9][0-9]*)?\z')]
     [string]$Version,
 
     [Parameter(Mandatory = $true)]
@@ -62,7 +62,7 @@ function Assert-TrackedReleaseVersion {
         @{ Name = "RNAssistantVersionSuffix"; Value = $ExpectedSuffix }
     )) {
         $matches = [regex]::Matches($propsText, "<$($entry.Name)>([^<]*)</$($entry.Name)>")
-        if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value -ne $entry.Value) {
+        if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value -cne $entry.Value) {
             throw "Tracked $($entry.Name) does not match the requested release. MSBuild overrides cannot qualify a different source version."
         }
     }
@@ -98,7 +98,7 @@ function Assert-SignedBuildEvidence {
     if (-not $valid) { throw "Build evidence signature is invalid." }
     $payload = $utf8.GetString($payloadBytes) | ConvertFrom-Json
     if ($payload.schemaVersion -ne 1 -or $payload.status -ne 'complete' -or
-        $payload.commitSha -ne $ExpectedCommit -or $payload.productVersion -ne $Version -or
+        $payload.commitSha -ne $ExpectedCommit -or $payload.productVersion -cne $Version -or
         $payload.configuration -ne 'Release' -or $payload.platform -ne 'x64' -or
         $payload.workingTreeState -ne 'clean') {
         throw "Build evidence payload does not describe this exact clean Release x64 commit/version."
@@ -122,10 +122,10 @@ try {
         Invoke-ReleaseCheck -Target "ValidateRNAssistantRelease"
         Invoke-ReleaseCheck -Target "ValidateTagDoesNotExist"
         $manifestSha256 = Assert-SignedBuildEvidence -Path $BuildEvidenceManifest -ExpectedCommit $releaseCommit
-        Invoke-Checked -Command "git" -Arguments @("tag", "-a", $releaseTag, "-m", "RNAssistant $Version; build evidence $manifestSha256")
+        Invoke-Checked -Command "git" -Arguments @("tag", "-a", $releaseTag, $releaseCommit, "-m", "RNAssistant $Version; build evidence $manifestSha256")
         if ($Push) {
             Invoke-Checked -Command "git" -Arguments @(
-                "push", "--atomic", "--no-follow-tags", "origin", "HEAD:refs/heads/$Branch",
+                "push", "--atomic", "--no-follow-tags", "origin", "${releaseCommit}:refs/heads/$Branch",
                 ("refs/tags/{0}:refs/tags/{0}" -f $releaseTag)
             )
         }
@@ -148,13 +148,13 @@ try {
     if ([regex]::IsMatch($changelogText, '(?m)^## \[' + [regex]::Escape($Version) + '\]')) {
         throw "CHANGELOG.md already contains [$Version]. Inspect the previous release attempt; no automatic retry is performed."
     }
-    foreach ($propertyName in @("RNAssistantVersionPrefix", "RNAssistantVersionSuffix")) {
-        if ([regex]::Matches($propsText, "<$propertyName>[^<]*</$propertyName>").Count -ne 1) {
-            throw "Expected exactly one $propertyName in Directory.Build.props."
-        }
+    $prefixEntries = [regex]::Matches($propsText, '<RNAssistantVersionPrefix>([^<]*)</RNAssistantVersionPrefix>')
+    if ($prefixEntries.Count -ne 1 -or $prefixEntries[0].Groups[1].Value -cne $versionPrefix) {
+        throw "Release prefix must match the tracked development prefix in Directory.Build.props."
     }
-    $propsText = [regex]::Replace($propsText, '<RNAssistantVersionPrefix>[^<]*</RNAssistantVersionPrefix>',
-        "<RNAssistantVersionPrefix>$versionPrefix</RNAssistantVersionPrefix>")
+    if ([regex]::Matches($propsText, '<RNAssistantVersionSuffix>[^<]*</RNAssistantVersionSuffix>').Count -ne 1) {
+        throw "Expected exactly one RNAssistantVersionSuffix in Directory.Build.props."
+    }
     $propsText = [regex]::Replace($propsText, '<RNAssistantVersionSuffix>[^<]*</RNAssistantVersionSuffix>',
         "<RNAssistantVersionSuffix>$versionSuffix</RNAssistantVersionSuffix>")
     $newline = [Environment]::NewLine
