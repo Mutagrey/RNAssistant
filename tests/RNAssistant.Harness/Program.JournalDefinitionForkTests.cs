@@ -68,7 +68,7 @@ namespace RNAssistant.Harness
                     new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
                 var childDerived = ForkedDefinition(child, derived); var childScope = executor.ResourceAuthority.Scope(child, false);
                 AssertEqual(0L, resources.Capture(childScope).Generation, "preparation retains copies without publishing heads");
-                AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => gateway.Read(child,
+                AssertEqual("RESOURCE_SNAPSHOT_UNPUBLISHED", RuntimeThrows<ResourceRequestException>(() => gateway.Read(child,
                     new ResourceReadRequest { Reference = childDerived, Representation = "table", MaxRows = 1 })).ErrorCode,
                     "prepared provenance is not a publication grant");
                 var before = journal.Journal.WrittenBytes;
@@ -151,7 +151,7 @@ namespace RNAssistant.Harness
                 AssertEqual(child.ResourceCopies.Count, loaded.ResourceCopies.Count, "copy provenance rebuilds from its retained CAS body");
                 AssertEqual(0L, resources.Capture(executor.ResourceAuthority.Scope(loaded, false)).Generation,
                     "persisting provenance alone does not publish heads");
-                AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => executor.ResourceGateway.Read(loaded,
+                AssertEqual("RESOURCE_SNAPSHOT_UNPUBLISHED", RuntimeThrows<ResourceRequestException>(() => executor.ResourceGateway.Read(loaded,
                     new ResourceReadRequest { Reference = loaded.Context.Notes.Single().Evidence.Resource, Representation = "text" })).ErrorCode,
                     "restart cannot promote an unconfirmed copy into usable evidence");
                 if (fault != "after_flush") return;
