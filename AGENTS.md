@@ -57,6 +57,11 @@ evidence и ADR — только когда нужны причина, точн�
 
 ## Обязательные границы
 
+- **Главный критерий выбора vendor-решений — полностью локальная работа без
+  телеметрии и внешних запросов.** Правило охватывает прямые, вложенные и
+  транзитивные зависимости, плагины, нативные библиотеки и их ресурсы.
+  При добавлении и обновлении проверяй фактическую поставку по
+  [правилам локальности](docs/development-rules.md#локальность-зависимостей).
 - `RNAssistant.Core`: models, settings, storage, LLM/model protocol и pure parsing;
   без Office/VSTO/WinForms/WebView2.
 - `RNAssistant.Office`: application orchestration, typed bridge, shared runtime,

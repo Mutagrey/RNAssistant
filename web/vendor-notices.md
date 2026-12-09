@@ -1,5 +1,10 @@
 # Web Vendor Notices
 
+Every shipped dependency, including embedded copies and workers, must run locally
+without telemetry or external requests. All runtime assets must ship locally.
+Check the actual bundle and observe attempted requests offline on a cold cache
+when adding or upgrading a component. Record any gaps in verification.
+
 Files under `web/js/vendor` and `web/css/vendor` are fixed, local browser assets
 for the main RNAssistant WebView UI and selected HTML-workspace vendors. The machine-readable authority is
 [`vendor-manifest.json`](vendor-manifest.json): it records every runtime file,

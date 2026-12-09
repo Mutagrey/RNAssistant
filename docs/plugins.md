@@ -578,7 +578,9 @@ renderer failure и нескольких панелей обязательна �
 
 ## VendorManifestV1 и отдельный допуск
 
-Поставляемый каталог `web/vendor-packages.json` генерируется без выполнения JS:
+Для всех vendor-пакетов обязательна [локальная работа без телеметрии и внешних
+запросов](development-rules.md#локальность-зависимостей), включая вложенные
+ресурсы и экспорт. Поставляемый каталог `web/vendor-packages.json` генерируется без выполнения JS:
 `node tools/generate-vendor-packages.js`. Источники — существующий vendor inventory
 и portable Data Templates vendor lock. Локальные поставки:
 `%AppData%/RNAssistant/vendors/<id>/<version>/vendor.json` и listed files.
