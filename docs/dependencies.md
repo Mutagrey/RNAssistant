@@ -7,6 +7,16 @@ file identity. Runtime network behaviour needs separate observation.
 
 NuGet packages are committed in `packages/`:
 
+The [managed notices](../vendor/managed-licenses/) ship in Native Portable,
+Desktop and Office add-in output. Sources follow the repository revisions in the
+local NuSpec files. Line endings and trailing spaces are normalized.
+
+- YamlDotNet and libyaml. [Upstream](https://github.com/aaubry/YamlDotNet/tree/748334a8fa)
+- PdfPig license and notices. [Upstream](https://github.com/UglyToad/PdfPig/tree/f131f64297)
+- SQLitePCLRaw core and providers, using the package release tag. [Upstream](https://github.com/ericsink/SQLitePCL.raw/tree/v2.1.11)
+- Microsoft.Data.Sqlite. [EF Core](https://github.com/dotnet/dotnet/tree/f7d90799ce/src/efcore)
+- Microsoft.Bcl.HashCode and System support packages share identical MIT terms in the three pinned revisions. [Maintenance packages](https://github.com/dotnet/maintenance-packages/tree/f62ca0009b)
+
 `NuGet.Config` contains only that local source. Production, harness and demo
 projects reference the checked-in DLLs by relative path. SDK projects may run
 `dotnet restore` to create local build assets, but no NuGet download or network

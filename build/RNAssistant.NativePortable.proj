@@ -65,6 +65,10 @@
     <PortableDoc Include="$(RepoRoot)wrappers\native\README.md" />
     <PortableDoc Include="$(RepoRoot)wrappers\native\Outlook2013_Setup.md" />
     <PortableDoc Include="$(RepoRoot)vendor\markdig\Markdig-LICENSE.txt" />
+    <ManagedNotice Include="YamlDotNet-LICENSE.txt;YamlDotNet-LICENSE-libyaml.txt;PdfPig-LICENSE.txt;PdfPig-NOTICES.txt;SQLitePCL.raw-LICENSE.txt;SQLitePCL.raw-NOTICE.txt;Microsoft.Data.Sqlite-LICENSE.txt;Microsoft.Bcl-and-System-LICENSE.txt" />
+    <PortableLicense Include="@(ManagedNotice->'$(RepoRoot)vendor\managed-licenses\%(Identity)')">
+      <Package>managed</Package>
+    </PortableLicense>
     <PortableLicense Include="$(RepoRoot)vendor\pdf-rendering\licenses\*.txt">
       <Package>pdf-rendering</Package>
     </PortableLicense>

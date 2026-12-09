@@ -81,7 +81,7 @@ artifacts\portable\Release\x64\
   web\
   addins\sources\
   docs\
-    licenses\                 # PDF rendering, WebView2 and Newtonsoft.Json notices
+    licenses\                 # Managed libraries, PDF rendering, WebView2 and Newtonsoft.Json notices
   logs\
 ```
 

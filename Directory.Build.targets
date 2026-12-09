@@ -119,6 +119,10 @@
       <Link>licenses\Markdig-LICENSE.txt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="$(MSBuildThisFileDirectory)vendor/managed-licenses/*.txt">
+      <Link>licenses\managed\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="$(MSBuildThisFileDirectory)packages/Microsoft.Data.Sqlite.Core.10.0.10/lib/netstandard2.0/Microsoft.Data.Sqlite.dll;$(MSBuildThisFileDirectory)packages/SQLitePCLRaw.core.2.1.11/lib/netstandard2.0/SQLitePCLRaw.core.dll;$(MSBuildThisFileDirectory)packages/SQLitePCLRaw.provider.winsqlite3.2.1.11/lib/netstandard2.0/SQLitePCLRaw.provider.winsqlite3.dll;$(MSBuildThisFileDirectory)packages/SQLitePCLRaw.provider.sqlite3.2.1.11/lib/netstandard2.0/SQLitePCLRaw.provider.sqlite3.dll;$(MSBuildThisFileDirectory)packages/Microsoft.Bcl.HashCode.6.0.0/lib/net462/Microsoft.Bcl.HashCode.dll;$(MSBuildThisFileDirectory)packages/System.Buffers.4.6.1/lib/net462/System.Buffers.dll;$(MSBuildThisFileDirectory)packages/System.Memory.4.6.3/lib/net462/System.Memory.dll;$(MSBuildThisFileDirectory)packages/System.Numerics.Vectors.4.6.1/lib/net462/System.Numerics.Vectors.dll;$(MSBuildThisFileDirectory)packages/System.Runtime.CompilerServices.Unsafe.6.1.2/lib/net462/System.Runtime.CompilerServices.Unsafe.dll">
       <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

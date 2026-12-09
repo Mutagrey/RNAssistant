@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.16-dev
+
+- В поставку добавлены лицензии и уведомления для YamlDotNet, libyaml, PdfPig, SQLitePCLRaw и вспомогательных пакетов .NET.
+
 ### 17.12.15-dev
 
 - При восстановлении чата после потери владельца запуска статус сохраняет причину «прервано». Ядро фиксирует ошибку и возможный неподтверждённый эффект.
