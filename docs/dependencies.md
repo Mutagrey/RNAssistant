@@ -74,6 +74,28 @@ bounded image thumbnails or PDF page rendering does not require restoring these
 NuGet packages. SkiaSharp is the shared raster codec; PDFtoImage/PDFium remains a
 PDF-only provider path.
 
+#### Offline review of Windows binaries, 2026-12-10
+
+The four x86/x64 PDFium and SkiaSharp DLLs match the
+[pinned SHA-256 values](../vendor/pdf-rendering/README.md). Their PE imports
+contain no direct Winsock, WinHTTP, WinINet, URLMon or DNS client dependency.
+All four delay-import tables are empty. Searches of ASCII and UTF-16 strings
+in these files and both managed PDFtoImage/SkiaSharp pairs found no named HTTP
+client, telemetry SDK or crash uploader. RNAssistant passes local bytes or
+streams to the page and thumbnail decoders.
+
+All four native DLLs resolve functions dynamically. Embedded URLs include
+metadata namespaces and certificate services. On Windows, observe DNS and
+connection attempts during first load, rendering, malformed input and shutdown,
+including certificate checks, fonts, system libraries and child processes.
+Count blocked attempts as failures. Record the process, destination and action
+on screen for both architectures. Runtime verification remains open.
+
+The x86/x64 WebView2 loaders import KERNEL32 and delay-load ADVAPI32 and OLE32.
+Both contain an `EventWrite` symbol. A symbol alone establishes neither event
+emission nor transmission. The installed browser runtime, its updater and
+Windows SQLite require separate checks on the target system.
+
 ## Native rendering bitness boundary
 
 Image thumbnails, PDF text reading and PDF page rendering are separate dependency
