@@ -1786,7 +1786,7 @@ namespace RNAssistant.Harness
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var settings = new AppSettings { AutoConfirmToolActions = true };
                 var result = executor.ExecuteManual(
-                    Command("vba.module.delete", "moduleName", "Module1"),
+                    Command("resources.delete", "target", "VBA module: Module1"),
                     tools,
                     settings,
                     false,
@@ -1801,16 +1801,32 @@ namespace RNAssistant.Harness
                 AssertEqual(1, backupStore.List("Excel", "doc").Count, "delete keeps one rollback backup");
 
                 adapter.SetVbaModule("Module2", "Sub BeforeRead()\nEnd Sub", "StdModule");
-                AssertContains(ReadVbaSource(executor, session, "Module2").Text, "BeforeRead",
-                    "optional resource read records the delete observation");
+                session.LastRun = new ChatRunRecord { RunId = "delete-run", TurnId = "delete-turn" };
+                VbaPendingExecution PrepareDelete(string id, IReadOnlyList<ResourceEvidence> evidence)
+                {
+                    var command = Command("resources.delete", "target", "VBA module: Module2");
+                    command.ToolCallId = id;
+                    command.RuntimeStepId = id;
+                    var accepted = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall
+                    {
+                        Id = id, Name = command.ToolId, Arguments = command.Arguments.ToDictionary(pair => pair.Key, pair => pair.Value)
+                    }, "Delete Module2.", "Remove the observed module.", null, ToolResultRoles.User, FixtureCallOrigin(id));
+                    accepted.RunId = session.LastRun.RunId;
+                    accepted.ResourceEvidence = evidence.ToList();
+                    session.Messages.Add(accepted);
+                    return PrepareVbaNative(executor, session, command);
+                }
+
+                var prior = executor.ResourceGateway.Evidence(session, ReadVbaSource(executor, session, "Module2"));
                 adapter.SetVbaModule("Module2", "Sub ChangedAfterRead()\nEnd Sub", "StdModule");
-                var deleteObserved = Command("vba.module.delete", "moduleName", "Module2");
-                var stale = executor.ExecuteManual(deleteObserved, tools, settings, false, false, session);
-                AssertEqual("stale_vba_module", stale.ErrorCode, "runtime uses an optional prior delete snapshot without a hash argument");
-                ReadVbaSource(executor, session, "Module2");
+                var stale = ToolRunResultFactory.Create(PrepareDelete("delete_stale", prior).Record);
+                AssertEqual("source_observation_required", stale.ErrorCode, "an accepted delete cannot use stale source");
                 AssertContains(adapter.GetVbaModuleCode("Module2"), "ChangedAfterRead", "stale delete keeps the changed module");
-                AssertTrue(executor.ExecuteManual(deleteObserved, tools, settings, false, false, session).Success,
-                    "same-tool retry deletes after the stale warning");
+                var current = executor.ResourceGateway.Evidence(session, ReadVbaSource(executor, session, "Module2"));
+                var pending = PrepareDelete("delete_current", current);
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Record.Outcome, pending.Record.Message);
+                AssertEqual(ToolExecutionOutcome.Ok, ConfirmVbaNative(pending).Outcome,
+                    "a newly accepted delete uses the current source");
                 AssertEqual(2, backupStore.List("Excel", "doc").Count, "retried delete keeps the current source backup");
 
                 adapter.SetVbaModule("Module3", "Sub SeenInFirstChat()\nEnd Sub", "StdModule");
@@ -1819,7 +1835,7 @@ namespace RNAssistant.Harness
                 adapter.SetVbaModule("Module3", "Sub ChangedForSecondChat()\nEnd Sub", "StdModule");
                 var secondSession = NewSession(adapter);
                 var secondChatDelete = executor.ExecuteManual(
-                    Command("vba.module.delete", "moduleName", "Module3"),
+                    Command("resources.delete", "target", "VBA module: Module3"),
                     tools,
                     settings,
                     false,

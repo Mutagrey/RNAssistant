@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Tools;
@@ -79,7 +78,7 @@ namespace RNAssistant.Harness
             {
                 adapter.SetVbaModule("Module1", "Option Explicit\nSub Test()\nDim oldValue As Long\noldValue = 1\nEnd Sub", "StdModule");
                 adapter.SetVbaModule("ThisWorkbook", "Private Sub Workbook_Open()\nEnd Sub", "DocumentModule");
-                var tools = OfficeToolCatalog.ForHost(adapter.HostName).ToList();
+                var tools = executor.GetControllerTools().ToList();
                 var settings = new AppSettings { AutoConfirmToolActions = true };
 
                 var session = NewSession(adapter);
@@ -99,19 +98,15 @@ namespace RNAssistant.Harness
                 var limitedSearch = SearchVbaSource(executor, session, "Sub", 1);
                 AssertEqual(1, limitedSearch.Matches.Count, "VBA resource search obeys its result bound");
 
-                var patch = new JArray(new JObject
-                {
-                    ["find"] = "Dim oldValue As Long\noldValue = 1",
-                    ["text"] = "Dim newValue As Long\nnewValue = 1"
-                });
-                var patched = executor.ExecuteManual(Command("vba.module.patch", "moduleName", "Module1", "patch", patch), tools, settings, false, false);
+                var patch = VbaPatchCommand("Module1", Edit("Dim oldValue As Long\noldValue = 1", "Dim newValue As Long\nnewValue = 1"));
+                var patched = executor.ExecuteManual(patch, tools, settings, false, false, session);
                 AssertTrue(patched.Success, "VBA exact patch succeeds after resource discovery");
                 AssertContains(adapter.GetVbaModuleCode("Module1"), "newValue", "VBA exact patch updates discovered source");
 
-                var blockedDelete = executor.ExecuteManual(Command("vba.module.delete", "moduleName", "ThisWorkbook"), tools, settings, false, false);
+                var blockedDelete = executor.ExecuteManual(Command("resources.delete", "target", "VBA module: ThisWorkbook"), tools, settings, false, false, session);
                 AssertEqual("vba_component_type_read_only", blockedDelete.ErrorCode, "document module delete blocked");
 
-                var deleted = executor.ExecuteManual(Command("vba.module.delete", "moduleName", "Module1"), tools, settings, false, false);
+                var deleted = executor.ExecuteManual(Command("resources.delete", "target", "VBA module: Module1"), tools, settings, false, false, session);
                 AssertTrue(deleted.Success, "standard module delete succeeds");
             });
         }
