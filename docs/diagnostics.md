@@ -176,6 +176,10 @@ Windows x64 / Office x64 / WebView2 остаются открытыми. На Wi
 
 ## Selected Inspector and retained evidence — 2026-11-13
 
+Счётчик контекста закрепляет чат. Оценка следующего запроса читается при раскрытии
+и относится к его черновику. Только явный выбор запуска открывает сохранённые
+данные. При закрытии исходного чата прогноз становится недоступен.
+
 Inspector, Diagnostics and request preview resolve one explicit InspectionContext at
 the existing Diagnostics navigation/query owner. ConversationPanel supplies the exact
 Office chat/document or Workspace/session snapshot and draft. There is no fallback

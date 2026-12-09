@@ -414,8 +414,8 @@
   }
 
   function renderActivity(body) {
-    var current = source(), run = current.run;
-    if (pinned && run.runId !== pinned.runId) run = current.messages.filter(function (message) {
+    var current = source(), run = current.run, retained = current.mode === "retained";
+    if (retained && run.runId !== pinned.runId) run = current.messages.filter(function (message) {
       return messageRunId(message) === pinned.runId;
     }).map(messageRunViewState).filter(function (snapshot) { return snapshot && snapshot.runId === pinned.runId; }).pop() || { runId: pinned.runId, lifecycle: 'unavailable' };
     var lifecycle = run.lifecycle || 'idle', labels = { idle: 'Нет выполнения', running: 'Выполняется', completed: 'Завершён', failed: 'Ошибка',
@@ -429,7 +429,7 @@
     action(body, route.stepId ? 'Запрос выбранного шага' : 'Запросы запуска', 'braces', function () { RNAssistantModelContext.open(route); });
     if (pinned && pinned.stepId) paragraph(body, 'Шаг: ' + pinned.stepId + '. Сохранённый запрос открывается отдельно.');
     // Only bounded navigation from already loaded facts. Details stay with the existing journal.
-    if (!pinned && typeof collectVisibleAgentTimelineItems === 'function') {
+    if (!retained && typeof collectVisibleAgentTimelineItems === 'function') {
       var items = current.messages.map(function (message, index) { return { message: message, index: index, activity: messageActivity(message) }; })
         .filter(function (item) { return item.activity && messageRunId(item.message) === run.runId; });
       current.live.forEach(function (activity) { if (activityValue(activity, 'RunId', 'runId', '') === run.runId) items.push({ activity: activity }); });
@@ -452,8 +452,10 @@
     }
     document.getElementById("chatInspectorViewTitle").textContent = titles[view];
     var scope = document.getElementById('chatInspectorScope');
-    scope.textContent = [current.document, current.label, pinned && ('Запуск ' + pinned.runId), pinned && pinned.stepId && ('Шаг ' + pinned.stepId)].filter(Boolean).join(' · ') || 'Чат не выбран';
-    document.getElementById('chatInspectorScopeMode').textContent = pinned ? 'Закреплённый запуск · сохранённые данные' : 'Выбранный чат · текущее состояние';
+    var retained = current.mode === "retained";
+    scope.textContent = [current.document, current.label, retained && ('Запуск ' + pinned.runId), pinned && pinned.stepId && ('Шаг ' + pinned.stepId)].filter(Boolean).join(' · ') || 'Чат не выбран';
+    document.getElementById('chatInspectorScopeMode').textContent = retained ? 'Закреплённый запуск · сохранённые данные' :
+      pinned ? 'Закреплённый чат · текущее состояние' : 'Выбранный чат · текущее состояние';
     document.getElementById('chatInspectorFollow').hidden = !pinned;
     var summary = document.querySelector("#chatInspectorSwitcher summary");
     var currentIcon = summary.querySelector("[data-inspector-icon]");
@@ -470,8 +472,8 @@
       expanded: Array.from(body.querySelectorAll("details[open][data-inspector-key]")).map(function (item) { return item.dataset.inspectorKey; }), scroll: body.scrollTop
     };
     body.replaceChildren();
-    if (!current.available && !pinned) paragraph(body, current.reason || 'Выбранный чат недоступен.');
-    else if (pinned && view !== 'activity') {
+    if (!current.available && !retained) paragraph(body, current.reason || 'Выбранный чат недоступен.');
+    else if (retained && view !== 'activity') {
       paragraph(body, 'Состав, возможности и расход выбранного запуска доступны в его сохранённом запросе.');
       action(body, 'Открыть сохранённый запрос', 'braces', function () { RNAssistantModelContext.open(Object.assign(target(), { runId: pinned.runId, stepId: pinned.stepId || '' })); });
     } else ({ context: renderContext, abilities: renderAbilities, usage: renderUsage, activity: renderActivity })[view](body);

@@ -69,7 +69,7 @@ const { chromium } = require("playwright");
         }
         if (type === "getChatTrajectory") return Promise.resolve({ chatId: payload.chatId, workspaceId: payload.workspaceId, view: "run-causal", rows: [
           { id: "request-row", kind: "model.request.prepared", runId: "preview-run", stepId: "preview-step", modelAttemptId: "attempt", title: "Запрос модели", status: "prepared", firstSequence: 1, lastSequence: 1, sourceEventIds: ["q1"], sourceEventSeqs: [1], dataJson: "{}" },
-          { id: "reject-row", kind: "model.attempt.rejected", runId: "preview-run", stepId: "preview-step", modelAttemptId: "attempt", title: rejection, status: "rejected", firstSequence: 2, lastSequence: 2, sourceEventIds: ["reject"], sourceEventSeqs: [2], dataJson: "{}" },
+          { id: "reject-row", kind: "model.attempt.rejected", runId: "preview-run", stepId: "preview-step", modelAttemptId: "attempt", title: rejection, status: "rejected", firstSequence: 2, lastSequence: 2, sourceEventIds: ["reject"], sourceEventSeqs: [2], dataJson: JSON.stringify({ payload: { eventId: "reject" } }) },
           { id: "retry-row", kind: "model.request.prepared", runId: "preview-run", stepId: "preview-step", modelAttemptId: "retry-attempt", title: "Повторный запрос", status: "prepared", firstSequence: 4, lastSequence: 4, sourceEventIds: ["q2"], sourceEventSeqs: [4], dataJson: "{}",
             requestCause: { Kind: "FormatRepair", SourceModelAttemptId: "attempt", Feedback: rejection } }
         ], hasMore: false, totalRows: 3, totalMatches: 3 });
@@ -86,6 +86,8 @@ const { chromium } = require("playwright");
     const contextMeter = page.getByRole("button", { name: /^Контекстное окно/ });
     await contextMeter.focus(); await page.keyboard.press("Enter");
     assert.equal(await page.locator("#chatInspectorViewTitle").textContent(), "Токены и прогноз");
+    assert.equal(await page.locator("#chatInspectorScopeMode").textContent(), "Закреплённый чат · текущее состояние");
+    assert.doesNotMatch(await page.locator("#chatInspectorScope").textContent(), /undefined/);
     assert.equal(await page.evaluate(() => diagnosticCalls.filter(call => call.type === "inspectPromptContext").length), 0, "estimate stays lazy");
     await page.locator('[data-inspector-key="estimate"] > summary').click();
     await page.getByText(/Окно:.*резерв ответа/).waitFor();
@@ -125,8 +127,9 @@ const { chromium } = require("playwright");
     await page.waitForFunction(() => state.activeChatId === 'preview-chat' && !state.chatNavigationPending);
     assert.equal(await page.evaluate(() => RNAssistantDockWorkspace.isVisible('conversation')), true, 'source link opens the exact chat');
     const anotherChat = page.locator('#chatSessionList [data-tree-key="chat:preview-summary"]');
+    if (!await anotherChat.isVisible()) await page.locator('.rail-button[data-tab="chat"]').click();
     await anotherChat.hover();
-    await anotherChat.getByRole('button', { name: 'Действия чата «Сводка по регионам»', exact: true }).click();
+    await anotherChat.getByRole('button', { name: 'Другие действия чата «Сводка по регионам»', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Диагностика чата', exact: true }).click();
     await page.waitForFunction(() => !document.getElementById('refreshTrajectoryButton').disabled);
     assert.match(await page.locator('#diagnosticsScope').textContent(), /Сводка по регионам/);

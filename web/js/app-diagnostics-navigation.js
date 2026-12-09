@@ -12,7 +12,8 @@
   function context(target) {
     var panels = window.RNAssistantConversationPanel, component = panels && (target ? panels.find({ source: target.owner === 'office' ? 'office' : 'workspace',
       workspaceId: target.workspaceId, sessionId: target.chatId || target.sessionId }) : panels.selected());
-    var missing = Object.assign({ owner: 'office', available: false, messages: [], run: {}, live: [], snapshot: {}, draft: {}, reason: 'Выберите открытый чат.' }, target || {});
+    var mode = target && target.runId ? 'retained' : 'live';
+    var missing = Object.assign({ owner: 'office', available: false, messages: [], run: {}, live: [], snapshot: {}, draft: {}, reason: 'Выберите открытый чат.' }, target || {}, { mode: mode });
     if (!component || !component.isCurrent() || !component.target.sessionId) return missing;
     var address = component.target, data = component.snapshot(), office = address.source === 'office';
     if (office ? data.activeChatId !== address.sessionId : value(data, 'sessionId') !== address.sessionId || value(value(data, 'project'), 'workspaceId') !== address.workspaceId)
@@ -28,7 +29,7 @@
       label: value(chat, 'title') || address.sessionId, document: office ? value(chat, 'documentTitle') || 'Документ чата' : value(project, 'name') || address.workspaceId,
       pluginId: value(project, 'pluginId'), runId: run.runId, run: run, messages: data.messages || [], live: office && data.liveRun && data.liveRun.activities || [],
       draft: component.draft() || {}, readOnly: office ? !!data.chatReadOnly : RNAssistantWorkspaceChat.readOnly(data),
-      mode: target && target.runId ? 'retained' : 'live', requestedRunId: target && target.runId || '', stepId: target && target.stepId || '', requestEventId: target && target.requestEventId || '' });
+      mode: mode, requestedRunId: target && target.runId || '', stepId: target && target.stepId || '', requestEventId: target && target.requestEventId || '' });
   }
   function source() { return context(); }
   function key(target) { return JSON.stringify([target.owner, target.workspaceId || null, target.chatId || target.sessionId || null]); }
