@@ -6,13 +6,19 @@ namespace RNAssistant.Office.Services
 {
     public static class DocumentOpenService
     {
-        public static void Open(string path)
+        internal static bool RequiresShell(string path, string documentHost, string currentHost)
         {
-            if (!IsAvailable(path))
-            {
-                throw new InvalidOperationException("Путь к документу недоступен. Откройте файл вручную.");
-            }
+            if (IsWebAddress(path)) return true;
+            var host = LocalDocumentHost(path);
+            if (host == null || !string.Equals(host, documentHost, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Путь или формат документа не соответствует чату. Откройте файл вручную.");
+            return !string.Equals(host, currentHost, StringComparison.OrdinalIgnoreCase);
+        }
 
+        internal static void OpenConfirmed(string path, string confirmedPath)
+        {
+            if (!IsAvailable(path) || !string.Equals(path, confirmedPath, StringComparison.Ordinal))
+                throw new InvalidOperationException("Адрес изменился или недоступен. Повторите открытие документа.");
             OpenWithShell(path, "Не удалось открыть документ. Откройте файл вручную.");
         }
 
@@ -52,20 +58,38 @@ namespace RNAssistant.Office.Services
 
         public static bool IsAvailable(string path)
         {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                return false;
-            }
+            return IsWebAddress(path) || LocalDocumentHost(path) != null;
+        }
 
+        private static bool IsWebAddress(string path)
+        {
             Uri uri;
-            if (Uri.TryCreate(path, UriKind.Absolute, out uri) &&
-                (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
-            }
+            return SafeDisplayPath(path) && Uri.TryCreate(path, UriKind.Absolute, out uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+                uri.UserInfo.Length == 0 && path.IndexOf('"') < 0 && path.IndexOf('\\') < 0;
+        }
 
-            return File.Exists(path);
+        private static bool SafeDisplayPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path != path.Trim()) return false;
+            foreach (var ch in path)
+                if (char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format)
+                    return false;
+            return true;
+        }
+
+        private static string LocalDocumentHost(string path)
+        {
+            if (!SafeDisplayPath(path) || path.Length < 3 || !Uri.TryCreate(path, UriKind.Absolute, out var uri) ||
+                !uri.IsFile || uri.IsUnc || !Path.IsPathRooted(path) || path.IndexOf(':', 2) >= 0 ||
+                Path.DirectorySeparatorChar == '\\' && path[1] != ':' || !File.Exists(path)) return null;
+            switch (Path.GetExtension(path).ToLowerInvariant())
+            {
+                case ".xls": case ".xlsx": case ".xlsm": case ".xlsb": return "Excel";
+                case ".doc": case ".docx": case ".docm": return "Word";
+                case ".ppt": case ".pptx": case ".pptm": return "PowerPoint";
+                default: return null;
+            }
         }
 
         public static bool SamePath(string left, string right)

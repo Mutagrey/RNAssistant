@@ -159,25 +159,28 @@ namespace RNAssistant.OfficeHosts
                 return false;
             }
 
+            Excel.Workbook workbook;
+            var security = _application.AutomationSecurity;
             try
             {
-                var workbook = _application.Workbooks.Open(path);
-                if (workbook == null)
-                {
-                    return false;
-                }
-                workbook.Activate();
-                if (workbook.Windows != null && workbook.Windows.Count > 0)
-                {
-                    workbook.Windows[1].Activate();
-                }
-                NativeWindowInfo.BringToForeground(NativeWindowInfo.ReadLongMemberPath(_application, "Hwnd"));
-                return true;
+                _application.AutomationSecurity = Microsoft.Office.Core.MsoAutomationSecurity.msoAutomationSecurityForceDisable;
+                workbook = _application.Workbooks.Open(path, UpdateLinks: 0);
             }
-            catch
+            finally
+            {
+                _application.AutomationSecurity = security;
+            }
+            if (workbook == null)
             {
                 return false;
             }
+            workbook.Activate();
+            if (workbook.Windows != null && workbook.Windows.Count > 0)
+            {
+                workbook.Windows[1].Activate();
+            }
+            NativeWindowInfo.BringToForeground(NativeWindowInfo.ReadLongMemberPath(_application, "Hwnd"));
+            return true;
         }
 
         private string KeyForWorkbook(Excel.Workbook workbook)

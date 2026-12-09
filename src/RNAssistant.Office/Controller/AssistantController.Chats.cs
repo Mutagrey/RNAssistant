@@ -565,13 +565,15 @@ namespace RNAssistant.Office
             return new ChatCatalogChangesDto { RemovedTransientChatIds = new[] { replacedDraftId } };
         }
 
-        public OpenDocumentResponse OpenDocument(string chatId)
+        public OpenDocumentResponse OpenDocument(string chatId, string confirmedPath = null)
         {
             var session = LoadSession(chatId);
             var catalog = _adapter as IOfficeDocumentCatalog;
             var sameHost = string.Equals(session.Host, _adapter.HostName, StringComparison.OrdinalIgnoreCase);
             var path = _chatSessions.GetDocumentPath(session);
-            if (sameHost && catalog != null && TryActivateDocument(catalog, session.DocumentKey, path))
+            if (confirmedPath != null && !string.Equals(confirmedPath, path, StringComparison.Ordinal))
+                throw new InvalidOperationException("Адрес документа изменился. Повторите открытие.");
+            if (sameHost && catalog != null && catalog.ActivateDocument(session.DocumentKey))
             {
                 session = LoadSession(session.Id);
                 return new OpenDocumentResponse { Path = path, Launched = false, State = ChatState(session) };
@@ -581,13 +583,24 @@ namespace RNAssistant.Office
                 return new OpenDocumentResponse { Path = path, Launched = false, State = ChatState(session) };
             }
 
-            if (sameHost && catalog != null && catalog.OpenDocument(path))
+            if (DocumentOpenService.RequiresShell(path, session.Host, _adapter.HostName))
             {
-                session = LoadSession(session.Id);
-                return new OpenDocumentResponse { Path = path, Launched = true, State = ChatState(session) };
+                if (confirmedPath == null) return new OpenDocumentResponse { Path = path, RequiresConfirmation = true };
+                DocumentOpenService.OpenConfirmed(path, confirmedPath);
+                return new OpenDocumentResponse { Path = path, DispatchedToShell = true };
             }
-            DocumentOpenService.Open(path);
-            return new OpenDocumentResponse { Path = path, Launched = true };
+            if (catalog == null || string.IsNullOrWhiteSpace(session.DocumentKey))
+                throw new InvalidOperationException("Откройте документ вручную в Office.");
+            if (catalog.ListOpenDocuments().Any(document => DocumentOpenService.SamePath(document?.Path, path)))
+                throw new InvalidOperationException("По этому пути уже открыт документ. Проверьте его привязку к чату.");
+            if (!catalog.OpenDocument(path))
+                throw new InvalidOperationException("Office не смог открыть документ. Проверьте файл вручную.");
+            var matches = catalog.ListOpenDocuments().Count(document => document != null &&
+                string.Equals(document.DocumentKey, session.DocumentKey, StringComparison.OrdinalIgnoreCase) &&
+                DocumentOpenService.SamePath(document.Path, path));
+            if (matches != 1)
+                throw new InvalidOperationException("Office открыл файл, но его привязку к чату подтвердить не удалось.");
+            return new OpenDocumentResponse { Path = path, Launched = true, State = ChatState(LoadSession(session.Id)) };
         }
 
         internal OpenFolderResponse OpenFolder(OpenFolderPayload target)
@@ -606,20 +619,6 @@ namespace RNAssistant.Office
                 DocumentOpenService.OpenContainingFolder(path);
             }
             return new OpenFolderResponse { Dispatched = true };
-        }
-
-        private bool TryActivateDocument(IOfficeDocumentCatalog catalog, string documentKey, string path)
-        {
-            if (catalog.ActivateDocument(documentKey))
-            {
-                return true;
-            }
-
-            var match = ListOpenDocuments().FirstOrDefault(document =>
-                document != null &&
-                string.Equals(document.Host, _adapter.HostName, StringComparison.OrdinalIgnoreCase) &&
-                DocumentOpenService.SamePath(document.Path, path));
-            return match != null && catalog.ActivateDocument(match.DocumentKey);
         }
 
         public ChatStateResponse RenameChat(string chatId, string title)

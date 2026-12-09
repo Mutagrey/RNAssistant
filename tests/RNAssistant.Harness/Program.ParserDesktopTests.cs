@@ -715,6 +715,21 @@ namespace RNAssistant.Harness
             AssertTrue(DocumentOpenService.IsAvailable("https://example.sharepoint.com/Documents/Book.xlsx"), "https document path");
             AssertTrue(DocumentOpenService.IsAvailable("http://example.test/Book.xlsx"), "http document path");
             AssertTrue(!DocumentOpenService.IsAvailable(string.Empty), "empty document path");
+            AssertTrue(DocumentOpenService.RequiresShell("https://example.test/Book.xlsx", "Excel", "Excel"), "web always requires confirmation");
+            foreach (var invalid in new[] { "file:///tmp/a.xlsx", "javascript:alert(1)", "https://user:pass@example.test/",
+                "https://example.test/\nother", "https://example.test/\u202etxt" })
+                AssertTrue(!DocumentOpenService.IsAvailable(invalid), "unsafe or misleading target");
+            WithTempPaths(paths => {
+                var book = Path.Combine(paths.Root, "Test.xlsm");
+                var executable = book + ".exe";
+                File.WriteAllText(book, "");
+                File.WriteAllText(executable, "");
+                AssertTrue(!DocumentOpenService.RequiresShell(book, "Excel", "Excel"), "local workbook belongs to Excel");
+                AssertTrue(DocumentOpenService.RequiresShell(book, "Excel", "Word"), "other host requires confirmation");
+                RuntimeThrows<InvalidOperationException>(() => DocumentOpenService.RequiresShell(book, "Word", "Excel"));
+                RuntimeThrows<InvalidOperationException>(() => DocumentOpenService.RequiresShell(executable, "Excel", "Word"));
+                RuntimeThrows<InvalidOperationException>(() => DocumentOpenService.OpenConfirmed(book, book + ".old"));
+            });
             AssertTrue(DocumentOpenService.SamePath("C:\\Docs\\Book.xlsx", "c:/docs/book.xlsx"),
                 "Windows paths compare case-insensitively");
             AssertTrue(DocumentOpenService.SamePath(

@@ -208,7 +208,13 @@ async function openActiveDocument(chatIdValue) {
       return;
     }
     var result = await navigateChat("openDocument", { chatId: targetChatId });
-    log(result && result.launched ? "Документ открыт." : "Документ уже активен.");
+    if (result && result.requiresConfirmation) {
+      if (!result.path || !window.confirm("Открыть через системное приложение? Оно само управляет макросами и внешними ссылками.\n\n" + result.path)) return;
+      result = await navigateChat("openDocument", { chatId: targetChatId, confirmedPath: result.path });
+    }
+    if (result && result.dispatchedToShell) log("Запрос на открытие передан системному приложению.");
+    else if (result && result.state) log(result.launched ? "Документ открыт." : "Документ уже активен.");
+    else throw new Error("Не удалось подтвердить открытие документа.");
   } catch (error) {
     log(error.detail || error.message, "error");
     window.alert(error.message || "Не удалось открыть документ.");

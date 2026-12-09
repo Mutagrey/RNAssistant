@@ -122,21 +122,34 @@ namespace RNAssistant.OfficeHosts
                 return false;
             }
 
+            Word.Document document;
+            var options = _application.Options;
+            var updateLinks = options.UpdateLinksAtOpen;
             try
             {
-                var document = _application.Documents.Open(path);
-                if (document == null)
+                options.UpdateLinksAtOpen = false;
+                var security = _application.AutomationSecurity;
+                try
                 {
-                    return false;
+                    _application.AutomationSecurity = Microsoft.Office.Core.MsoAutomationSecurity.msoAutomationSecurityForceDisable;
+                    document = _application.Documents.Open(path);
                 }
-                document.Activate();
-                NativeWindowInfo.BringToForeground(NativeWindowInfo.ReadLongMemberPath(_application, "ActiveWindow", "Hwnd"));
-                return true;
+                finally
+                {
+                    _application.AutomationSecurity = security;
+                }
             }
-            catch
+            finally
+            {
+                options.UpdateLinksAtOpen = updateLinks;
+            }
+            if (document == null)
             {
                 return false;
             }
+            document.Activate();
+            NativeWindowInfo.BringToForeground(NativeWindowInfo.ReadLongMemberPath(_application, "ActiveWindow", "Hwnd"));
+            return true;
         }
 
         private string KeyForDocument(Word.Document document)

@@ -611,8 +611,20 @@ namespace RNAssistant.Office.Contracts
         public string Prompt { get; set; }
     }
 
+    public sealed class OpenDocumentPayload : ChatPayload
+    {
+        [JsonProperty("confirmedPath")]
+        public string ConfirmedPath { get; set; }
+    }
+
     public sealed class OpenDocumentResponse
     {
+        [JsonProperty("requiresConfirmation")]
+        public bool RequiresConfirmation { get; set; }
+
+        [JsonProperty("dispatchedToShell")]
+        public bool DispatchedToShell { get; set; }
+
         [JsonProperty("path")]
         public string Path { get; set; }
 

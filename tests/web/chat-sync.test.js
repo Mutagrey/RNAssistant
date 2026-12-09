@@ -13,6 +13,7 @@ function createSyncContext() {
   const fullStates = [];
   const context = vm.createContext({ console });
   context.window = context;
+  context.RNAssistantDockWorkspace = { chatNavigationPlacement: () => undefined };
   for (const file of ["app-conversation-state.js", "app-chat-state.js"])
     vm.runInContext(fs.readFileSync(path.join(root, "web/js", file), "utf8"), context);
   context.RNAssistantChatDrafts = { hydrate: async () => {}, hydrationFailed: error => { throw error; } };
@@ -273,6 +274,7 @@ function createSyncContext() {
     const applied = [];
     const chatContext = vm.createContext({ console });
     chatContext.window = chatContext;
+    chatContext.RNAssistantConversationPanel = { newPlacement: () => undefined };
     chatContext.state = {
       bridgeUnavailable: false, officeHostChatAvailable: true,
       officeHostChatPending: false, chatNavigationVersion: 0, chatSyncPromise: null
@@ -389,6 +391,7 @@ function createSyncContext() {
     let releaseSync;
     context.state.chatSyncPromise = new Promise(resolve => { releaseSync = resolve; });
     context.setControlBusy = () => {};
+    context.RNAssistantConversationPanel = { newPlacement: () => undefined };
     context.clearSendError = () => {};
     context.log = () => {};
     context.send = async (type, payload) => {
@@ -457,6 +460,30 @@ function createSyncContext() {
     assert.equal(posted[0].type, "focusState");
     assert.equal(posted[0].payload.wantsKeyboard, true);
     console.log("PASS focus state: selection report is debounced without reading selected text");
+  }
+
+  {
+    const calls = [], messages = [];
+    const address = "https://example.test/Book.xlsx";
+    const view = vm.createContext({
+      state: { chats: [] }, setControlBusy() {}, log: message => messages.push(message),
+      confirm(message) { assert.ok(message.includes(address)); return false; },
+      alert(message) { throw new Error(message); }
+    });
+    view.window = view;
+    vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-chat-session.js"), "utf8"), view);
+    view.navigateChat = async (type, payload) => {
+      assert.equal(type, "openDocument");
+      calls.push({ ...payload });
+      return payload.confirmedPath ? { dispatchedToShell: true } : { requiresConfirmation: true, path: address };
+    };
+    await view.openActiveDocument("chat-a");
+    assert.deepEqual(calls, [{ chatId: "chat-a" }]);
+    assert.deepEqual(messages, []);
+    view.confirm = () => true;
+    await view.openActiveDocument("chat-a");
+    assert.deepEqual(calls.slice(1), [{ chatId: "chat-a" }, { chatId: "chat-a", confirmedPath: address }]);
+    assert.match(messages[0], /передан системному приложению/);
   }
 
   const index = fs.readFileSync(path.join(root, "web/index.html"), "utf8");

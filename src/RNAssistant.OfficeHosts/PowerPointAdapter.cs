@@ -125,17 +125,23 @@ namespace RNAssistant.OfficeHosts
         public bool OpenDocument(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
+            PowerPoint.Presentation presentation;
+            var security = _application.AutomationSecurity;
             try
             {
-                var presentation = _application.Presentations.Open(path);
-                if (presentation == null) return false;
-                if (presentation.Windows != null && presentation.Windows.Count > 0)
-                    presentation.Windows[1].Activate();
-                NativeWindowInfo.BringToForeground(
-                    NativeWindowInfo.TryReadPowerPointHandle(_application));
-                return true;
+                _application.AutomationSecurity = Microsoft.Office.Core.MsoAutomationSecurity.msoAutomationSecurityForceDisable;
+                presentation = _application.Presentations.Open(path);
             }
-            catch { return false; }
+            finally
+            {
+                _application.AutomationSecurity = security;
+            }
+            if (presentation == null) return false;
+            if (presentation.Windows != null && presentation.Windows.Count > 0)
+                presentation.Windows[1].Activate();
+            NativeWindowInfo.BringToForeground(
+                NativeWindowInfo.TryReadPowerPointHandle(_application));
+            return true;
         }
 
         public IEnumerable<SkillDefinition> GetBuiltInSkills()

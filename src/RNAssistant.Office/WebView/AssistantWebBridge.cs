@@ -492,8 +492,9 @@ namespace RNAssistant.Office.WebView
                         }
                         break;
                     case BridgeOperationId.OpenDocument:
+                        var openRequest = Payload<OpenDocumentPayload>(payload);
                         responsePayload = await RunBridgeWorkAsync(
-                            () => _controller.OpenDocument(Payload<ChatPayload>(payload).ChatId), cancellationToken).ConfigureAwait(false);
+                            () => _controller.OpenDocument(openRequest.ChatId, openRequest.ConfirmedPath), cancellationToken).ConfigureAwait(false);
                         break;
                     case BridgeOperationId.OpenFolder:
                         var folderRequest = Payload<OpenFolderPayload>(payload);

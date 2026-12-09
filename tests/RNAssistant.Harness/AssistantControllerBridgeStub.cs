@@ -257,7 +257,7 @@ namespace RNAssistant.Office
         {
             return CurrentDocumentChatSelection == null ? null : CurrentDocumentChatSelection(chatId);
         }
-        public OpenDocumentResponse OpenDocument(string chatId) { NavigationWork?.Invoke(); return new OpenDocumentResponse { Path = string.Empty, Launched = false }; }
+        public OpenDocumentResponse OpenDocument(string chatId, string confirmedPath) { NavigationWork?.Invoke(); return new OpenDocumentResponse { Path = string.Empty, Launched = false }; }
         internal OpenFolderResponse OpenFolder(OpenFolderPayload target)
         {
             NavigationWork?.Invoke();
