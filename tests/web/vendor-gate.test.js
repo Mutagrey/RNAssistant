@@ -65,6 +65,12 @@ for (const item of manifest.files) {
   assert.equal(sha256(absolute), item.sha256, "runtime hash " + item.path);
   entries.set(item.path, item);
 }
+const mermaidBundle = fs.readFileSync(path.join(web, "js/vendor/mermaid.min.js"));
+assert.ok(mermaidBundle.includes(fs.readFileSync(path.join(web, "js/vendor/purify.min.js"))),
+  "refresh Mermaid's private sanitizer when updating DOMPurify");
+for (const license of packages.get("dompurify").licenseFiles)
+  assert.ok(packages.get("mermaid").licenseFiles.some(file => file.sha256 === license.sha256),
+    "standalone Mermaid packages must carry the sanitizer license");
 const feather = packages.get("feather-icons");
 assert.equal(feather.sourceOnly, true);
 assert.equal(manifest.files.some(item => item.package === feather.id), false, "source-only icons must not add a runtime package");

@@ -35,6 +35,14 @@ ${scripts.map(file=>`<script src="/js/${file}"></script>`).join('')}
   assert.equal(await page.locator('.chat-visual iframe').getAttribute('sandbox'),'');
   await page.getByRole('button',{name:'Копировать',exact:true}).click({timeout:2000});
   assert.match(await page.evaluate(()=>copied),/flowchart LR/);
+  await page.route('https://example.invalid/diagram', route=>route.abort());
+  await show('```mermaid\nflowchart LR\n A@{ img: "https://example.invalid/diagram" }\n```');
+  await page.waitForFunction(()=>document.querySelector('.chat-visual-status').textContent.includes('отключена для локальной схемы'));
+  assert.equal(await page.locator('.chat-visual pre').isVisible(),true);
+  assert.deepEqual(external,[],'diagram measurement must never request an image');
+  await show('```mermaid\nflowchart LR\n A@{ img: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" }\n```');
+  await page.waitForFunction(()=>document.querySelector('.chat-visual-status').textContent.includes('доступен исходный код'));
+  assert.equal(await page.locator('.chat-visual pre').isVisible(),true);
   await show('```mermaid\nflowchart LR\n A-->B\n```',{streaming:true});
   assert.equal(await page.locator('.chat-visual').count(),0);
   await show('```html\n<h1>Incomplete</h1>');

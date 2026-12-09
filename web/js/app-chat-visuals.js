@@ -17,7 +17,7 @@
   function loadMermaid() {
     if (!mermaidLoad) mermaidLoad = new Promise(function (resolve, reject) {
       var script = document.createElement("script");
-      script.src = "js/vendor/mermaid.min.js";
+      script.src = "js/vendor/mermaid.min.js?v=12.4.1-local.1";
       script.onload = function () { resolve(window.mermaid); };
       script.onerror = function () { script.remove(); mermaidLoad = null; reject(new Error("Mermaid не загрузился.")); };
       document.head.appendChild(script);
@@ -154,6 +154,7 @@
             htmlLabels: false, maxTextSize: 30000, maxEdges: 300, suppressErrorRendering: true, flowchart: { htmlLabels: false } });
           var result = await mermaid.render("rnaDiagram" + (++sequence), source);
           if (disposed || current !== token) return;
+          if (/<image\b/i.test(result.svg)) throw new Error("Для схем с изображениями доступен исходный код.");
           // SVG lives in an inert frame: its styles/links cannot affect the transcript.
           var svg = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ["foreignObject", "image", "a"] });
           var diagramFrame = makeFrame("Схема Mermaid", frameDocument('<div class="diagram">' + svg + "</div>"));

@@ -15,6 +15,9 @@ async function check() {
     const errors = [];
     await context.exposeBinding("reportVendorRequest", (_, kind) => unexpected.push(kind));
     await context.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", event => {
+        if (/^https?:/i.test(event.blockedURI)) void reportVendorRequest("CSP: " + event.blockedURI);
+      });
       navigator.sendBeacon = () => { void reportVendorRequest("beacon"); return false; };
       if (navigator.serviceWorker) {
         navigator.serviceWorker.register = () => {
@@ -28,7 +31,7 @@ async function check() {
       const file = url.pathname.slice(1);
       const local = url.origin === origin && !url.search && route.request().method() === "GET";
       if (local && file === "") {
-        return route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="math"></div><div id="chart"></div>' });
+        return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<!doctype html><div id="math"></div><div id="chart"></div>' });
       }
       if (local && files.has(file)) {
         return route.fulfill({ path: path.join(__dirname, "../../web", file) });
@@ -82,6 +85,23 @@ async function check() {
       return { clean, math: !!math.querySelector(".katex"), diagram: diagram.svg.includes("<svg"), chartRendered };
     });
     assert.deepEqual(result, { clean: "<b>text</b>", math: true, diagram: true, chartRendered: true });
+    // Mermaid can request dimensions while constructing the diagram, before
+    // the caller receives its SVG. Exercise the shipped standalone renderer.
+    const render = source => page.evaluate(async text => {
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true });
+      return (await mermaid.render("imageProbe", text)).svg;
+    }, source);
+    for (const source of [
+      'flowchart LR\n A@{ img: "https://external.invalid/image" }',
+      'flowchart LR\n A@{ img: "/relative-image" }',
+      'flowchart LR\n A["<img src=//external.invalid/label>"]',
+      'sequenceDiagram\n participant Alice\n properties Alice: {"icon":"https://external.invalid/icon"}\n Alice->>Bob: hi'
+    ]) await assert.rejects(render(source), /отключена для локальной схемы/);
+    const styled = await render('flowchart LR\n A["<span style=\'background-image:url(https://external.invalid/style)\'>Text</span>"] --> B');
+    assert.doesNotMatch(styled, /external\.invalid/);
+    assert.match(styled, /marker-end=/);
+    const pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    assert.ok((await render('flowchart LR\n A@{ img: "' + pixel + '", label: "local" }')).includes(pixel));
     await page.evaluate(async () => {
       const editor = CodeMirror(document.body, { value: "const n = 1", mode: "javascript" });
       hljs.highlight(editor.getValue(), { language: "javascript" });

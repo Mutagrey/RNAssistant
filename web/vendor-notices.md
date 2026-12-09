@@ -17,7 +17,7 @@ manifest or those URLs.
 |---|---:|---|---|
 | Dockview Core | 8.8.3 | MIT | [Local license](licenses/dockview-8.8.3/LICENSE) |
 | DOMPurify | 3.5.1 | MPL-2.0 OR Apache-2.0 | [`licenses/dompurify-3.5.1`](licenses/dompurify-3.5.1/) |
-| Mermaid | 12.4.1 | MIT; bundled dependency notices retained | [`licenses/mermaid-12.4.1/LICENSE`](licenses/mermaid-12.4.1/LICENSE) |
+| Mermaid | 12.4.1-local.1 | MIT, local image restrictions, embedded DOMPurify 3.5.1 | [Mermaid](licenses/mermaid-12.4.1/LICENSE), [DOMPurify](licenses/dompurify-3.5.1/Apache-2.0.txt) |
 | marked | 12.0.2 | MIT (plus bundled Markdown notice) | [`licenses/marked-12.0.2/LICENSE.md`](licenses/marked-12.0.2/LICENSE.md) |
 | highlight.js | 11.9.0 | BSD-3-Clause | [`licenses/highlight.js-11.9.0/LICENSE`](licenses/highlight.js-11.9.0/LICENSE) |
 | CodeMirror | 5.65.16 | MIT | [`licenses/codemirror-5.65.16/LICENSE`](licenses/codemirror-5.65.16/LICENSE) |

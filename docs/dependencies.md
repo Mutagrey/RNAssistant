@@ -105,7 +105,7 @@ Task pane JS/CSS is committed in `web/`:
 
 - `marked 12.0.2`
 - `DOMPurify 3.5.1`
-- `Mermaid 12.4.1` with its own embedded DOMPurify 3.4.17
+- `Mermaid 12.4.1-local.1` with private DOMPurify 3.5.1
 - `highlight.js 11.9.0`
 - `CodeMirror 5.65.16`
 - `KaTeX 0.19.1`
@@ -120,10 +120,23 @@ local fonts and rendering. It permits local GETs for the fixture and manifest
 assets. Other requests, beacons, WebSockets and service worker registrations fail
 the check. Repeat the check for each update and inspect transitive code and
 feature-specific workers separately. The Mermaid language protocol declares a `telemetry/event`
-message type. No external request was observed in the exercised paths. The
-embedded sanitizer still needs review against
-[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
+message type.
 Windows runtime background traffic and other vendor paths remain open.
+
+Upstream Mermaid requested an image while measuring a flowchart node. Its HTML
+labels could also load images and CSS backgrounds. The local edition restricts
+image loads to embedded raster data, filters resource attributes and replaces
+the embedded DOMPurify 3.4.17 affected by
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
+Chat shows the source when rendering refuses an image. Existing plugin releases
+pin exact packages. Select the new local version when updating those releases.
+
+To reproduce, extract `dist/mermaid.min.js` from the recorded npm archive and run
+`node tools/prepare-local-mermaid.js /path/to/dist/mermaid.min.js`. The script
+checks the upstream and local sanitizer hashes. Verify the output against
+`web/vendor-manifest.json`, regenerate `web/vendor-packages.json` and run
+`vendor-gate`, `vendor-offline` and `chat-visuals`. Review the patched module
+boundaries, image loaders, licenses and network attempts on every upgrade.
 
 Exact runtime files, SHA-256 hashes, package commits/integrities, transitive browser
 asset decisions and local license texts are recorded in

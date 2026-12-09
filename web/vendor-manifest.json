@@ -518,12 +518,12 @@
     {
       "id": "mermaid",
       "npmPackage": "mermaid",
-      "version": "12.4.1",
+      "version": "12.4.1-local.1",
       "license": "MIT",
       "npmTarball": "https://registry.npmjs.org/mermaid/-/mermaid-12.4.1.tgz",
       "npmIntegrity": "sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==",
       "sourceRevision": "npm-tarball-only",
-      "sourceRevisionNotes": "Exact upstream prebuilt classic bundle; embedded dependency license notices retained at its end.",
+      "sourceRevisionNotes": "Mermaid 12.4.1 with a local image policy and private DOMPurify 3.5.1. packageDependencies records upstream declarations. Rebuild with tools/prepare-local-mermaid.js.",
       "packageDependencies": {
         "d3": "^7.9.0",
         "dayjs": "^1.11.21",
@@ -553,6 +553,14 @@
         {
           "path": "licenses/mermaid-12.4.1/LICENSE",
           "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80"
+        },
+        {
+          "path": "licenses/dompurify-3.5.1/Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+          "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
         }
       ]
     },
@@ -1004,9 +1012,11 @@
     {
       "path": "js/vendor/mermaid.min.js",
       "package": "mermaid",
-      "bytes": 5757583,
-      "sha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820",
-      "provenanceUrl": "https://unpkg.com/mermaid@12.4.1/dist/mermaid.min.js"
+      "bytes": 5755705,
+      "sha256": "a157873fe3457335f18f4f8fc3e89059c18d60c00c2b0296196c819066182cd9",
+      "provenanceUrl": "https://unpkg.com/mermaid@12.4.1/dist/mermaid.min.js",
+      "upstreamSha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820",
+      "localTransform": "tools/prepare-local-mermaid.js replaces the private sanitizer and restricts diagram images before loading."
     },
     {
       "path": "js/vendor/dockview-core.min.js",

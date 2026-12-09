@@ -1157,21 +1157,31 @@
     "manifest": {
       "formatVersion": 1,
       "id": "mermaid",
-      "version": "12.4.1",
+      "version": "12.4.1-local.1",
       "description": "mermaid",
       "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.4.1.tgz",
       "license": "MIT",
       "licenses": [
-        "licenses/mermaid-12.4.1/LICENSE"
+        "licenses/mermaid-12.4.1/LICENSE",
+        "licenses/dompurify-3.5.1/Apache-2.0.txt",
+        "licenses/dompurify-3.5.1/MPL-2.0.txt"
       ],
       "files": [
         {
           "path": "mermaid.min.js",
-          "sha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820"
+          "sha256": "a157873fe3457335f18f4f8fc3e89059c18d60c00c2b0296196c819066182cd9"
         },
         {
           "path": "licenses/mermaid-12.4.1/LICENSE",
           "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80"
+        },
+        {
+          "path": "licenses/dompurify-3.5.1/Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+          "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
         }
       ],
       "entrypoints": [
@@ -1186,13 +1196,25 @@
       {
         "path": "mermaid.min.js",
         "sourcePath": "js/vendor/mermaid.min.js",
-        "sourceSha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820",
+        "sourceSha256": "a157873fe3457335f18f4f8fc3e89059c18d60c00c2b0296196c819066182cd9",
         "carrierField": null
       },
       {
         "path": "licenses/mermaid-12.4.1/LICENSE",
         "sourcePath": "licenses/mermaid-12.4.1/LICENSE",
         "sourceSha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
+        "carrierField": null
+      },
+      {
+        "path": "licenses/dompurify-3.5.1/Apache-2.0.txt",
+        "sourcePath": "licenses/dompurify-3.5.1/Apache-2.0.txt",
+        "sourceSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "carrierField": null
+      },
+      {
+        "path": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+        "sourcePath": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+        "sourceSha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
         "carrierField": null
       }
     ]
