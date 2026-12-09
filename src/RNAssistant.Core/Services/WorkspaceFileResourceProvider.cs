@@ -81,7 +81,7 @@ namespace RNAssistant.Core.Services
 
         public ResourceSearchSources SearchSources(ResourceTextSearchRequest request, CancellationToken token)
         {
-            var result = new ResourceSearchSources();
+            var result = new ResourceSearchSources { ValidateOnReturn = true };
             IEnumerable<string> targets;
             if (!string.IsNullOrEmpty(request.Target)) targets = new[] { request.Target };
             else
@@ -90,6 +90,13 @@ namespace RNAssistant.Core.Services
                 var paths = _files.FindPaths(_workspace, request.Directory, request.Recursive,
                     request.IncludeGlobs, request.ExcludeGlobs, token);
                 result.Complete = paths.Complete; result.Unavailable = paths.Unavailable; targets = paths.Paths;
+                result.MembershipCurrent = cancellation => {
+                    var current = _files.FindPaths(_workspace, request.Directory, request.Recursive,
+                        request.IncludeGlobs, request.ExcludeGlobs, cancellation);
+                    return current.Complete == paths.Complete && current.Paths.SequenceEqual(paths.Paths) &&
+                        current.Unavailable.OrderBy(item => item, StringComparer.Ordinal)
+                            .SequenceEqual(paths.Unavailable.OrderBy(item => item, StringComparer.Ordinal));
+                };
             }
             foreach (var target in targets)
             {

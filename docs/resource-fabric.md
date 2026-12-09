@@ -202,6 +202,10 @@ An uncertain clear carries its exact whole-text inspection target. Reading it
 permits further work while preserving the original Unknown. A verified change
 can invalidate the aggregate before another independently guarded call.
 
+Workspace search rechecks the observed revisions and directory membership
+before returning a page, including any skipped empty pages. Detected drift
+invalidates the continuation with `resource_search_stale`. External editors
+can still change files between checks. Writes verify their own source again.
 Reading an old revision does not refresh or republish the head; its currentness
 still comes from frozen authority.
 

@@ -51,6 +51,11 @@ namespace RNAssistant.Core.Services
                     (bool?)arguments["matchCase"] ?? false) == null;
         }
 
+        public void InvalidateTarget(string target)
+        {
+            if (_reference != null && _target == target) SourceChanged();
+        }
+
         public ResourceRequestException SourceChanged()
         {
             _reference = null;

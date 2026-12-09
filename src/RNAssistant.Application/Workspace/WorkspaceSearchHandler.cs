@@ -32,9 +32,10 @@ namespace RNAssistant.Runtime
 
         public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
         {
+            ResourceTextSearchRequest request = null;
             try
             {
-                var request = ResourceModelSearchSchema.Parse(context.Arguments);
+                request = ResourceModelSearchSchema.Parse(context.Arguments);
                 if (request.Type == "browser")
                 {
                     if (_browser == null) return Failure("browser_unavailable", "Browser is unavailable in this run.");
@@ -54,7 +55,11 @@ namespace RNAssistant.Runtime
                     "Search is incomplete; inspect reasons or continue. Absence is not established.",
                     JsonConvert.SerializeObject(page), page.ExactReferences));
             }
-            catch (ResourceRequestException ex) { return Failure(ex.ErrorCode, ex.Message); }
+            catch (ResourceRequestException ex)
+            {
+                if (ex.ErrorCode == "resource_search_stale") _observation?.InvalidateTarget(request?.Target);
+                return Failure(ex.ErrorCode, ex.Message);
+            }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
             { return Failure("resource_search_unavailable", ex.Message); }
         }

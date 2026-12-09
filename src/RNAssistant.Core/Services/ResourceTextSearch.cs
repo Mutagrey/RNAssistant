@@ -54,80 +54,84 @@ namespace RNAssistant.Core.Services
                 request.Recursive, request.IncludeGlobs, request.ExcludeGlobs, request.Query, request.Mode, request.MatchCase, request.Limit, request.Detail }); }
 
         public ResourceWithinSearchPage Search(ResourceTextSearchRequest request, ResourceSearchSources sources, CancellationToken token)
-        {
-            lock (_sync) return SearchLocked(request, sources, token);
-        }
+        { return RunSearch(request, sources, token, modelNext: false, automatic: false); }
 
-        // Model surface exposes next=true, never cursor coordinates. The handler's
-        // existing exact pins and query fingerprint still guard every continuation.
         public ResourceWithinSearchPage SearchModel(ResourceTextSearchRequest request,
             ResourceSearchSources sources, CancellationToken token)
+        { return RunSearch(request, sources, token, modelNext: true, automatic: false); }
+
+        public ResourceWithinSearchPage SearchWithAutomaticPaging(ResourceTextSearchRequest request,
+            ResourceSearchSources sources, CancellationToken token)
+        { return RunSearch(request, sources, token, modelNext: true, automatic: true); }
+
+        private ResourceWithinSearchPage RunSearch(ResourceTextSearchRequest request, ResourceSearchSources sources,
+            CancellationToken token, bool modelNext, bool automatic)
         {
             lock (_sync)
             {
-                if (request == null) return SearchLocked(request, sources, token);
-                var original = request.Continuation;
+                var original = request?.Continuation;
                 try
                 {
-                    if (request.Next)
+                    if (modelNext && request?.Next == true)
                     {
                         if (original != null || _next == null) throw Stale();
                         request.Continuation = _next;
                     }
-                    return SearchLocked(request, sources, token);
-                }
-                catch (ResourceRequestException error) when (error.ErrorCode == "resource_search_stale")
-                {
-                    if (_request == Fingerprint(request)) _next = null;
-                    throw;
-                }
-                finally { request.Continuation = original; }
-            }
-        }
-
-        // Advance only empty, normally paginated pages. Return at the first hit or any
-        // incomplete/unsafe condition. Preserve the caller's semantic request and the
-        // exact continuation guards; never rebase a changed source or hide scan gaps.
-        public ResourceWithinSearchPage SearchWithAutomaticPaging(ResourceTextSearchRequest request,
-            ResourceSearchSources sources, CancellationToken token)
-        {
-            lock (_sync)
-            {
-                if (request == null) return SearchLocked(request, sources, token);
-                var original = request.Continuation;
-                try
-                {
-                    if (request.Next)
+                    if (!automatic)
                     {
-                        if (original != null || _next == null) throw Stale();
-                        request.Continuation = _next;
+                        var validate = sources?.ValidateOnReturn == true;
+                        var single = SearchLocked(request, sources, token, validate);
+                        if (validate) ValidatePins(sources, token);
+                        return single;
                     }
                     ResourceWithinSearchPage page = null;
                     var observed = new List<ResourceRef>();
                     var seen = new HashSet<string>(StringComparer.Ordinal);
                     for (var i = 0; i < MaximumAutomaticEmptyPages; i++)
                     {
-                        page = SearchLocked(request, sources, token);
+                        page = SearchLocked(request, sources, token, deferValidation: true);
                         // Hidden intermediate pages still contribute durable exact evidence.
                         foreach (var reference in page.ExactReferences)
                             if (seen.Add(reference.Uri + "\u001f" + reference.Revision)) observed.Add(reference.Copy());
                         page.ExactReferences = new List<ResourceRef>(observed);
                         if (page.Continuation == null || !page.SourceComplete || page.Matches.Count != 0 ||
-                            page.IncompleteReasons.Any(reason => reason != "page_limit")) return page;
+                            page.IncompleteReasons.Any(reason => reason != "page_limit")) break;
                         if (i + 1 < MaximumAutomaticEmptyPages) request.Continuation = page.Continuation;
                     }
+                    ValidatePins(sources, token);
                     return page;
                 }
-                catch (ResourceRequestException error) when (error.ErrorCode == "resource_search_stale")
+                catch
                 {
-                    if (_request == Fingerprint(request)) _next = null;
+                    // A cancelled hidden page must never be resumable as a delivered result.
+                    if (request != null && _request == Fingerprint(request)) _next = null;
                     throw;
                 }
-                finally { request.Continuation = original; }
+                finally { if (request != null) request.Continuation = original; }
             }
         }
 
-        private ResourceWithinSearchPage SearchLocked(ResourceTextSearchRequest request, ResourceSearchSources sources, CancellationToken token)
+        private void ValidatePins(ResourceSearchSources sources, CancellationToken token, string resumedTarget = null)
+        {
+            try
+            {
+                foreach (var source in sources.Items)
+                {
+                    if (source.Target == resumedTarget || !_pins.TryGetValue(source.Target, out var pinned)) continue;
+                    token.ThrowIfCancellationRequested();
+                    ResourceRef reference;
+                    if (source.CurrentReference != null) reference = source.CurrentReference(token);
+                    else using (var current = source.Open(token)) reference = current.Reference;
+                    if (!Same(pinned, reference)) throw Stale();
+                }
+                if (sources.MembershipCurrent != null && !sources.MembershipCurrent(token)) throw Stale();
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ResourceRequestException)
+            { throw Stale(); }
+        }
+
+        private ResourceWithinSearchPage SearchLocked(ResourceTextSearchRequest request, ResourceSearchSources sources,
+            CancellationToken token, bool deferValidation)
         {
             token.ThrowIfCancellationRequested();
             if (request == null || string.IsNullOrEmpty(request.Query) || request.Query.Length > 500 ||
@@ -149,21 +153,10 @@ namespace RNAssistant.Core.Services
             {
                 if (_next == null || fingerprint != _request || membership != _membership ||
                     JsonConvert.SerializeObject(request.Continuation) != JsonConvert.SerializeObject(_next)) throw Stale();
-                // The resumed source is verified by the same open that supplies its reader below.
-                foreach (var source in items.Where(x => _pins.ContainsKey(x.Target) &&
-                    !(request.Continuation.AfterLine > 0 && x.Target == request.Continuation.AfterTarget)))
-                {
-                    token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        ResourceRef reference;
-                        if (source.CurrentReference != null) reference = source.CurrentReference(token);
-                        else using (var current = source.Open(token)) reference = current.Reference;
-                        if (!Same(_pins[source.Target], reference)) throw Stale();
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ResourceRequestException)
-                    { throw Stale(); }
-                }
+                // Workspace validates every pin once after the last visible or hidden page.
+                // Other providers verify the resumed source when opening its reader.
+                if (!deferValidation)
+                    ValidatePins(sources, token, request.Continuation.AfterLine > 0 ? request.Continuation.AfterTarget : null);
             }
             else { _pins.Clear(); _gaps.Clear(); _unavailable.Clear(); _sourceComplete = true; _matches = 0; }
             _next = null; _resultCall = null;

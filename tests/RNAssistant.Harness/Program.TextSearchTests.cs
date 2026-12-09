@@ -68,6 +68,28 @@ namespace RNAssistant.Harness
                     File.CreateSymbolicLink(Path.Combine(workspace.RootPath, "linked.txt"), outside);
                 }
                 var provider = new WorkspaceFileResourceProvider(new WorkspaceFileService(paths), workspace);
+                foreach (var change in new[] { "edit", "add", "remove" })
+                {
+                    var directory = Path.Combine(workspace.RootPath, "drift");
+                    Directory.CreateDirectory(directory);
+                    var firstPath = Path.Combine(directory, "a.txt");
+                    File.WriteAllText(firstPath, "old");
+                    File.WriteAllText(Path.Combine(directory, "b.txt"), "needle");
+                    var query = new ResourceTextSearchRequest { Scope = "workspace", Directory = "drift", Query = "needle" };
+                    var sources = provider.SearchSources(query, CancellationToken.None);
+                    var last = sources.Items.Last();
+                    var open = last.Open;
+                    last.Open = token => {
+                        if (change == "edit") File.WriteAllText(firstPath, "needle");
+                        if (change == "add") File.WriteAllText(Path.Combine(directory, "c.txt"), "needle");
+                        if (change == "remove") File.Delete(firstPath);
+                        return open(token);
+                    };
+                    AssertEqual("resource_search_stale", RuntimeThrows<ResourceRequestException>(() =>
+                        new ResourceTextSearch().SearchWithAutomaticPaging(query, sources, CancellationToken.None)).ErrorCode,
+                        "single-page late " + change + " invalidates the total");
+                    Directory.Delete(directory, true);
+                }
                 var missingTarget = new ResourceTextSearchRequest { Target = "src/missing.txt", Query = "needle" };
                 var missingError = RuntimeThrows<ResourceRequestException>(() =>
                     new ResourceTextSearch().Search(missingTarget,
@@ -319,7 +341,11 @@ namespace RNAssistant.Harness
             var autoRequest = new ResourceTextSearchRequest { Scope = "workspace", Query = "needle" };
             var autoPage = new ResourceTextSearch().SearchWithAutomaticPaging(autoRequest, sources, CancellationToken.None);
             AssertEqual("0249.txt", autoPage.Matches.Single().Target, "runtime skips empty search pages");
-            AssertTrue(bodyOpens == 250 && revisionChecks > 0, "earlier pins are verified without reopening their text");
+            AssertTrue(bodyOpens == 250 && revisionChecks == 250, "each pin is checked once before returning hidden pages");
+            sources.Items[0].CurrentReference = token => new ResourceRef("rna://fixture/0", "r3");
+            AssertEqual("resource_search_stale", RuntimeThrows<ResourceRequestException>(() =>
+                new ResourceTextSearch().SearchWithAutomaticPaging(autoRequest, sources, CancellationToken.None)).ErrorCode,
+                "a new revision of the same bytes on a hidden page invalidates the total");
             AssertTrue(autoPage.ScanComplete && autoPage.SourceComplete && autoPage.Continuation == null,
                 "runtime completed sparse search without additional model turns");
             AssertEqual(250, autoPage.ExactReferences.Count, "hidden pages preserve exact canonical source references");

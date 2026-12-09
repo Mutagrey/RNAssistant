@@ -52,6 +52,8 @@ namespace RNAssistant.Core.Models
 
     public sealed class ResourceSearchSources
     {
+        internal bool ValidateOnReturn { get; set; }
+        internal Func<CancellationToken, bool> MembershipCurrent { get; set; }
         public List<ResourceSearchSource> Items { get; set; } = new List<ResourceSearchSource>();
         public bool Complete { get; set; } = true;
         public List<string> Unavailable { get; set; } = new List<string>();
