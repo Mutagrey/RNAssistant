@@ -15,6 +15,7 @@ manifest or those URLs.
 
 | Package | Version | License | Local license text |
 |---|---:|---|---|
+| Dockview Core | 8.8.3 | MIT | [Local license](licenses/dockview-8.8.3/LICENSE) |
 | DOMPurify | 3.4.14 | MPL-2.0 OR Apache-2.0 | [`licenses/dompurify-3.4.14`](licenses/dompurify-3.4.14/) |
 | Mermaid | 12.2.0 | MIT; bundled dependency notices retained | [`licenses/mermaid-12.2.0/LICENSE`](licenses/mermaid-12.2.0/LICENSE) |
 | marked | 12.0.2 | MIT (plus bundled Markdown notice) | [`licenses/marked-12.0.2/LICENSE.md`](licenses/marked-12.0.2/LICENSE.md) |

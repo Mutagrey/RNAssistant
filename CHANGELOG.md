@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.7-dev
+
+- Native Portable включает YamlDotNet для чтения YAML и тексты лицензий PDF, SkiaSharp, WebView2 и Newtonsoft.Json.
+
 ### 17.12.6-dev
 
 - Каталог моделей и его предпросмотр загружаются без пользовательских заголовков и cookies. Если сервер требует авторизацию, приложение показывает отказ.

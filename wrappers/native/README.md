@@ -59,6 +59,7 @@ artifacts\portable\Release\x64\
     Microsoft.Office.Interop.*.dll
     Microsoft.Web.WebView2.*.dll
     Newtonsoft.Json.dll
+    YamlDotNet.dll
     UglyToad.PdfPig*.dll
     PDFtoImage.dll
     SkiaSharp.dll
@@ -68,6 +69,7 @@ artifacts\portable\Release\x64\
   web\
   addins\sources\
   docs\
+    licenses\                 # PDF rendering, WebView2 and Newtonsoft.Json notices
   logs\
 ```
 

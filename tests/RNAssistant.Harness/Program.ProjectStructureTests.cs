@@ -89,6 +89,9 @@ namespace RNAssistant.Harness
             var root = FindHarnessRepositoryRoot();
             var projectPath = Path.Combine(root, "build", "RNAssistant.NativePortable.proj");
             var document = XDocument.Load(projectPath);
+            AssertTrue(document.Descendants().Any(element => element.Name.LocalName == "RequiredFile" &&
+                (string)element.Attribute("Include") == @"$(CoreOutput)YamlDotNet.dll" && element.Attribute("Condition") == null),
+                "both portable architectures require the Core YAML reader");
             var prepare = document.Descendants()
                 .FirstOrDefault(element => element.Name.LocalName == "Target" &&
                     string.Equals((string)element.Attribute("Name"),

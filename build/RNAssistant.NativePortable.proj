@@ -26,6 +26,7 @@
     <RequiredFile Include="$(HostsOutput)RNAssistant.OfficeHosts.dll" />
     <RequiredFile Include="$(OfficeOutput)Newtonsoft.Json.dll" />
     <RequiredFile Include="$(OfficeOutput)Markdig.dll" />
+    <RequiredFile Include="$(CoreOutput)YamlDotNet.dll" />
     <RequiredFile Include="$(OfficeOutput)Microsoft.Web.WebView2.Core.dll" />
     <RequiredFile Include="$(OfficeOutput)Microsoft.Web.WebView2.WinForms.dll" />
     <RequiredFile Include="$(WebViewPackage)build\native\$(Architecture)\WebView2Loader.dll" />
@@ -64,6 +65,15 @@
     <PortableDoc Include="$(RepoRoot)wrappers\native\README.md" />
     <PortableDoc Include="$(RepoRoot)wrappers\native\Outlook2013_Setup.md" />
     <PortableDoc Include="$(RepoRoot)vendor\markdig\Markdig-LICENSE.txt" />
+    <PortableLicense Include="$(RepoRoot)vendor\pdf-rendering\licenses\*.txt">
+      <Package>pdf-rendering</Package>
+    </PortableLicense>
+    <PortableLicense Include="$(WebViewPackage)LICENSE.txt;$(WebViewPackage)NOTICE.txt">
+      <Package>WebView2</Package>
+    </PortableLicense>
+    <PortableLicense Include="$(RepoRoot)packages\Newtonsoft.Json.13.0.3\LICENSE.md">
+      <Package>Newtonsoft.Json</Package>
+    </PortableLicense>
     <!-- Finished Office add-ins can be supplied without invoking Office during build-local. -->
     <AddInBinary Include="$(RepoRoot)wrappers\native\binaries\*.xlam;$(RepoRoot)wrappers\native\binaries\*.dotm;$(RepoRoot)wrappers\native\binaries\*.ppam" />
   </ItemGroup>
@@ -72,6 +82,7 @@
     <Error Condition="'$(Configuration)' != 'Release'" Text="Native portable publishing supports Release only." />
     <Error Condition="'$(Architecture)' != 'x64' and '$(Architecture)' != 'x86'" Text="Architecture must be x64 or x86." />
     <Error Condition="!Exists('%(RequiredFile.Identity)')" Text="Required portable input not found: %(RequiredFile.Identity)" />
+    <Error Condition="!Exists('%(PortableLicense.Identity)')" Text="Missing portable license: %(PortableLicense.Identity)" />
     <MakeDir Directories="$(PublishRoot)" />
     <ReadLinesFromFile File="$(OwnedFileManifest)" Condition="Exists('$(OwnedFileManifest)')">
       <Output TaskParameter="Lines" ItemName="PreviousOwnedFile" />
@@ -87,6 +98,7 @@
       <CurrentOwnedFile Include="@(WebFile->'web\%(RecursiveDir)%(Filename)%(Extension)')" />
       <CurrentOwnedFile Include="@(AddInSource->'addins\sources\%(TargetRoot)%(RecursiveDir)%(Filename)%(Extension)')" />
       <CurrentOwnedFile Include="@(PortableDoc->'docs\%(Filename)%(Extension)')" />
+      <CurrentOwnedFile Include="@(PortableLicense->'docs\licenses\%(Package)\%(Filename)%(Extension)')" />
       <CurrentOwnedFile Include="@(AddInBinary->'%(Filename)%(Extension)')" />
       <StaleOwnedFile Include="@(PreviousOwnedFile)" Exclude="@(CurrentOwnedFile)" />
       <!-- One-time migration of files published by the old flat layout. -->
@@ -98,6 +110,7 @@
     <Copy SourceFiles="@(WebFile)" DestinationFiles="@(WebFile->'$(PublishRoot)web\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(AddInSource)" DestinationFiles="@(AddInSource->'$(PublishRoot)addins\sources\%(TargetRoot)%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(PortableDoc)" DestinationFolder="$(PublishRoot)docs" />
+    <Copy SourceFiles="@(PortableLicense)" DestinationFiles="@(PortableLicense->'$(PublishRoot)docs\licenses\%(Package)\%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(AddInBinary)" DestinationFolder="$(PublishRoot)" Condition="'@(AddInBinary)' != ''" />
     <Delete Files="@(StaleOwnedFile->'$(PublishRoot)%(Identity)')" Condition="'@(StaleOwnedFile)' != ''" />
     <Delete Files="@(LegacyRootLibrary)" Condition="'@(LegacyRootLibrary)' != ''" />
