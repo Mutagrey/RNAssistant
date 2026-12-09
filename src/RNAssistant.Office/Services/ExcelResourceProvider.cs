@@ -137,11 +137,32 @@ namespace RNAssistant.Office.Services
                 ResourceRefs = new[] { descriptor.Reference.Copy() } };
         }
 
+        internal static ToolRecoveryContract ClearInspection(string document, string operation, IDictionary<string, object> arguments)
+        {
+            if (operation != Tools.ExcelRangeMutationToolIds.ClearRange || string.IsNullOrWhiteSpace(document)) return null;
+            var clearWhat = (ResourceMutationDomains.Argument(arguments, "clearWhat") ?? "values").Trim();
+            if (!string.Equals(clearWhat, "values", StringComparison.OrdinalIgnoreCase)) return null;
+            var sheet = ResourceMutationDomains.Argument(arguments, "sheet");
+            var address = ResourceMutationDomains.Argument(arguments, "address");
+            if (string.IsNullOrWhiteSpace(sheet) || string.IsNullOrWhiteSpace(address)) return null;
+            string range;
+            try { range = NormalizeAddress(address.Trim()); }
+            catch (ResourceRequestException) { return null; } // Only literal A1 rectangles have a matching core.read target.
+            return new ToolRecoveryContract(ToolFailureKind.UnconfirmedEffect, ToolRetryPolicy.None,
+                RangeIdentity(document, sheet, range), ResourceRepresentations.Text,
+                "Excel range: " + ExcelWorksheetNameRules.FormatRangeReference(sheet, range), readScope: ToolRecoveryReadScope.Whole);
+        }
+
+        private static ResourceIdentity RangeIdentity(string document, string sheet, string address)
+        {
+            return new ResourceIdentity(ResourceUri.Create(ProviderName, document, "range", sheet, address));
+        }
+
         private ResourceDescriptor Describe(ChatSession session, string sheet, string range)
         {
             if (string.IsNullOrWhiteSpace(sheet) || sheet.Length > 128 || sheet.Any(char.IsControl))
                 throw Error("RESOURCE_TARGET_INVALID", "The worksheet name is invalid.");
-            var descriptor = new ResourceDescriptor { Reference = new ResourceRef(ResourceUri.Create(Id, _scope.DocumentToken(session), "range", sheet, range)),
+            var descriptor = new ResourceDescriptor { Reference = new ResourceRef(RangeIdentity(_scope.DocumentToken(session), sheet, range).Uri),
                 Provider = Id, Kind = RangeKind, Title = ExcelWorksheetNameRules.FormatRangeReference(sheet, range), MimeType = "application/json", Mutable = true,
                 Tracking = "externally-observed" };
             descriptor.Representations.AddRange(new[] { "text", "formulas", "structure", "table", "records" });

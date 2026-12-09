@@ -852,6 +852,7 @@ namespace RNAssistant.Office.Services
             if (attempt.ScopeId.Kind == "document")
                 return ResourceMutationDomains.IsDocumentArtifactOperation(operation) ||
                     new VbaResourceMutationDomain().Owns(operation) || ExcelPowerQueryMutationDomain.OwnsOperation(operation) ||
+                    (operation == ExcelRangeMutationToolIds.ClearRange && ResourceMutationDomains.Provider(attempt.Target) == "excel") ||
                     attempt.Target.Equals(new ResourceIdentity(ResourceUri.Create("document", attempt.ScopeId.Id, "root")));
             if (attempt.ScopeId.Equals(CatalogPublicationService.ScopeId))
                 return CatalogResourceMutationDomain.OwnsOperation(operation) || LocalHtmlAssetMutationDomain.OwnsOperation(operation);

@@ -67,6 +67,7 @@ namespace RNAssistant.Office.Tools
                     "excel_range_session_required");
             try
             {
+                var inspection = Services.ExcelResourceProvider.ClearInspection(_session.DocumentAuthorityId, _toolId, context.Arguments);
                 var outcome = _runtime.ExecuteDocumentMutation(
                     Target(_session), cancellationToken, delegate
                     {
@@ -75,8 +76,8 @@ namespace RNAssistant.Office.Tools
                             context.Arguments,
                             context.MarkDispatchPossible,
                             cancellationToken, context.PreparedStateJson);
-                    }, terminalOutcome => context.Complete(OfficeDomainResult.Project(terminalOutcome)), context.CompleteFailure);
-                return Task.FromResult(OfficeDomainResult.Project(outcome));
+                    }, terminalOutcome => context.Complete(OfficeDomainResult.Project(terminalOutcome, inspection)), context.CompleteFailure);
+                return Task.FromResult(OfficeDomainResult.Project(outcome, inspection));
             }
             catch (OfficeDocumentGuardException ex) when (!context.MayHaveDispatched)
             {

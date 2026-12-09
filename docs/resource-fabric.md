@@ -195,6 +195,13 @@ publication barrier. Only an explicit whole-file `core.read` can inspect a
 single matching dispatched file attempt under the file lease. Search, range
 reads and preparation keep the barrier. See [mutation outcomes](text-mutations.md).
 
+For `excel.range.clear` of values on an explicit sheet and A1 rectangle, the
+rectangle owns its cells and views. Other observed resources still receive
+conservative invalidation. The synthetic root belongs to unaddressed operations.
+An uncertain clear carries its exact whole-text inspection target. Reading it
+permits further work while preserving the original Unknown. A verified change
+can invalidate the aggregate before another independently guarded call.
+
 Reading an old revision does not refresh or republish the head; its currentness
 still comes from frozen authority.
 

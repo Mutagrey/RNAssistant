@@ -7,7 +7,7 @@ namespace RNAssistant.Office.Runtime
 {
     internal static class OfficeDomainResult
     {
-        internal static ToolHandlerResult Project(DomainOutcome outcome)
+        internal static ToolHandlerResult Project(DomainOutcome outcome, ToolRecoveryContract inspection = null)
         {
             if (outcome == null) throw new InvalidOperationException("Office operation returned no outcome.");
             var status = outcome.Status == DomainOutcomeStatus.Ok ? ToolResultStatus.Ok :
@@ -23,7 +23,7 @@ namespace RNAssistant.Office.Runtime
             }
             return new ToolHandlerResult(new ToolResult(status, outcome.Message, outcome.DataJson), effect,
                 recovery: outcome.Status == DomainOutcomeStatus.Error
-                    ? OfficeToolFailure.DefiniteDomain(outcome.Retryable) : null);
+                    ? OfficeToolFailure.DefiniteDomain(outcome.Retryable) : outcome.Status == DomainOutcomeStatus.Unknown ? inspection : null);
         }
     }
 }

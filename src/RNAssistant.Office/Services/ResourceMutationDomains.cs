@@ -271,12 +271,21 @@ namespace RNAssistant.Office.Services
         public IEnumerable<ResourceImpact> Impacts(ResourceAuthorityScopeId scope, string operation,
             IDictionary<string, object> arguments, ResourceAuthoritySnapshot snapshot)
         {
-            yield return new ResourceImpact(new ResourceIdentity(ResourceUri.Create("document", scope.Id, "root")), ResourceImpactRelation.Subtree);
+            var root = new ResourceIdentity(ResourceUri.Create("document", scope.Id, "root"));
+            // An addressed clear owns its rectangle. The synthetic document root
+            // guards unaddressed operations and has no readable cell contents.
+            var inspection = ExcelResourceProvider.ClearInspection(scope.Id, operation, arguments);
+            // A verified clear invalidates the rectangle's cells and views.
+            // An uncertain clear still blocks this aggregate until inspection.
+            if (inspection != null)
+                yield return new ResourceImpact(inspection.ResourceIdentity, ResourceImpactRelation.Subtree);
+            else yield return new ResourceImpact(root, ResourceImpactRelation.Subtree);
             var arbitrary = operation == VbaToolCatalog.RunMacro || !new[] { "excel.", "word.", "powerpoint.", "outlook." }
                 .Any(prefix => operation.StartsWith(prefix, StringComparison.Ordinal));
             foreach (var head in snapshot.Heads.Values)
             {
                 var provider = ResourceMutationDomains.Provider(head.Identity);
+                if (inspection != null && head.Identity.Equals(root)) continue;
                 if (provider == "document" || provider == "context" || provider == "excel" ||
                     arbitrary && provider == "vba" && !head.Identity.Uri.Contains("/backup/"))
                     yield return new ResourceImpact(head.Identity, ResourceImpactRelation.Intersects);

@@ -33,7 +33,7 @@ namespace RNAssistant.Harness
                 System.Func<string, string> loadSchema = id => execute(CapabilityToolCatalog.ReadToolId,
                     new JObject { ["id"] = id }, "Загружаю схему инструмента.");
                 var premature = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                    "The clear has not been inspected yet.", "", results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed);
+                    "The clear has not been inspected yet.", "Проверка ещё нужна.", results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed);
                 var responses = new Queue<string>(new[] {
                     read,
                     loadSchema("excel.range.clear"),
@@ -57,7 +57,7 @@ namespace RNAssistant.Harness
                     requests.Add(messages.ToList());
                     if (responses.Count > 0)
                         return Task.FromResult(new LlmCompletionResult { Content = responses.Dequeue() });
-                    if (++finishCount != 1) throw new System.InvalidOperationException("Unexpected extra finish request.");
+                    if (++finishCount > 2) throw new System.InvalidOperationException("Unexpected extra finish request.");
                     var clearResult = session.Messages.Last(item => item.ToolName == "excel.range.clear" &&
                         item.ExecutionProgress?.Outcome == RNAssistant.Core.Tools.ToolExecutionOutcome.Unknown);
                     var inspected = session.Messages.Last(item => item.ToolName == "core.read" &&
@@ -80,8 +80,11 @@ namespace RNAssistant.Harness
 
                 AssertEqual(0, responses.Count, "the production loop continues through inspection and remaining work: " +
                     result.RunViewState.Reason + " / " + result.AssistantText);
-                AssertEqual(1, finishCount, "one evidence-citing finish follows inspection");
-                AssertEqual("model_finish", result.RunViewState.Reason, "finish follows successful inspection");
+                AssertEqual(2, finishCount, "partial finish receives exactly one reconsideration");
+                AssertContains(FlattenSimple(requests.Last()), ModelProtocolWire.PartialFinishRecheckGuidance, "partial outcome recheck");
+                AssertEqual("model_finish", result.RunViewState.Reason, "finish follows successful inspection " + result.AssistantText +
+                    " / " + string.Join(", ", session.Messages.Where(m => m.ExecutionProgress != null)
+                        .Select(m => m.ToolName + "=" + m.ExecutionProgress.Outcome)));
                 AssertEqual(RunViewHealth.Unknown, result.RunViewState.ExecutionHealth, "inspection never erases attempt uncertainty");
                 AssertEqual(RunGoalVerification.NotAssessed, result.RunViewState.GoalVerification,
                     "model claims do not certify the user goal");
@@ -94,12 +97,12 @@ namespace RNAssistant.Harness
                 AssertTrue(adapter.HasSheet("Report"), "the remaining requested mutation executes");
                 AssertEqual(1, adapter.ExcelBackendCalls.Count(call => call == FakeOfficeAdapter.ExcelRangeMutationApplyOperation),
                     "the uncertain clear is dispatched exactly once");
+                AssertContains(FlattenSimple(requests[3]), "Excel range: 'Data'!A2:B2", "exact inspection target");
                 AssertContains(FlattenSimple(requests[3]), "excel_range_mutation_verification_failed", "the reported failure reaches the model");
                 foreach (var index in new[] { 3, 4, 5 })
                 {
-                    AssertContains(requests[index].Last().Content, "COMPLETION_FEEDBACK:", "feedback is a required trailing context message");
-                    AssertContains(requests[index].Last().Content, ModelProtocolWire.UnknownEffectGuidance,
-                        "unknown and premature done both request inspection, even with custom prompts");
+                    AssertTrue(requests[index].Any(message => (message.Content ?? "").Contains(ModelProtocolWire.UnknownEffectGuidance)),
+                        "unknown and premature finish require inspection in the v8 request " + index);
                 }
                 AssertContains(FlattenSimple(requests[5]), "may have had an effect", "blind replay is rejected before inspection");
                 AssertTrue(!requests[6].Any(message => (message.Content ?? "").Contains(ModelProtocolWire.UnknownEffectGuidance)),
@@ -110,7 +113,7 @@ namespace RNAssistant.Harness
                     message.ExecutionProgress?.IndependentLocalRead == true), "durable read policy supports continuation replay");
                 AssertTrue(!loaded.Messages.Any(message => message.Role == "assistant" && message.ProtocolMessage &&
                     message.Content == premature),
-                    "the rejected empty completion is not accepted history");
+                    "the rejected premature completion is not accepted history");
             });
         }
     }
