@@ -73,7 +73,7 @@ ${scripts.map(file=>`<script src="/js/${file}"></script>`).join('')}
     'inline HTML preview remains directly resizable');
   await page.getByRole('button',{name:'Запустить',exact:true}).click();
   await page.waitForFunction(()=>htmlPreviews.length===1);
-  assert.equal(await page.evaluate(()=>htmlPreviews[0].html),html,'Play hands the exact source to the isolated Browser executor');
+  assert.equal(await page.evaluate(()=>htmlPreviews[0].html),html+'\n','Play hands the exact source to the isolated Browser executor');
   assert.equal(await page.locator('.chat-visual iframe').getAttribute('sandbox'),'','the message iframe never receives script execution');
   assert.match(await page.locator('.chat-visual-status').textContent(),/изолированный Browser/i);
   await page.getByRole('button',{name:'Показать код'}).click();

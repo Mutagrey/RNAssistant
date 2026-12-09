@@ -10,18 +10,13 @@ const index = fs.readFileSync(path.join(root, "web/index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "web/js/app.js"), "utf8");
 const session = fs.readFileSync(path.join(root, "web/js/app-chat-session.js"), "utf8");
 
-assert.equal(index.includes('<script src="js/vendor/echarts.min.js"></script>'), false,
-  "the 1 MiB chart vendor must not block WebView startup");
-assert.match(index, /app-echarts-sandbox-runtime\.js\?v=ui-lazy-20260903-1/);
-["app-messages.js", "app-context.js", "app-model-render.js", "app-html-workspace-editor.js"].forEach(asset => {
-  const version = asset === "app-html-workspace-editor.js" ? "html-memory-20261002-1" :
-    (asset === "app-model-render.js" ? "model-settings-20260930-1" :
-      (asset === "app-messages.js" ? "action-severity-20260930-1" : "ui-lazy-20260903-1"));
-  assert.ok(index.includes(asset + "?v=" + version), asset + " uses the current UI cache key");
-});
-assert.ok(index.includes("app-html-workspace.js?v=html-memory-20261002-1"), "HTML workspace uses the resource source cache key");
-assert.ok(index.includes("app-chat-session.js?v=office-chat-20260930-4"), "chat session uses the current cache key");
-assert.ok(index.includes("app.js?v=chat-poll-20260928-1"), "app boot uses the current cache key");
+assert.doesNotMatch(index, /<script[^>]+src="js\/vendor\/echarts\.min\.js[?"]/,
+  "the chart vendor must not block WebView startup");
+for (const asset of ["app-echarts-sandbox-runtime.js", "app-messages.js", "app-context.js", "app-model-render.js",
+  "app-html-workspace-editor.js", "app-html-workspace.js", "app-chat-session.js", "app.js"]) {
+  const src = 'src="js/' + asset + '?v=';
+  assert.ok(index.includes(src) && !index.includes(src + '"'), asset + " has a cache key");
+}
 assert.doesNotMatch(app, /initializeCodeEditors\(\);/,
   "hidden CodeMirror editors must not be created during DOMContentLoaded");
 assert.doesNotMatch(session, /loadModelCatalog\(false\)/,
@@ -30,13 +25,14 @@ assert.match(session, /function renderVisibleSecondarySurfaces\(\)/,
   "init routes hidden secondary panels through the lazy render helper");
 assert.doesNotMatch(session, /renderSettings\(\);\s*renderTools\(\);\s*renderSkills\(\);/,
   "init must not eagerly rebuild hidden library surfaces");
-assert.match(app, /name === "artifacts"[\s\S]*renderHtmlWorkspace\(\)/,
+const materials = fs.readFileSync(path.join(root, "web/js/app-material-view.js"), "utf8");
+assert.match(materials, /if \(visible\) renderHtmlWorkspace\(\)/,
   "artifacts panel renders on first tab activation");
 console.log("PASS lazy UI: startup omits chart parsing, hidden editors and model discovery");
 
 const editorIds = [
   "toolSchemaInput", "toolRunArgsInput", "toolCodeInput", "toolReadmeInput",
-  "skillBodyInput", "promptEditInput", "vbaCodeInput", "htmlWorkspaceEditorInput"
+  "skillBodyInput", "promptEditInput", "vbaCodeInput"
 ];
 const nodes = Object.fromEntries(editorIds.map(id => [id, { id, value: "" }]));
 const created = [];
@@ -67,12 +63,12 @@ vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-editors.js"), "utf8"
 editorContext.activateCodeEditorsForTab("chat");
 assert.deepEqual(created, []);
 editorContext.activateCodeEditorsForTab("artifacts");
-assert.deepEqual(created, ["htmlWorkspaceEditorInput"]);
+assert.deepEqual(created, [], "the material owns its editor when mounted");
 editorContext.activateCodeEditorsForTab("vba");
-assert.deepEqual(created, ["htmlWorkspaceEditorInput", "vbaCodeInput"]);
+assert.deepEqual(created, ["vbaCodeInput"]);
 editorContext.activateCodeEditorsForTab("instructions");
-assert.equal(created.length, 8);
-assert.equal(new Set(created).size, 8, "each editor is initialized at most once");
+editorContext.activateCodeEditorsForTab("instructions");
+assert.deepEqual(created.slice().sort(), editorIds.slice().sort(), "each shared editor is initialized once");
 console.log("PASS lazy UI: CodeMirror editors initialize only for the opened section");
 
 const messagesContext = vm.createContext({ console });
