@@ -827,6 +827,7 @@ namespace RNAssistant.Harness
                     var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths),
                         new SkillStore(paths), new ToolStore(paths), () => new AppSettings(), null, paths);
                     var tools = OfficeToolCatalog.ForHost("Excel").Concat(executor.GetControllerTools()).ToList();
+                    var target = "HTML file: index.html in " + CreateHtmlToolWorkspace(executor, selected);
                     var calls = 0;
                     LlmCompletionDelegate completion = (settings, messages, options, stream, cancellationToken) =>
                     {
@@ -837,18 +838,19 @@ namespace RNAssistant.Harness
                             ? LoadSkillResponse("skills.html.workspace.authoring")
                             : calls == 2
                                 ? ModelProtocolWire.WriteAcceptedCall("Create local HTML after the document closed.",
-                                    "Creating HTML.", new ConversationToolCall { Name = "html.source.write",
-                                        Arguments = new JObject { ["path"] = "index.html",
+                                    "Creating HTML.", new ConversationToolCall { Name = "core.write",
+                                        Arguments = new JObject { ["target"] = target,
                                             ["content"] = "<main>Offline</main>" } })
                                 : ScriptedVerifiedFinish(selected, "The local HTML write has a terminal result.",
                                     "Done.", "The HTML file was created in the selected chat.",
-                                    "html.source.write") });
+                                    "core.write") });
                     };
                     var result = CreateConversationRunService(adapter, executor, completion).ExecuteWithApprovalsAsync(
                         ChatModes.Agent, "Create HTML", selected, new DocumentContext(), new AppSettings(),
                         tools, null, null, null, CancellationToken.None).GetAwaiter().GetResult();
                     AssertEqual("Done.", result.AssistantText, "local run completes after bound document closes");
                     AssertEqual(3, calls, "closed chat loads its HTML skill, writes once and completes without repair");
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(selected, HtmlFixtureOwner(executor));
                     AssertTrue(selected.HtmlWorkspace.Files.Any(file => file.Path == "index.html"),
                         "local HTML belongs to the selected closed chat");
                     AssertEqual(0, store.Load(second.Host, second.DocumentKey, second.Id).HtmlWorkspace.Files.Count,

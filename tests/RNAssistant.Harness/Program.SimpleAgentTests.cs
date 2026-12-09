@@ -749,6 +749,7 @@ namespace RNAssistant.Harness
                 var session = NewSession(adapter);
                 session.DocumentKey = "closed-doc";
                 session.DocumentTitle = "Closed.xlsx";
+                var target = "HTML file: index.html in " + CreateHtmlToolWorkspace(executor, session);
                 var context = new DocumentContext
                 {
                     Host = session.Host,
@@ -761,7 +762,7 @@ namespace RNAssistant.Harness
                     LoadSkillResponse("skills.html.workspace.authoring"),
                     ModelProtocolWire.WriteAcceptedCall("Create the local HTML file.", "Создаю локальный HTML.",
                         new ConversationToolCall { Name = "core.write",
-                            Arguments = new JObject { ["target"] = "HTML file: index.html", ["content"] = "<main>Offline</main>" } }),
+                            Arguments = new JObject { ["target"] = target, ["content"] = "<main>Offline</main>" } }),
                     null
                 });
                 var calls = new List<IReadOnlyList<ChatMessage>>();
@@ -787,6 +788,7 @@ namespace RNAssistant.Harness
                     CancellationToken.None).GetAwaiter().GetResult();
 
                 AssertEqual("Локальный HTML готов.", result.AssistantText, "closed-document local result");
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                 AssertTrue(session.HtmlWorkspace != null && session.HtmlWorkspace.Files.Any(file =>
                     file != null && string.Equals(file.Path, "index.html", StringComparison.OrdinalIgnoreCase)),
                     "closed-document HTML file saved");
@@ -797,11 +799,11 @@ namespace RNAssistant.Harness
                 AssertContains(prompt, "\"office_tools_available\":false", "Office availability in prompt");
                 AssertTrue(prompt.IndexOf("\"vba_project_target\":", StringComparison.Ordinal) < 0,
                     "closed document exposes no directly readable live VBA project target");
-                AssertContains(prompt, "\"name\":\"core.write\"",
+                AssertContains(prompt, "### core.write",
                     "universal local writes are part of the initial Core profile");
                 AssertTrue(prompt.IndexOf("html.source.write", StringComparison.Ordinal) < 0,
                     "retired HTML source tools are absent from the model surface");
-                AssertContains(FlattenSimple(calls[1]), "\"name\":\"core.write\"",
+                AssertContains(FlattenSimple(calls[1]), "### core.write",
                     "selecting the HTML skill retains the universal write schema");
                 AssertTrue(prompt.IndexOf("excel.read_range", StringComparison.OrdinalIgnoreCase) < 0,
                     "Office tools omitted for a closed document");
