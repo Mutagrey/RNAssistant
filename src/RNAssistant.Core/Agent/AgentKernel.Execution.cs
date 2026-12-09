@@ -30,6 +30,7 @@ namespace RNAssistant.Core.Agent
                 try
                 {
                     var queued = !pending.IsCompleted;
+                    var queueTimer = queued ? System.Diagnostics.Stopwatch.StartNew() : null;
                     if (queued)
                     {
                         await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.ExecutionQueued,
@@ -47,7 +48,10 @@ namespace RNAssistant.Core.Agent
                     catch (OperationCanceledException) { return new ExecutionPermit(); }
                     catch (Exception error) { return new ExecutionPermit { Error = error.Message }; }
                     if (queued)
+                    {
+                        state.Timing.QueueMs += queueTimer.ElapsedMilliseconds;
                         await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.ExecutionAdmitted, state.Summary())).ConfigureAwait(false);
+                    }
                     handedOff = true;
                     return new ExecutionPermit { Lease = lease, Acquired = true };
                 }

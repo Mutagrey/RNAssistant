@@ -126,10 +126,14 @@ namespace RNAssistant.Office.Runtime
         internal T ExecuteDocumentMutation<T>(OfficeDocumentExecutionExpectation target,
             CancellationToken cancellationToken, Func<T> action, Action<T> publish = null, Action<Exception> publishFailure = null)
         {
+            var reportReadBack = Core.Tools.ToolReadBackTiming.Current;
             return ExecuteDocumentOperation(target, cancellationToken, () =>
             {
                 T result;
-                try { result = action(); }
+                try
+                {
+                    using (new Core.Tools.ToolReadBackTiming(reportReadBack)) result = action();
+                }
                 catch (Exception ex)
                 {
                     if (publishFailure != null) publishFailure(ex);

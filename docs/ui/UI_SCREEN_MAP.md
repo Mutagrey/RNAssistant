@@ -352,7 +352,7 @@ Address query/hash is preserved; source/export follow the current local member.
 |---|---|---|---|
 | Browser / Home | LocalBrowser runtime + domain source/version owners | Local links, «+», project/resource actions; common Page/Source/diff/find/annotations | Browser tab + local locator + owner; no runtime IDs |
 | Conversation | ConversationPanel + exact document/Workspace session | Tree, chat links, Browser «Обсудить»; common composer | Exact conversation route |
-| Inspector | Diagnostics.context + selected ConversationPanel snapshot/draft | Header toggle / usage; defaults to «Ход работы» | Singleton placement only; historical pin is transient |
+| Inspector | Diagnostics.context + selected ConversationPanel snapshot/draft | Header toggle / usage; defaults to «Ход работы» with live attempt timings for the selected run or pinned step | Singleton placement only; historical pin is transient |
 | Run Journal | Existing trajectory/query owner | Inspector status/step, chat actions, Diagnostics; bounded reader | Diagnostics singleton; exact scope retained in current view |
 | Captured request | ModelContext + existing trace/CAS readers | Exact run/step/request links; comparison/export | Request singleton; no live scope in preference |
 | Advanced diagnostics | Existing storage/log/performance/Model Lab owners | Diagnostics chooser/search and section navigation | Diagnostics singleton |

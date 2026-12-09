@@ -161,7 +161,7 @@ namespace RNAssistant.Office.Domains.Excel
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                var after = _backend.Read(new ExcelRangeMutationReadRequest
+                var after = RNAssistant.Core.Tools.ToolReadBackTiming.Measure(() => _backend.Read(new ExcelRangeMutationReadRequest
                 {
                     Spec = spec,
                     Sheet = before.Sheet,
@@ -169,7 +169,7 @@ namespace RNAssistant.Office.Domains.Excel
                     ExpectedRows = before.Rows,
                     ExpectedColumns = before.Columns,
                     MaxCells = MaxMutationCells
-                });
+                }));
                 ValidateSnapshot(after, spec, before);
                 if (!after.Satisfied)
                     return Unknown(

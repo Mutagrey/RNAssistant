@@ -1776,6 +1776,7 @@ namespace RNAssistant.Runtime
                 options.ContextPreparation = new LlmContextPreparationTiming
                 {
                     TotalMs = contextTimer.ElapsedMilliseconds,
+                    PreviousWork = request.Timing,
                     AuthorityMs = authorityMs,
                     SetupMs = setupMs,
                     CompileMs = compileMs,

@@ -268,6 +268,7 @@ namespace RNAssistant.Harness
                 var missing = scenario == "missing";
                 var manual = missing || scenario == "truncated";
                 var tool = scenario == "patch" ? ResourceMutationToolCatalog.Patch : ResourceMutationToolCatalog.Replace;
+                var diagnostics = new List<LlmRequestDiagnosticUpdate>();
                 var store = new WorkspaceStore(paths);
                 var workspace = store.Open(Path.Combine(paths.Root, "inspection"));
                 var resources = new ResourceJournal(paths);
@@ -320,8 +321,14 @@ namespace RNAssistant.Harness
                         "Report the observed state.", "Current file inspected. Earlier write remains uncertain.",
                         results: new[] { new ConversationResultClaim("Current file inspected.", new[] { read.EvidenceReference.Alias },
                             ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Completed);
-                }, tool == ResourceMutationToolCatalog.Patch, contextStore: context);
+                }, tool == ResourceMutationToolCatalog.Patch, diagnostics.Add, context);
                 AssertEqual(requests, context.Restores, "one bounded restore per ordinary request");
+                var afterWrite = diagnostics.First(update => update.ContextPreparation?.PreviousWork?.LastMutation == tool);
+                var dto = RNAssistant.Office.Contracts.ModelRequestDiagnosticsDto.From(afterWrite);
+                AssertTrue(dto.ChatId == actor.Id && !string.IsNullOrEmpty(dto.StepId) && dto.StepAttempt == 1,
+                    "diagnostics belong to the exact model attempt");
+                AssertEqual("Unknown", dto.ContextPreparation.LastEffect, "diagnostics preserve unknown verification");
+                AssertEqual(1, dto.ContextPreparation.ToolCount.Value, "one tool before this request");
                 AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, tool + " " + run.Summary.Reason + " " + run.Summary.AssistantMessage);
                 AssertEqual(5, requests, "independent read and explicit inspection permit finish");
                 AssertEqual(1, writes, "one physical write");
@@ -354,6 +361,7 @@ namespace RNAssistant.Harness
                 File.WriteAllText(path, "old-a\nold-b");
                 const string patch = ResourceMutationToolCatalog.Patch;
                 const string replace = ResourceMutationToolCatalog.Replace;
+                var diagnostics = new List<LlmRequestDiagnosticUpdate>();
                 var profile = CallableToolProfile.Explicit("file-edits", new[] { "core.read", patch, replace });
                 var script = new Queue<string>(new[] {
                     NativeCall("core.read", new JObject { ["target"] = "a.txt" }),
@@ -366,7 +374,13 @@ namespace RNAssistant.Harness
                     if (requests == 3) AssertEqual("new-a\nnew-b", File.ReadAllText(path), "both edits were written before replacement");
                     return script.Count > 0 ? script.Dequeue() : ScriptedVerifiedFinish(chats.Load(actor.Id),
                         "Report both file edits.", "Updated both lines.", "Verified patch and replacement.", patch, replace);
-                }, strict);
+                }, strict, diagnostics.Add);
+                foreach (var tool in new[] { patch, replace })
+                {
+                    var timing = diagnostics.First(update => update.ContextPreparation?.PreviousWork?.LastMutation == tool)
+                        .ContextPreparation.PreviousWork;
+                    AssertTrue(timing.ReadBackMs >= 0 && timing.ReadBackMs <= timing.ToolMs, tool + " measures actual read-back inside execution");
+                }
                 AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, "both operations complete");
                 AssertEqual("new-a\nreplaced-b", File.ReadAllText(path), "patch and replace reached the file owner");
                 AssertEqual(4, requests, "read, patch, replace, finish need no recovery turn");

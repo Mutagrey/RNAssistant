@@ -56,7 +56,7 @@ namespace RNAssistant.Office.Domains.Excel
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                var after = _backend.Read(new ExcelWriteReadRequest
+                var after = RNAssistant.Core.Tools.ToolReadBackTiming.Measure(() => _backend.Read(new ExcelWriteReadRequest
                 {
                     Kind = validation.Request.Kind,
                     Sheet = before.Sheet,
@@ -64,7 +64,7 @@ namespace RNAssistant.Office.Domains.Excel
                     Rows = before.Rows,
                     Columns = before.Columns,
                     MaxCells = MaxWriteCells
-                });
+                }));
                 ValidateSnapshot(after, validation.Request.Kind, before);
                 if (!Matches(after, intended, validation.Request.Kind))
                     return Unknown("Excel write completed, but exact read-back did not match the intended state.",

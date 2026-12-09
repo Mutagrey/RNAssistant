@@ -15,6 +15,18 @@ namespace RNAssistant.Core.ModelProtocol
         Task<AgentModelResult> SendAsync(AgentModelRequest request, CancellationToken cancellationToken);
     }
 
+    // Ephemeral measurements between model requests. The journal owns durable outcomes.
+    public sealed class AgentStepTiming
+    {
+        public long QueueMs { get; internal set; }
+        public long ToolMs { get; internal set; }
+        public long? ReadBackMs { get; internal set; }
+        public long JournalMs { get; internal set; }
+        public int ToolCount { get; internal set; }
+        public string LastMutation { get; internal set; }
+        public Tools.ToolEffectEvidence? LastEffect { get; internal set; }
+    }
+
     public sealed class AgentModelRequest
     {
         public string RunId { get; private set; }
@@ -24,6 +36,7 @@ namespace RNAssistant.Core.ModelProtocol
         public IReadOnlyList<AgentMessage> AcceptedMessages { get; private set; }
         public string CompletionFeedback { get; private set; }
         public string ProgressFeedback { get; private set; }
+        public AgentStepTiming Timing { get; private set; }
         public ModelRequestCause RequestCause { get; private set; }
         public FinishCorrection FinishCorrection { get; private set; }
         public int? ReflectionLimit { get; private set; }
@@ -33,8 +46,9 @@ namespace RNAssistant.Core.ModelProtocol
             IEnumerable<AgentMessage> messages, string completionFeedback = null,
             int? reflectionLimit = null, int reflectionsUsed = 0, ModelRequestCause requestCause = null,
             FinishCorrection finishCorrection = null, Func<RetainedModelAttempt, Task> retainAttemptAsync = null,
-            string progressFeedback = null)
+            string progressFeedback = null, AgentStepTiming timing = null)
         {
+            Timing = timing;
             RetainAttemptAsync = retainAttemptAsync;
             RunId = runId;
             TurnId = turnId;

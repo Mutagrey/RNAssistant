@@ -1425,9 +1425,13 @@ namespace RNAssistant.Core.Storage
                     dispatched = true;
                 });
                 FaultPoint?.Invoke("after-dispatch");
-                var afterBytes = ReadBounded(path);
-                if (Hash(afterBytes) != payload.Sha256)
-                    throw new WorkspaceFileException("read_back_mismatch", "Written file did not match the intended bytes.");
+                var afterBytes = Tools.ToolReadBackTiming.Measure(() =>
+                {
+                    var actual = ReadBounded(path);
+                    if (Hash(actual) != payload.Sha256)
+                        throw new WorkspaceFileException("read_back_mismatch", "Written file did not match the intended bytes.");
+                    return actual;
+                });
                 var exact = NewRevision(id);
                 _revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, payload.Sha256,
                     payload, before ?? (expectedHead?.Knowledge == HeadKnowledge.Unavailable ? restoredFrom : null), restoredFrom,

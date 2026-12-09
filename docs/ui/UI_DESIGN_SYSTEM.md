@@ -273,6 +273,9 @@ staging operation; native Windows placement and user acceptance remain separate.
 
 ## 07 Inspector scope — In Review, 2026-11-13
 
+Время попытки выводится переносимым текстом под статусом. Показываем только
+доступные измерения. Обновление времени сохраняет фокус и положение панели.
+
 Use the existing Inspector section switcher, status/info/disclosure and action controls.
 A compact scope row uses shared spacing/type tokens and wraps long chat/run labels;
 its explicit follow command separates live selection from a historical pin. Removed

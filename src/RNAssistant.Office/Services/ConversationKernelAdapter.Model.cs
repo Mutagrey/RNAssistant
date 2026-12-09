@@ -64,6 +64,7 @@ namespace RNAssistant.Office.Services
                 preparedRequest.Options.ContextPreparation = new LlmContextPreparationTiming
                 {
                     TotalMs = contextTimer.ElapsedMilliseconds,
+                    PreviousWork = request.Timing,
                     AuthorityMs = authorityMs,
                     SetupMs = sessionMs,
                     CompileMs = requestMs

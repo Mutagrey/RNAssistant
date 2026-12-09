@@ -86,7 +86,7 @@ namespace RNAssistant.Harness
         private static AgentRunResult RunWorkspaceFileScript(AppDataPaths paths, WorkspaceDescriptor workspace,
             ConversationJournal journal, ResourceJournal resources, WorkspaceFileService files, ChatSession actor,
             CallableToolProfile profile, Func<JObject, string> reply, bool strict = false,
-            IConversationContextStore contextStore = null,
+            Action<LlmRequestDiagnosticUpdate> diagnostics = null, IConversationContextStore contextStore = null,
             CancellationToken stop = default(CancellationToken))
         {
             IConversationStore chats = journal;
@@ -113,7 +113,7 @@ namespace RNAssistant.Harness
                 var ports = new WorkspaceConversationService.WorkspacePorts(paths, chats, contextStore ?? journal, journal,
                     new DocumentArtifactStore(resources, resources, payloads), files, payloads,
                     new WorkspaceWebSnapshotStore(paths, files), workspace, actor, settings, () => "fixture-key", null,
-                    toolProfile: profile, mutationOrigin: context => journal.MutationOrigin(actor, context),
+                    toolProfile: profile, diagnosticProgress: diagnostics, mutationOrigin: context => journal.MutationOrigin(actor, context),
                     resourceAuthority: resources, resourceMutations: resources);
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
                 {

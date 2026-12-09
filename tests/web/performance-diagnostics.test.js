@@ -51,6 +51,19 @@ assert.match(result.textContent, /Этапы: хранилище 600 мс, со�
 assert.match(result.textContent, /Формирование запроса: всего 760 мс, ресурсы 500 мс, настройка 70 мс, контекст 160 мс, запись 30 мс/);
 assert.match(result.textContent, /Office UI → WebView: 430 мс/);
 
+diagnostics.recordModel({requestId: 'retry', chatId: 'chat', runId: 'run', stepId: 'step', stepAttempt: 2,
+  attemptCause: 'ProviderRetry', previousFailure: 'Timeout', phase: 'completed', elapsedMs: 900, firstChunkMs: 400,
+  lastDataMs: 850, contextPreparation: {queueMs: 51, toolCount: 1, toolMs: 87, journalMs: 8,
+    lastMutation: 'core.patch', lastEffect: 'Unknown'}});
+diagnostics.recordModel({requestId: 'retry', phase: 'sending', elapsedMs: 12});
+const detail = diagnostics.activitySummary('chat', 'run', 'step');
+assert.match(detail, /Попытка 2 · повтор запроса · Timeout · очередь 51 мс.*последние данные в/);
+assert.match(detail, /с проверкой 87 мс.*core.patch · эффект неизвестен.*запись результатов 8 мс/);
+assert.ok(result.textContent.includes(detail));
+assert.equal(diagnostics.activitySummary('chat', 'run', ''), detail);
+for (const ids of [['other', 'run', 'step'], ['chat', 'other', 'step'], ['chat', 'run', 'other']])
+  assert.equal(diagnostics.activitySummary(...ids), '');
+
 diagnostics.observeLongTasks();
 longTaskCallback({getEntries: () => [{duration: 150}, {duration: 55}]});
 assert.match(result.textContent, /Интерфейс · долгая задача: 150 мс/);

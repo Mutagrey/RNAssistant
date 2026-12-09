@@ -207,7 +207,7 @@ namespace RNAssistant.Core.Llm
                                     response.Content,
                                     LlmHttpTransport.MaxErrorBodyBytes,
                                     requestCancellation.Token,
-                                    requestDiagnostics.FirstChunk).ConfigureAwait(false);
+                                    requestDiagnostics.RecordData).ConfigureAwait(false);
                                 failurePayload = errorBody;
                                 var failureKind = LlmHttpTransport.FailureKind(response.StatusCode, errorBody, requestOptions);
                                 if ((hasImages || hasAudio) && (int)response.StatusCode >= 400 && (int)response.StatusCode < 500)
@@ -241,7 +241,7 @@ namespace RNAssistant.Core.Llm
                                     {
                                         streamed = await LlmResponseParser.ReadStreamingOrJsonResponseAsync(
                                             capture ?? stream, streamProgress, requestCancellation.Token,
-                                            rawResponseLog, requestDiagnostics.FirstChunk, requestOptions.InspectNativeToolCalls).ConfigureAwait(false);
+                                            rawResponseLog, requestDiagnostics.RecordData, requestOptions.InspectNativeToolCalls, requestDiagnostics.RecordData).ConfigureAwait(false);
                                     }
                                     finally
                                     {
@@ -280,7 +280,7 @@ namespace RNAssistant.Core.Llm
                                 response.Content,
                                 LlmHttpTransport.MaxResponseBodyBytes,
                                 requestCancellation.Token,
-                                requestDiagnostics.FirstChunk).ConfigureAwait(false);
+                                requestDiagnostics.RecordData).ConfigureAwait(false);
                             // Preserve the actual provider payload even if its envelope cannot be parsed.
                             failurePayload = responseJson;
                             var parsed = LlmResponseParser.ParseCompletionResponse(responseJson, requestOptions.InspectNativeToolCalls);

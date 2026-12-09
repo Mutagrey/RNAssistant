@@ -361,6 +361,10 @@ Provider-specific staging commands/DTOs are removed.
 
 ## 07 selected Inspector — In Review, 2026-11-13
 
+Health и Inspector используют один ограниченный список `performanceDiagnostics`.
+Обновление времени меняет только текст для совпадающих chat/run и закреплённого
+шага. История операций принадлежит журналу. См. [диагностику](../diagnostics.md).
+
 Diagnostics.context resolves explicit live/retained conversation identity before reads;
 ConversationPanel remains snapshot/draft owner. Inspector context/abilities/usage and
 next-request preview no longer read global active chat/context/composer data. Pinned

@@ -24,12 +24,18 @@ namespace RNAssistant.Core.Llm
         public long SetupMs { get; set; }
         public long CompileMs { get; set; }
         public long TraceMs { get; set; }
+        public ModelProtocol.AgentStepTiming PreviousWork { get; set; }
     }
 
     public sealed class LlmRequestDiagnosticUpdate
     {
         public string RequestId { get; set; }
         public string ChatId { get; set; }
+        public string StepId { get; set; }
+        public int StepAttempt { get; set; }
+        public string AttemptCause { get; set; }
+        public string PreviousFailure { get; set; }
+        public long? LastDataMs { get; set; }
         public string RunId { get; set; }
         public string Purpose { get; set; }
         public int? EstimatedPromptTokens { get; set; }
@@ -74,7 +80,10 @@ namespace RNAssistant.Core.Llm
         private long? _firstChunkMs;
         private long? _requestBytes;
         private int? _statusCode;
-        private int _firstChunkReported;
+        private readonly string _stepId, _attemptCause, _previousFailure;
+        private readonly int _stepAttempt;
+        private long? _lastDataMs;
+        private long _lastActivityReportMs;
         private bool _terminal;
 
         public LlmRequestDiagnosticsTracker(
@@ -93,6 +102,10 @@ namespace RNAssistant.Core.Llm
             _chatId = options?.TraceSession?.Id;
             _runId = options?.TraceSession?.LastRun?.RunId;
             _purpose = options?.TracePurpose;
+            _stepId = options?.TraceStepId;
+            _stepAttempt = options?.StepAttempt ?? 0;
+            _attemptCause = options?.TraceRequestCause?.Kind.ToString();
+            _previousFailure = options?.TraceRequestCause?.FailureKind;
             RequestId = Guid.NewGuid().ToString("N").Substring(0, 12);
             Report(LlmRequestDiagnosticPhases.Preparing, null, null);
         }
@@ -113,12 +126,18 @@ namespace RNAssistant.Core.Llm
             Report(LlmRequestDiagnosticPhases.Headers, null, null);
         }
 
-        public void FirstChunk()
+        public void RecordData()
         {
-            if (Interlocked.Exchange(ref _firstChunkReported, 1) == 0)
+            lock (_sync)
             {
-                Report(LlmRequestDiagnosticPhases.FirstChunk, null, null);
+                if (_terminal) return;
+                var now = _watch.ElapsedMilliseconds;
+                _lastDataMs = now;
+                if (_firstChunkMs.HasValue && now - _lastActivityReportMs < 1000) return;
+                _lastActivityReportMs = now;
+                if (!_firstChunkMs.HasValue) _firstChunkMs = now;
             }
+            Report(LlmRequestDiagnosticPhases.FirstChunk, null, null);
         }
 
         public void Completed(LlmCompletionResult completion = null)
@@ -150,7 +169,6 @@ namespace RNAssistant.Core.Llm
                 var elapsedMs = _watch.ElapsedMilliseconds;
                 if (phase == LlmRequestDiagnosticPhases.Sending) _preparationMs = elapsedMs;
                 if (phase == LlmRequestDiagnosticPhases.Headers) _responseHeadersMs = elapsedMs;
-                if (phase == LlmRequestDiagnosticPhases.FirstChunk) _firstChunkMs = elapsedMs;
                 var terminal = phase == LlmRequestDiagnosticPhases.Completed ||
                     phase == LlmRequestDiagnosticPhases.Cancelled ||
                     phase == LlmRequestDiagnosticPhases.Failed;
@@ -161,6 +179,11 @@ namespace RNAssistant.Core.Llm
                     ChatId = _chatId,
                     RunId = _runId,
                     Purpose = _purpose,
+                    StepId = _stepId,
+                    StepAttempt = _stepAttempt,
+                    AttemptCause = _attemptCause,
+                    PreviousFailure = _previousFailure,
+                    LastDataMs = _lastDataMs,
                     EstimatedPromptTokens = _estimatedPromptTokens,
                     PromptTokens = _completion?.PromptTokens,
                     CompletionTokens = _completion?.CompletionTokens,

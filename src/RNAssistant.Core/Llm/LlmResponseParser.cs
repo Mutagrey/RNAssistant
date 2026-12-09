@@ -95,7 +95,7 @@ namespace RNAssistant.Core.Llm
             CancellationToken cancellationToken,
             Action<string> rawJsonProgress,
             Action firstChunkRead = null,
-            bool inspectNativeToolCalls = false)
+            bool inspectNativeToolCalls = false, Action subsequentData = null)
         {
             if (stream == null)
             {
@@ -128,11 +128,15 @@ namespace RNAssistant.Core.Llm
                         }
                         var line = await lineRead.ConfigureAwait(false);
                         if (line == null) break;
-                        if (!firstChunkReported)
+                        if (!firstChunkReported && line.Length != 0)
                         {
                             firstChunkReported = true;
                             try { if (firstChunkRead != null) firstChunkRead(); }
                             catch { }
+                        }
+                        else if (line.Length != 0 && subsequentData != null)
+                        {
+                            try { subsequentData(); } catch { /* Optional transport diagnostics. */ }
                         }
                         if (line.Length > MaxStoredContentChars)
                         {

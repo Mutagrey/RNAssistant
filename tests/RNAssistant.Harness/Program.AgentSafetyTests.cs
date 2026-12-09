@@ -2511,6 +2511,7 @@ namespace RNAssistant.Harness
         {
             const string sse = "data: {\"choices\":[{\"delta\":{\"content\":\"PONG\"}}]}\n\ndata: [DONE]\n";
             var firstChunkCount = 0;
+            var laterChunks = 0;
             LlmCompletionResult result;
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(sse)))
             {
@@ -2519,11 +2520,12 @@ namespace RNAssistant.Harness
                     null,
                     CancellationToken.None,
                     null,
-                    () => firstChunkCount++).GetAwaiter().GetResult();
+                    () => firstChunkCount++, subsequentData: () => laterChunks++).GetAwaiter().GetResult();
             }
 
             AssertEqual("PONG", result.Content, "stream content parsed");
             AssertEqual(1, firstChunkCount, "first stream chunk reported once");
+            AssertEqual(1, laterChunks, "later stream data reports activity separately");
         }
 
         private static void ModelStreamFinishReasonEndsOpenResponse()
@@ -2623,8 +2625,8 @@ namespace RNAssistant.Harness
 
             tracker.Sending(123, 14999, 4096);
             tracker.Headers(202);
-            tracker.FirstChunk();
-            tracker.FirstChunk();
+            tracker.RecordData();
+            tracker.RecordData();
             tracker.Persisting();
             tracker.Completed(new LlmCompletionResult { PromptTokens = 15001, CompletionTokens = 542, TotalTokens = 15543 });
             tracker.Failed(new InvalidOperationException("ignored after completion"));
@@ -2634,6 +2636,7 @@ namespace RNAssistant.Harness
                 string.Join(",", requestUpdates.Select(update => update.Phase).ToArray()),
                 "diagnostic lifecycle phases");
             AssertEqual(requestUpdates.Count, globalUpdates.Count, "request and global diagnostics receive each phase");
+            AssertTrue(requestUpdates.Last().LastDataMs >= requestUpdates.Last().FirstChunkMs, "last activity retains first data");
             AssertEqual(123L, requestUpdates.Last().RequestBytes.Value, "request size retained");
             AssertEqual(202, requestUpdates.Last().StatusCode.Value, "response status retained");
             AssertTrue(requestUpdates.Last().TotalMs.HasValue, "terminal duration retained");

@@ -286,6 +286,8 @@ namespace RNAssistant.Core.Agent
                 if (cancellationToken.IsCancellationRequested)
                     return await FinishAsync(state, RunLifecycle.Cancelled, "cancelled", "Run cancelled before model dispatch.").ConfigureAwait(false);
                 AgentModelResult model;
+                var timing = state.Timing;
+                state.Timing = new AgentStepTiming();
                 try
                 {
                     using (var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,
@@ -297,7 +299,7 @@ namespace RNAssistant.Core.Agent
                             state.FinishCorrection, retained => AppendAsync(state,
                                 new AgentRunEvent(AgentRunEventKind.ModelAttemptRetained, state.Summary(), stepId,
                                     sourceModelAttemptId: retained.Body.AttemptId, retainedAttempt: retained)),
-                            progressFeedback: state.Progress.NoProgressFeedback), requestCancellation.Token).ConfigureAwait(false);
+                            progressFeedback: state.Progress.NoProgressFeedback, timing: timing), requestCancellation.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -696,7 +698,18 @@ namespace RNAssistant.Core.Agent
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     enteredRuntime = true;
-                    record = await _tools.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+                    var toolTimer = System.Diagnostics.Stopwatch.StartNew();
+                    var timing = state.Timing;
+                    try
+                    {
+                        using (new ToolReadBackTiming(ms => timing.ReadBackMs = (timing.ReadBackMs ?? 0) + ms))
+                            record = await _tools.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        state.Timing.ToolMs += toolTimer.ElapsedMilliseconds;
+                        state.Timing.ToolCount++;
+                    }
                     if (record == null || !ReferenceEquals(record.Context, context))
                         throw new InvalidOperationException("Tool runtime returned missing or mismatched execution evidence.");
                 }
@@ -734,8 +747,15 @@ namespace RNAssistant.Core.Agent
             // dispatches and reflection do not erase an outstanding correction.
             if (record.Outcome != ToolExecutionOutcome.AwaitingConfirmation && record.Outcome != ToolExecutionOutcome.NotDispatched)
                 state.FinishCorrection = null;
+            if (record.MayHaveDispatched && policy.MayHaveSideEffects)
+            {
+                state.Timing.LastMutation = call.Name;
+                state.Timing.LastEffect = record.Evidence.Effect;
+            }
+            var journalTimer = System.Diagnostics.Stopwatch.StartNew();
             await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.ToolCompleted, state.Summary(),
                 stepId, execution: record)).ConfigureAwait(false);
+            state.Timing.JournalMs += journalTimer.ElapsedMilliseconds;
             state.Progress.Observe(call, ToolExecutionProgress.Capture(record), record.Message,
                 record.ResourceEvidence, record.ResourceEffect);
             if (stop.HasValue || cancellationToken.IsCancellationRequested)
@@ -838,6 +858,7 @@ namespace RNAssistant.Core.Agent
             internal bool ReflectionFeedbackIssued;
             internal FinishCorrection FinishCorrection;
             internal readonly AgentProgressTracker Progress = new AgentProgressTracker();
+            internal AgentStepTiming Timing = new AgentStepTiming();
 
             internal State(AgentRunRequest request)
             {

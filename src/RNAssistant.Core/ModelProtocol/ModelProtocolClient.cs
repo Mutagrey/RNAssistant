@@ -47,6 +47,7 @@ namespace RNAssistant.Core.ModelProtocol
                     throw new InvalidOperationException("Model protocol requires a complete local sequential-batch context: " +
                         (request.CallContext == null ? "missing context" : request.CallContext.Error));
                 var budget = new ModelProtocolRetryBudget(settings);
+                var stepAttempt = 0;
                 var truncatedResponses = 0;
                 var lastTruncated = false;
                 string lastError = null;
@@ -92,6 +93,7 @@ namespace RNAssistant.Core.ModelProtocol
                             return BudgetFailure(budgetError, contextUsage);
                         try
                         {
+                            options.StepAttempt = ++stepAttempt;
                             completion = await CompleteAsync(request, settings, wireMessages, options, progress, cancellationToken).ConfigureAwait(false);
                             unadmitted = completion.AttemptSnapshot;
                             break;

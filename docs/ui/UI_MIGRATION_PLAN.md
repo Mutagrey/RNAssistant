@@ -497,6 +497,10 @@ compilation/qualification and user acceptance remain open.
 
 ## 07 scoped Inspector — In Review, 2026-11-13
 
+2026-12-10. Время попытки в Health и «Ходе работы» остаётся In Review.
+Открыть шаг, переключить чат, сверить закреплённую попытку с Health и проверить
+перенос при 125%. Доставка живых измерений в WebView2 открыта.
+
 Completed after F2c5: one selected context for Office/Workspace/plugin; exact pinned
 run/step; existing lazy request reader; removed duplicate detailed activity timeline.
 Context/arsenal/usage/next-request preview retain exact owners through selection and

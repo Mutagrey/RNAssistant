@@ -26,6 +26,40 @@ var performanceDiagnostics = (function () {
     load: "хранилище", state: "состояние", messages: "сообщения",
     selection: "выбор", preview: "предпросмотр", currentDocument: "текущий документ",
     hostSwitch: "смена Office host" };
+  function stepSummary(entry) {
+    var value = entry.value, work = value.contextPreparation || {}, parts = [];
+    var causes = { ProviderRetry: "повтор запроса", FormatRepair: "исправление формата",
+      CompletionRejected: "проверка завершения", PartialFinishRecheck: "уточнение результата",
+      ReflectionLimit: "лимит размышлений", InputReceived: "получен ввод" };
+    var effects = { Unknown: "эффект неизвестен", VerifiedChange: "изменение подтверждено",
+      VerifiedNoChange: "подтверждено отсутствие изменений", ObservedAfterInput: "проверено после ввода",
+      None: "без эффекта", Unreported: "нет подтверждения" };
+    if (value.stepAttempt) parts.push("Попытка " + value.stepAttempt);
+    if (value.attemptCause) parts.push(causes[value.attemptCause] || value.attemptCause);
+    if (value.previousFailure) parts.push(value.previousFailure);
+    if (work.queueMs != null) parts.push("очередь " + duration(work.queueMs));
+    if (work.totalMs != null) parts.push("контекст " + duration(work.totalMs));
+    if (value.firstChunkMs != null) parts.push("первые данные через " + duration(value.firstChunkMs));
+    if (value.lastDataMs != null) {
+      var last = entry.updatedAt - Math.max(0, value.elapsedMs - value.lastDataMs);
+      parts.push("последние данные в " + new Date(last).toLocaleTimeString("ru"));
+    }
+    if (work.toolCount) {
+      parts.push("вызовов до запроса " + work.toolCount + ", с проверкой " + duration(work.toolMs));
+      if (work.readBackMs != null) parts.push("из них на контрольное чтение " + duration(work.readBackMs));
+      if (work.lastMutation) parts.push(work.lastMutation + " · " + (effects[work.lastEffect] || "нет подтверждения"));
+      parts.push("запись результатов " + duration(work.journalMs));
+    }
+    return parts.join(" · ");
+  }
+  function activitySummary(chatId, runId, stepId) {
+    if (!chatId || !runId) return "";
+    var entry = model.find(function (item) {
+      var value = item.value;
+      return value.chatId === chatId && value.runId === runId && value.stepId && (!stepId || value.stepId === stepId);
+    });
+    return entry ? stepSummary(entry) : "";
+  }
   function render() {
     if (!visible()) return;
     var root = $("performanceDiagnosticsResults");
@@ -80,7 +114,9 @@ var performanceDiagnostics = (function () {
         (value.failureKind ? ", " + String(value.failureKind).slice(0, 40) : "") +
         (value.error ? ", " + String(value.error).replace(/[\r\n]+/g, " ").slice(0, 160) : "") +
         (phase === "completed" || phase === "failed" || phase === "cancelled" ? "" :
-          ", в этапе " + duration(Date.now() - entry.updatedAt)));
+          ", в этапе " + duration(Date.now() - entry.enteredAt)));
+      var details = stepSummary(entry);
+      if (details) lines.push("  " + details);
       var context = value.contextPreparation;
       if (context) lines.push("  Формирование запроса: всего " + duration(context.totalMs) +
         ", ресурсы " + duration(context.authorityMs) + ", настройка " + duration(context.setupMs) +
@@ -104,8 +140,16 @@ var performanceDiagnostics = (function () {
   function recordModel(value) {
     if (!value || !value.requestId) return;
     var index = model.findIndex(function (entry) { return entry.value.requestId === value.requestId; });
-    if (index >= 0) value = Object.assign({}, model.splice(index, 1)[0].value, value);
-    bounded(model, { value: value, updatedAt: Date.now() }, 12);
+    var now = Date.now(), enteredAt = now;
+    if (index >= 0) {
+      var previous = model[index].value;
+      if (previous.phase === value.phase) enteredAt = model[index].enteredAt;
+      if (["completed", "cancelled", "failed"].includes(previous.phase) || previous.elapsedMs > value.elapsedMs) return;
+      value = Object.assign({}, model.splice(index, 1)[0].value, value);
+    }
+    bounded(model, { value: value, updatedAt: now, enteredAt: enteredAt }, 12);
+    var inspector = window.RNAssistantChatInspector;
+    if (inspector && inspector.refreshTiming) inspector.refreshTiming();
     render();
   }
   function recordBridge(value) { if (value) { bounded(bridge, value, 12); render(); } }
@@ -124,7 +168,7 @@ var performanceDiagnostics = (function () {
     } catch (_) { /* Older WebView2 may not expose long tasks. */ }
   }
   return { beginNavigation: beginNavigation, updateNavigation: updateNavigation,
-    recordModel: recordModel, recordBridge: recordBridge, recordHostPost: recordHostPost,
+    activitySummary: activitySummary, recordModel: recordModel, recordBridge: recordBridge, recordHostPost: recordHostPost,
     observeLongTasks: observeLongTasks, render: render };
 })();
 window.RNAssistantPerformanceDiagnostics = performanceDiagnostics;

@@ -332,12 +332,14 @@ namespace RNAssistant.Core.Storage
                     onDispatch?.Invoke(); _journal.MarkDispatchMayHaveOccurred(attempt.AttemptId); dispatched = true;
                     if (expected == null) File.Move(temporary, path); else File.Replace(temporary, path, null);
                     FaultPoint?.Invoke("after-dispatch");
-                    using (var readBack = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    var verified = Tools.ToolReadBackTiming.Measure(() =>
                     {
-                        long length;
-                        if (readBack.Length != payload.ByteLength || ChatBlobStore.HashFile(readBack, out length, token, null) != payload.Sha256)
-                            throw new WorkspaceFileException("read_back_mismatch", "Published bytes do not match staging.");
-                    }
+                        using (var readBack = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                            return readBack.Length == payload.ByteLength &&
+                                ChatBlobStore.HashFile(readBack, out var length, token, null) == payload.Sha256;
+                    });
+                    if (!verified)
+                        throw new WorkspaceFileException("read_back_mismatch", "Published bytes do not match staging.");
                     var exact = NewRevision(id);
                     _revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, payload.Sha256,
                         payload, expected, dependencies: copySource == null ? null : new[] {

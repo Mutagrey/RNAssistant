@@ -103,6 +103,7 @@ namespace RNAssistant.Core.Llm
         public bool TraceSinkConfigured { get; set; }
         [JsonIgnore]
         public string TraceStepId { get; set; }
+        internal int StepAttempt { get; set; }
         [JsonIgnore]
         public string TraceModelAttemptId { get; set; }
         [JsonIgnore]

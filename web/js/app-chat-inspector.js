@@ -413,6 +413,14 @@
     action(body, "Предпросмотр следующего запроса", "braces", function () { window.RNAssistantModelContext.open(Object.assign(target(), { mode: "preview" })); });
   }
 
+  function refreshTiming() {
+    var line = document.getElementById('chatInspectorTiming'), diagnostics = window.RNAssistantPerformanceDiagnostics;
+    if (!line || !line.dataset || !diagnostics || !diagnostics.activitySummary) return;
+    var ids = line.dataset;
+    line.textContent = diagnostics.activitySummary(ids.chatId, ids.runId, ids.stepId);
+    line.hidden = !line.textContent;
+  }
+
   function renderActivity(body) {
     var current = source(), run = current.run, retained = current.mode === "retained";
     if (retained && run.runId !== pinned.runId) run = current.messages.filter(function (message) {
@@ -425,6 +433,12 @@
       ? 'Есть неподтверждённые результаты. Проверьте фактическое состояние.' : 'В ходе работы были неудачные попытки.');
     if (!run.runId) { paragraph(body, 'Отправьте сообщение, чтобы увидеть ход работы.'); return; }
     var route = Object.assign(target(), { runId: run.runId, stepId: pinned && pinned.stepId || '' });
+    var timing = node('p', '', '');
+    timing.id = 'chatInspectorTiming';
+    timing.hidden = true;
+    Object.assign(timing.dataset, { chatId: current.chatId || current.sessionId, runId: route.runId, stepId: route.stepId });
+    body.appendChild(timing);
+    refreshTiming();
     action(body, 'Открыть журнал запуска', 'clock', function () { window.openRunJournal(route); });
     action(body, route.stepId ? 'Запрос выбранного шага' : 'Запросы запуска', 'braces', function () { RNAssistantModelContext.open(route); });
     if (pinned && pinned.stepId) paragraph(body, 'Шаг: ' + pinned.stepId + '. Сохранённый запрос открывается отдельно.');
@@ -602,7 +616,7 @@
     var item = items && items.find(function (entry) { return entry.Id === id; });
     return item ? item.Status === "unavailable" ? "Недоступен" : "Подключён" : null;
   }
-  window.RNAssistantChatInspector = { libraryCapabilityStatus: libraryCapabilityStatus, bind: bind, render: render, refreshLayout: sync, setOpen: setOpen, openActivity: openActivity,
+  window.RNAssistantChatInspector = { refreshTiming: refreshTiming, libraryCapabilityStatus: libraryCapabilityStatus, bind: bind, render: render, refreshLayout: sync, setOpen: setOpen, openActivity: openActivity,
     mount: mount, target: target, isOpen: function () { return visible; }, onDockState: onDockState, panelControls: panelControls, panelOpen: panelOpen, togglePanel: togglePanel,
     syncToggle: function () { if (panelToggle) panelToggle.sync(); },
     syncSwitcher: syncSwitcher,

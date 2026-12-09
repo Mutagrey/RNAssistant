@@ -102,7 +102,7 @@ namespace RNAssistant.Core.Llm
             HttpContent content,
             int maxBytes,
             CancellationToken cancellationToken,
-            Action firstBytesRead = null)
+            Action bytesRead = null)
         {
             if (content == null) return string.Empty;
             if (content.Headers.ContentLength.HasValue && content.Headers.ContentLength.Value > maxBytes)
@@ -115,7 +115,6 @@ namespace RNAssistant.Core.Llm
             using (var output = new MemoryStream())
             {
                 var buffer = new byte[8192];
-                var firstBytesReported = false;
                 try
                 {
                     while (true)
@@ -123,12 +122,8 @@ namespace RNAssistant.Core.Llm
                         cancellationToken.ThrowIfCancellationRequested();
                         var read = await stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
                         if (read <= 0) break;
-                        if (!firstBytesReported)
-                        {
-                            firstBytesReported = true;
-                            try { if (firstBytesRead != null) firstBytesRead(); }
-                            catch { }
-                        }
+                        try { bytesRead?.Invoke(); }
+                        catch { /* Optional transport diagnostics. */ }
                         if (output.Length + read > maxBytes) throw TooLarge();
                         output.Write(buffer, 0, read);
                     }

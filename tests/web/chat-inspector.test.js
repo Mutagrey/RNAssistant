@@ -42,6 +42,15 @@ const {withPreviewPage} = require('./preview-session');
   assert.match(await page.locator('#chatInspectorScope').textContent(),/Chat A.*old-a.*step-a/);
   assert.match(await page.locator('#chatInspectorScopeMode').textContent(),/Закреплённый/);
   await fs.mkdir('docs/ui/review',{recursive:true});await page.screenshot({path:'docs/ui/review/inspector-selected-wide.png'});
+  await page.evaluate(()=>{
+    for (const [stepId,stepAttempt] of [['step-a',2],['other',5]])
+      RNAssistantPerformanceDiagnostics.recordModel({chatId:'preview-chat',runId:'old-a',stepId,stepAttempt,
+        requestId:stepId,phase:'first_chunk',elapsedMs:840,firstChunkMs:360,lastDataMs:830,
+        contextPreparation:{queueMs:51,totalMs:82,toolCount:1,toolMs:180,readBackMs:31,journalMs:15,
+          lastMutation:'core.patch',lastEffect:'Unknown'}});
+  });
+  const timing=page.locator('#chatInspectorTiming');
+  assert.match(await timing.innerText(),/Попытка 2.*контрольное чтение 31 мс.*core.patch · эффект неизвестен/);
   await page.getByRole('button',{name:'Запрос выбранного шага',exact:true}).click();
   await page.waitForFunction(()=>inspectionCalls.some(c=>c.type==='getModelContext' && c.p.chatId==='preview-chat'));
   assert.ok(await page.locator('#modelContextScope').textContent().then(text=>text.includes('old-a') || text.includes('Chat A')));

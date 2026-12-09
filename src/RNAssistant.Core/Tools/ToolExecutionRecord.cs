@@ -5,6 +5,32 @@ using RNAssistant.Core.Agent;
 
 namespace RNAssistant.Core.Tools
 {
+    // Observation only. Scope the clock to this invocation, including patch children.
+    // A host crossing onto its STA explicitly carries the same callback.
+    internal sealed class ToolReadBackTiming : IDisposable
+    {
+        private static readonly System.Threading.AsyncLocal<Action<long>> Slot = new System.Threading.AsyncLocal<Action<long>>();
+        private readonly Action<long> _previous;
+        internal static Action<long> Current => Slot.Value;
+
+        internal ToolReadBackTiming(Action<long> report)
+        {
+            _previous = Slot.Value;
+            Slot.Value = report;
+        }
+
+        public void Dispose() { Slot.Value = _previous; }
+
+        internal static T Measure<T>(Func<T> read)
+        {
+            var report = Current;
+            if (report == null) return read();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try { return read(); }
+            finally { report(watch.ElapsedMilliseconds); }
+        }
+    }
+
     // Legacy callers retain captured safety; registered handlers also capture the
     // complete typed policy. A typed contract cannot match an untyped snapshot.
     public sealed class ToolPolicySnapshot

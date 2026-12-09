@@ -95,6 +95,16 @@ namespace RNAssistant.Office.Contracts
 
     public sealed class ModelRequestDiagnosticsDto
     {
+        [JsonProperty("stepId", NullValueHandling = NullValueHandling.Ignore)]
+        public string StepId { get; set; }
+        [JsonProperty("stepAttempt", NullValueHandling = NullValueHandling.Ignore)]
+        public int StepAttempt { get; set; }
+        [JsonProperty("attemptCause", NullValueHandling = NullValueHandling.Ignore)]
+        public string AttemptCause { get; set; }
+        [JsonProperty("previousFailure", NullValueHandling = NullValueHandling.Ignore)]
+        public string PreviousFailure { get; set; }
+        [JsonProperty("lastDataMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? LastDataMs { get; set; }
         [JsonProperty("chatId", NullValueHandling = NullValueHandling.Ignore)]
         public string ChatId { get; set; }
         [JsonProperty("runId", NullValueHandling = NullValueHandling.Ignore)]
@@ -163,6 +173,11 @@ namespace RNAssistant.Office.Contracts
             {
                 ChatId = source.ChatId,
                 RunId = source.RunId,
+                StepId = source.StepId,
+                StepAttempt = source.StepAttempt,
+                AttemptCause = source.AttemptCause,
+                PreviousFailure = source.PreviousFailure,
+                LastDataMs = source.LastDataMs,
                 Purpose = source.Purpose,
                 EstimatedPromptTokens = source.EstimatedPromptTokens,
                 PromptTokens = source.PromptTokens,
@@ -190,6 +205,20 @@ namespace RNAssistant.Office.Contracts
 
     public sealed class ContextPreparationTimingDto
     {
+        [JsonProperty("queueMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? QueueMs { get; set; }
+        [JsonProperty("toolMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? ToolMs { get; set; }
+        [JsonProperty("readBackMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? ReadBackMs { get; set; }
+        [JsonProperty("toolCount", NullValueHandling = NullValueHandling.Ignore)]
+        public int? ToolCount { get; set; }
+        [JsonProperty("journalMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? JournalMs { get; set; }
+        [JsonProperty("lastMutation", NullValueHandling = NullValueHandling.Ignore)]
+        public string LastMutation { get; set; }
+        [JsonProperty("lastEffect", NullValueHandling = NullValueHandling.Ignore)]
+        public string LastEffect { get; set; }
         [JsonProperty("totalMs")]
         public long TotalMs { get; set; }
         [JsonProperty("authorityMs")]
@@ -206,6 +235,13 @@ namespace RNAssistant.Office.Contracts
             return source == null ? null : new ContextPreparationTimingDto
             {
                 TotalMs = source.TotalMs,
+                QueueMs = source.PreviousWork?.QueueMs,
+                ToolMs = source.PreviousWork?.ToolMs,
+                ReadBackMs = source.PreviousWork?.ReadBackMs,
+                ToolCount = source.PreviousWork?.ToolCount,
+                JournalMs = source.PreviousWork?.JournalMs,
+                LastMutation = source.PreviousWork?.LastMutation,
+                LastEffect = source.PreviousWork?.LastEffect?.ToString(),
                 AuthorityMs = source.AuthorityMs,
                 SetupMs = source.SetupMs,
                 CompileMs = source.CompileMs,
