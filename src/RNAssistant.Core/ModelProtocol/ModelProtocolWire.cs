@@ -26,10 +26,11 @@ namespace RNAssistant.Core.ModelProtocol
         public const string CriterionGuidance =
             "criterion is a short statement of one original user requirement, without copied source, logs or repeated explanation. ";
         public const string ManualInspectionGuidance =
-            "The Browser action may already have taken effect. Tell the user which action needs manual verification. " +
+            "The action may already have taken effect. Tell the user which action needs manual verification. " +
             "Do not replay it or claim it succeeded. Report partial or unable_to_complete if the remaining outcome cannot be verified.";
         public const string UnknownEffectGuidance =
             "An unknown effect requires investigation. Before finish, successfully read each affected exact current resource after the unconfirmed operation. " +
+            "For a workspace file, use core.read with only its current target. " +
             "Inspection requires a fresh, complete whole-resource live read; partial ranges and immutable historical snapshots do not satisfy it. " +
             "Compare it with the requested outcome, then continue feasible authorized work. Do not repeat the uncertain call unchanged or disguise a retry by changing arguments. " +
             "A read alone does not prove the intended change, and an unrelated success does not resolve it. " +

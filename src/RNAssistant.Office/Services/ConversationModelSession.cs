@@ -509,7 +509,7 @@ namespace RNAssistant.Office.Services
             if (!string.IsNullOrWhiteSpace(_session.DocumentAuthorityId))
                 scopes.Add(ResourceAuthorityScopeId.Document(new DocumentAuthorityId(_session.DocumentAuthorityId)));
             var resources = _authority == null ? new ResourceAuthoritySnapshotSet(scopes.Distinct().Select(scope =>
-                new ResourceAuthoritySnapshot(scope, 0, null, 0, new ResourceHeadState[0]))) : _authority.CaptureMany(scopes);
+                new ResourceAuthoritySnapshot(scope, 0, null, 0, new ResourceHeadState[0]))) : _authority.CaptureModelContext(scopes, CancellationToken.None);
             // Compare against this same frozen tuple, not a second current-head read.
             // A later publication may affect the next request, never this one.
             var resourceCatalogGeneration = resources.Get(CatalogPublicationService.ScopeId).Generation;

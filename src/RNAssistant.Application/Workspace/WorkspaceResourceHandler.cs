@@ -255,7 +255,7 @@ namespace RNAssistant.Runtime
                             _maximumTextReadCharacters)
                         : startLine.HasValue || lineCount.HasValue
                         ? _files.Read(target, startLine, lineCount, cancellationToken, _maximumTextReadCharacters)
-                        : _files.ReadModelText(target, _maximumTextReadCharacters, cancellationToken);
+                        : _files.InspectModelText(target, _maximumTextReadCharacters, cancellationToken);
                 }
                 else if (type == "plan")
                 {
@@ -366,6 +366,13 @@ namespace RNAssistant.Runtime
             { return Return(ToolResult.Error(error.Message, JsonConvert.SerializeObject(new ResourceFailure { Code = "resource_unavailable" }))); }
             catch (RNAssistant.Core.Storage.WorkspaceFileException error)
             {
+                if (!_find && error.InspectionTarget != null)
+                {
+                    var inspection = new ToolRecoveryContract(ToolFailureKind.InspectionUnavailable, ToolRetryPolicy.None,
+                        error.InspectionTarget, ResourceRepresentations.Text, Value(context, "target"), readScope: ToolRecoveryReadScope.Whole);
+                    return Task.FromResult(new ToolHandlerResult(ToolResult.Error(error.Message,
+                        JsonConvert.SerializeObject(new ResourceFailure { Code = error.Code })), ToolEffectEvidence.None, recovery: inspection));
+                }
                 var message = error.Message;
                 if (_find && error.Code == "path_outside_mount")
                     message += " For workspace root, omit directory or use null; otherwise use a safe workspace-relative directory.";

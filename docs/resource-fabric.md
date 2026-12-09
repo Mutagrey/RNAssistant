@@ -188,6 +188,13 @@ Office startup reconciles its own mutation domains. A pending file move keeps
 both paths tied to one identity. An old move intent paired with a generic
 Office unknown terminal requires manual inspection of both paths (`recovery_ambiguous`).
 
+For model context, the resource journal checks pending dispatch and freezes
+heads at one cursor. It omits blocked file scopes, so their old evidence is
+unavailable and independent files remain usable. Other scopes keep their
+publication barrier. Only an explicit whole-file `core.read` can inspect a
+single matching dispatched file attempt under the file lease. Search, range
+reads and preparation keep the barrier. See [mutation outcomes](text-mutations.md).
+
 Reading an old revision does not refresh or republish the head; its currentness
 still comes from frozen authority.
 

@@ -305,6 +305,10 @@ namespace RNAssistant.Core.Agent
                         continue;
                     return await FinishAsync(state, RunLifecycle.Cancelled, "cancelled", "Model request cancelled.").ConfigureAwait(false);
                 }
+                catch (Models.ResourceRequestException ex) when (ex.ErrorCode == "RESOURCE_AUTHORITY_NOT_READY")
+                {
+                    return await FinishAsync(state, RunLifecycle.Failed, "resource_authority_not_ready", ex.Message).ConfigureAwait(false);
+                }
                 catch (Exception ex)
                 {
                     return await FinishAsync(state, RunLifecycle.Failed, "model_infrastructure", ex.Message).ConfigureAwait(false);

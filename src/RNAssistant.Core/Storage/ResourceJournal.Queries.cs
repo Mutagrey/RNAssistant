@@ -87,6 +87,46 @@ namespace RNAssistant.Core.Storage
                 .Select(scope => Capture(db, scope, null))), CancellationToken.None);
         }
 
+        // Freeze the barrier and the matching heads at one journal cursor. A file
+        // without published authority may be omitted only from model context.
+        internal static ResourceAuthoritySnapshotSet CapturePublished(IResourceAuthorityStore authority,
+            IResourceMutationJournal mutations, IEnumerable<ResourceAuthorityScopeId> requested,
+            bool omitPendingFiles, CancellationToken token)
+        {
+            var scopes = requested.Where(scope => scope != null).Distinct().ToArray();
+            bool Include(ResourceAuthorityScopeId scope, bool pending)
+            {
+                if (!pending) return true;
+                if (omitPendingFiles && scope.Kind == "file") return false;
+                throw new ResourceRequestException("A resource mutation has not reached its authority publication barrier.",
+                    "RESOURCE_AUTHORITY_NOT_READY", true);
+            }
+
+            if (authority is ResourceJournal journal && ReferenceEquals(authority, mutations))
+                return journal.Access((db, cursor) => {
+                    var snapshots = new List<ResourceAuthoritySnapshot>();
+                    foreach (var scope in scopes)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        using (var query = Command(db, "SELECT 1 FROM resource_attempt WHERE scope=$scope AND state=1 LIMIT 1", scope))
+                            if (!Include(scope, query.ExecuteScalar() != null)) continue;
+                        snapshots.Add(journal.Capture(db, scope, null));
+                    }
+                    return new ResourceAuthoritySnapshotSet(snapshots);
+                }, token);
+
+            // Split stores require both sides of the publication barrier.
+            bool Ready(ResourceAuthorityScopeId scope)
+            {
+                token.ThrowIfCancellationRequested();
+                return Include(scope, mutations?.Unresolved(scope).Any(item =>
+                    item.State == MutationAttemptState.DispatchMayHaveOccurred) == true);
+            }
+            var ready = scopes.Where(Ready).ToArray();
+            var captured = authority.CaptureMany(ready);
+            return new ResourceAuthoritySnapshotSet(captured.Snapshots.Values.Where(item => Ready(item.ScopeId)));
+        }
+
         // Heads are frozen now. Optional history is pinned to this generation and
         // loaded only when requested; mutation recovery has an exact index lookup.
         private ResourceAuthoritySnapshot Capture(SqliteConnection db, ResourceAuthorityScopeId scope,

@@ -222,6 +222,83 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void WorkspaceInspectUncertainWrites()
+        {
+            foreach (var scenario in new[] { "patch", "replace", "missing", "truncated" })
+            WithTempPaths(paths => {
+                var missing = scenario == "missing";
+                var manual = missing || scenario == "truncated";
+                var tool = scenario == "patch" ? ResourceMutationToolCatalog.Patch : ResourceMutationToolCatalog.Replace;
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "inspection"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                IConversationStore chats = journal;
+                var actor = store.CreateSession(chats, workspace, "Inspect");
+                var path = Path.Combine(workspace.RootPath, "a.txt");
+                File.WriteAllText(path, "old");
+                File.WriteAllText(Path.Combine(workspace.RootPath, "b.txt"), "independent");
+                var writes = 0;
+                files.FaultPoint = stage => {
+                    if (stage != "after-dispatch") return;
+                    writes++;
+                    if (missing) File.Delete(path);
+                    if (scenario == "truncated") File.WriteAllText(path, new string('x', 300000));
+                    throw new IOException("lost read-back");
+                };
+                var edit = tool == ResourceMutationToolCatalog.Patch
+                    ? PatchArguments("a.txt", EditSet(Edit("old", "new")))
+                    : new JObject { ["target"] = "a.txt", ["query"] = "old", ["replacement"] = "new" };
+                var profile = CallableToolProfile.Explicit("inspect", new[] { "core.read", tool });
+                var requests = 0;
+                var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, request => {
+                    requests++;
+                    if (requests == 4)
+                    {
+                        var prior = new AgentProgressTracker();
+                        prior.Restore(WorkspaceConversationService.RestoreAcceptedHistory(chats.Load(actor.Id), new ChatBlobStore(paths), true));
+                        AssertTrue(prior.InspectionRequired && !prior.RequiresManualInspection, "reading B cannot clear A");
+                        AssertEqual(1, resources.Unresolved().Count, "context and B leave the original attempt pending");
+                    }
+                    if (requests == 1 || requests == 4) return NativeCall("core.read", new JObject { ["target"] = "a.txt" });
+                    if (requests == 2) return NativeCall(tool, edit);
+                    if (requests == 3) return NativeCall("core.read", new JObject { ["target"] = "b.txt" });
+                    if (manual)
+                    {
+                        var uncertain = chats.Load(actor.Id).Messages.Single(item => item.ToolName == tool &&
+                            item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown);
+                        return ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
+                            "Full inspection unavailable.", "Please verify the interrupted edit of a.txt manually.",
+                            results: new[] { new ConversationResultClaim("The edit remains uncertain.",
+                                new[] { uncertain.EvidenceReference.Alias }, ConversationAssessment.Unverified) },
+                            outcome: ConversationOutcome.UnableToComplete);
+                    }
+                    var read = chats.Load(actor.Id).Messages.Last(item => item.Activity != null &&
+                        item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Ok && item.EvidenceReference != null);
+                    return ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
+                        "Report the observed state.", "Current file inspected. Earlier write remains uncertain.",
+                        results: new[] { new ConversationResultClaim("Current file inspected.", new[] { read.EvidenceReference.Alias },
+                            ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Completed);
+                }, tool == ResourceMutationToolCatalog.Patch);
+                AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, tool + " " + run.Summary.Reason + " " + run.Summary.AssistantMessage);
+                AssertEqual(5, requests, "independent read and explicit inspection permit finish");
+                AssertEqual(1, writes, "one physical write");
+                if (missing) AssertTrue(!File.Exists(path), "inspection does not recreate the missing file");
+                else if (!manual) AssertEqual("new", File.ReadAllText(path), "actual content survived");
+                AssertEqual(0, resources.Unresolved().Count, "the file owner inspected the pending attempt");
+                AssertEqual(ExecutionHealth.Unknown, run.Summary.ExecutionHealth, "inspection preserves uncertainty");
+                journal.Rebuild();
+                var restored = chats.Load(actor.Id);
+                var tracker = new AgentProgressTracker();
+                tracker.Restore(WorkspaceConversationService.RestoreAcceptedHistory(restored, new ChatBlobStore(paths), true));
+                AssertEqual(manual, tracker.InspectionRequired, "only the matching fresh observation satisfies inspection");
+                AssertEqual(manual, tracker.RequiresManualInspection, "incomplete inspection requires manual verification after rebuild");
+                AssertEqual(1, restored.Messages.Count(item => item.ToolName == tool &&
+                    item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown), "the original terminal stays unknown");
+            });
+        }
+
         private static void WorkspacePatchAndReplaceReceipts(bool strict)
         {
             WithTempPaths(paths => {

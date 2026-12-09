@@ -96,12 +96,11 @@ namespace RNAssistant.Office.Services
         }
 
         internal ResourceAuthoritySnapshotSet CaptureMany(IReadOnlyList<ResourceAuthorityScopeId> scopes)
-        {
-            EnsureReady(scopes);
-            var snapshot = _authority.CaptureMany(scopes);
-            EnsureReady(scopes);
-            return snapshot;
-        }
+        { return ResourceJournal.CapturePublished(_authority, _mutations, scopes, false, System.Threading.CancellationToken.None); }
+
+        internal ResourceAuthoritySnapshotSet CaptureModelContext(IEnumerable<ResourceAuthorityScopeId> scopes,
+            System.Threading.CancellationToken token)
+        { return ResourceJournal.CapturePublished(_authority, _mutations, scopes, true, token); }
 
         internal ResourceAuthoritySnapshot CapturePublishedHead(ResourceAuthorityScopeId scope, ResourceIdentity identity)
         {
@@ -123,8 +122,8 @@ namespace RNAssistant.Office.Services
 
         private void EnsureReady(IEnumerable<ResourceAuthorityScopeId> scopes)
         {
-            if (_mutations != null && _mutations.Unresolved().Any(attempt =>
-                attempt.State == MutationAttemptState.DispatchMayHaveOccurred && scopes.Contains(attempt.ScopeId)))
+            if (_mutations != null && scopes.Distinct().Any(scope => _mutations.Unresolved(scope).Any(attempt =>
+                attempt.State == MutationAttemptState.DispatchMayHaveOccurred)))
                 throw new ResourceRequestException("A resource mutation has not reached its authority publication barrier.",
                     "RESOURCE_AUTHORITY_NOT_READY", true);
         }

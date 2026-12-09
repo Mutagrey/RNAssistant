@@ -1945,10 +1945,10 @@ namespace RNAssistant.Runtime
                     .Concat(active).ToArray();
                 _taskLists.ReconcileInterrupted();
                 _plans.ReconcileInterrupted();
-                return _skillPublications.CaptureAuthority(bounded.SelectMany(item =>
+                return _skillPublications.CaptureModelContext(bounded.SelectMany(item =>
                     item.ResourceEvidence ?? new List<ResourceEvidence>()).Select(item => item.ScopeId)
                     .Concat((_session.Context?.Notes ?? new List<ContextNote>()).Where(item => item?.Evidence != null).Select(item => item.Evidence.ScopeId))
-                    .Concat(new[] { TaskListPublication.Scope(_session), _plans.Scope }));
+                    .Concat(new[] { TaskListPublication.Scope(_session), _plans.Scope }), cancellationToken);
             }
 
             private void RetainDeliveredObservations(ModelContextSnapshot snapshot)
@@ -2446,8 +2446,18 @@ namespace RNAssistant.Runtime
                 {
                     var unknown = context.MayHaveDispatched || error is WorkspaceFileException file && file.Code == "effect_unknown";
                     var failure = unknown ? error : PreparationFailure(context, error);
-                    var recovery = unknown ? null : Recovery(context, failure);
-                    return Return(unknown ? ToolResult.Unknown(error.Message) : Failure(failure), unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.None,
+                    if (unknown)
+                    {
+                        var identity = (error as WorkspaceFileException)?.InspectionTarget;
+                        var target = _operation == ResourceMutationToolCatalog.Copy || _operation == ResourceMutationToolCatalog.Move
+                            ? Value(context, "destination") : Value(context, "target");
+                        var inspection = identity == null ? null : new ToolRecoveryContract(ToolFailureKind.UnconfirmedEffect,
+                            ToolRetryPolicy.None, identity, ResourceRepresentations.Text, target, readScope: ToolRecoveryReadScope.Whole);
+                        return Return(ToolResult.Unknown(error.Message + " Inspect the current file with core.read: " + target),
+                            ToolEffectEvidence.Unknown, recovery: inspection);
+                    }
+                    var recovery = Recovery(context, failure);
+                    return Return(Failure(failure), ToolEffectEvidence.None,
                         RefreshSource(recovery, token).FirstOrDefault(), recovery: recovery);
                 }
             }

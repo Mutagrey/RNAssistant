@@ -223,6 +223,7 @@ namespace RNAssistant.Harness
                 Test("workspace: failed read activity preserves outcome and target", () => WorkspaceAcceptedCallHistory(failedRead: true)),
                 Test("workspace: invalid tool contribution does not break catalog", WorkspaceSkipsInvalidToolContribution),
                 Test("workspace: discovery admission restart and binding drift", WorkspaceDiscoveryAdmitsAndRestoresExactTools),
+                Test("workspace: inspect uncertain patch and replace", WorkspaceInspectUncertainWrites),
                 Test("workspace: patch and replace receipts JSON object", () => WorkspacePatchAndReplaceReceipts(false)),
                 Test("workspace: patch and replace receipts JSON schema", () => WorkspacePatchAndReplaceReceipts(true)),
                 Test("workspace: patch wire limit JSON object", () => WorkspacePatchWireMatchesNativeLimit(false)),

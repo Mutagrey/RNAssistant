@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Storage;
@@ -57,17 +58,19 @@ namespace RNAssistant.Core.Services
             return new ResourceMutationReadBack(identity, true, "catalog-state", payload.Sha256, payload, parts: parts);
         }
 
-        public ResourceRef Current(string kind)
+        public ResourceRef Current(string kind) => Current(kind, CancellationToken.None);
+
+        private ResourceRef Current(string kind, CancellationToken token)
         {
             if (!Owns(kind)) throw new InvalidOperationException("Unsupported skill catalog kind.");
             var identity = new ResourceIdentity(ResourceUri.Create("catalog", kind));
-            var head = CaptureReady().Get(ScopeId).GetHead(identity);
+            var head = CaptureReady(token: token).Get(ScopeId).GetHead(identity);
             if (head == null)
                 // Another request may be publishing the first snapshot. Wait for
                 // that short storage lease, then read its head before publishing.
-                using (_journal.AcquireScope(ScopeId, waitForOwner: true))
+                using (_journal.AcquireScope(ScopeId, waitForOwner: true, token: token))
                 {
-                    var snapshot = CaptureReady().Get(ScopeId);
+                    var snapshot = CaptureReady(token: token).Get(ScopeId);
                     head = snapshot.GetHead(identity);
                     if (head == null) return Publish(identity, snapshot, null, AuthorityCommitReason.InitialObservation);
                 }
@@ -81,19 +84,18 @@ namespace RNAssistant.Core.Services
             return CaptureReady(additionalScopes);
         }
 
-        private ResourceAuthoritySnapshotSet CaptureReady(IEnumerable<ResourceAuthorityScopeId> additionalScopes = null)
+        internal ResourceAuthoritySnapshotSet CaptureModelContext(IEnumerable<ResourceAuthorityScopeId> scopes, CancellationToken token)
         {
-            var scopes = (additionalScopes ?? Enumerable.Empty<ResourceAuthorityScopeId>()).Concat(new[] { ScopeId }).Distinct().ToArray();
-            EnsureReady(scopes);
-            var captured = _authority.CaptureMany(scopes);
-            EnsureReady(scopes);
-            return captured;
+            token.ThrowIfCancellationRequested();
+            Current("skills", token); Current(BuiltInKind, token);
+            return ResourceJournal.CapturePublished(_authority, _journal, scopes.Concat(new[] { ScopeId }), true, token);
         }
 
-        private void EnsureReady(ResourceAuthorityScopeId[] scopes)
+        private ResourceAuthoritySnapshotSet CaptureReady(IEnumerable<ResourceAuthorityScopeId> additionalScopes = null,
+            CancellationToken token = default(CancellationToken))
         {
-            if (_journal.Unresolved().Any(attempt => attempt.State == MutationAttemptState.DispatchMayHaveOccurred && scopes.Contains(attempt.ScopeId)))
-                throw new ResourceRequestException("A resource mutation has not reached its authority publication barrier.", "RESOURCE_AUTHORITY_NOT_READY", true);
+            var scopes = (additionalScopes ?? Enumerable.Empty<ResourceAuthorityScopeId>()).Concat(new[] { ScopeId });
+            return ResourceJournal.CapturePublished(_authority, _journal, scopes, false, token);
         }
 
         public SkillCatalogSnapshot Capture()

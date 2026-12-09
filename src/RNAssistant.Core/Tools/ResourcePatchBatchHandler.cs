@@ -326,6 +326,13 @@ namespace RNAssistant.Core.Tools
             return InvalidArguments(PatchDiagnostic.Create("patch_target_limit",
                 "The patch package exceeds the shared target bound. Split it into smaller calls; no target was changed."));
         }
+        private static ResourceEffect UnconfirmedEffect(PatchTargetPlan plan)
+        {
+            return new ResourceEffect("patch_unknown_" + Guid.NewGuid().ToString("N"),
+                ResourceMutationToolCatalog.Patch, ResourceEffectOutcome.UnknownAfterDispatch,
+                new[] { new ResourceImpact(plan.EffectIdentity ?? plan.Source.Identity, ResourceImpactRelation.Exact) });
+        }
+
         private static ToolPreparationResult RejectPreparation(PatchBatchResult result, int index, PatchDiagnostic diagnostic, ToolRecoveryContract recovery = null,
             IReadOnlyList<ResourceEvidence> resourceEvidence = null)
         {
@@ -414,6 +421,8 @@ namespace RNAssistant.Core.Tools
                         status = row.Status = effects[i].Status = ResourceTargetStatus.Unknown;
                         effects[i].After = null;
                     }
+                    if (status == ResourceTargetStatus.Unknown && effects[i].Effect == null)
+                        effects[i].Effect = UnconfirmedEffect(prepared.Targets[i].Plan);
                     if (status == ResourceTargetStatus.Changed || status == ResourceTargetStatus.Unchanged)
                     {
                         try
@@ -443,10 +452,7 @@ namespace RNAssistant.Core.Tools
                         // Completion publication can fail after the target wrote.
                         // Keep the prepared identity inspectable without inventing
                         // an after revision or upgrading the uncertain outcome.
-                        var plan = prepared.Targets[i].Plan;
-                        effects[i].Effect = new ResourceEffect("patch_unknown_" + Guid.NewGuid().ToString("N"),
-                            ResourceMutationToolCatalog.Patch, ResourceEffectOutcome.UnknownAfterDispatch,
-                            new[] { new ResourceImpact(plan.EffectIdentity ?? plan.Source.Identity, ResourceImpactRelation.Exact) });
+                        effects[i].Effect = UnconfirmedEffect(prepared.Targets[i].Plan);
                     }
                     row.Diagnostic = dispatched ? PatchDiagnostic.Unknown() : PatchDiagnostic.From(ex);
                     break;

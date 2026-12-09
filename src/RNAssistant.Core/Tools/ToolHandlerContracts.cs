@@ -14,7 +14,9 @@ namespace RNAssistant.Core.Tools
         RejectedNoEffect,
         ConflictNoEffect,
         BusyNoEffect,
-        ToolDefect
+        ToolDefect,
+        UnconfirmedEffect,
+        InspectionUnavailable
     }
 
     [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]

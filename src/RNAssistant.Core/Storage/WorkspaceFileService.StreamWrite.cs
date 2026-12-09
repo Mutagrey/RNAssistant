@@ -164,7 +164,7 @@ namespace RNAssistant.Core.Storage
             {
                 if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; }
                 throw new WorkspaceFileException("effect_unknown",
-                    "Large-file restore or publication is uncertain; reconcile before retrying. " + error.Message);
+                    "Large-file restore or publication is uncertain; reconcile before retrying. " + error.Message, attempt.Target);
             }
         }
 
@@ -348,7 +348,7 @@ namespace RNAssistant.Core.Storage
                 catch (Exception error)
                 {
                     if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; }
-                    throw new WorkspaceFileException("effect_unknown", "File publication is uncertain; inspect before retrying. " + error.Message);
+                    throw new WorkspaceFileException("effect_unknown", "File publication is uncertain; inspect before retrying. " + error.Message, attempt.Target);
                 }
                 finally
                 {
@@ -388,7 +388,7 @@ namespace RNAssistant.Core.Storage
                     _authority.Publish(commit); _journal.Resolve(attempt.AttemptId, commit.CommitId); return true;
                 }
                 catch (Exception error)
-                { if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; } throw new WorkspaceFileException("effect_unknown", "Directory creation is uncertain. " + error.Message); }
+                { if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; } throw new WorkspaceFileException("effect_unknown", "Directory creation is uncertain. " + error.Message, attempt.Target); }
             }
         }
         private static void VerifyLargePatchSource(string path, ResourceRevisionMetadata revision)

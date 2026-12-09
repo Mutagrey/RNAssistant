@@ -136,6 +136,9 @@ namespace RNAssistant.Core.Services
             CancellationToken token = default(CancellationToken))
         { return Project(_files.ReadModelText(_workspace, relativePath, maximumCharacters, token), false); }
 
+        internal ResourceReadObservation InspectModelText(string relativePath, int maximumCharacters, CancellationToken token)
+        { return Project(_files.InspectModelText(_workspace, relativePath, maximumCharacters, token), false); }
+
         public ResourceReadObservation ReadCharacters(string relativePath, int startChar, int charCount,
             CancellationToken token = default(CancellationToken),
             int maximumCharacters = WorkspaceFileService.MaximumWindowTextCharacters)

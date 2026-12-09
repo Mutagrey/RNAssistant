@@ -15,7 +15,9 @@ namespace RNAssistant.Core.Storage
     public sealed class WorkspaceFileException : IOException
     {
         public string Code { get; private set; }
-        public WorkspaceFileException(string code, string message) : base(message) { Code = code; }
+        public ResourceIdentity InspectionTarget { get; private set; }
+        public WorkspaceFileException(string code, string message, ResourceIdentity inspectionTarget = null) : base(message)
+        { Code = code; InspectionTarget = inspectionTarget; }
     }
 
     public sealed class WorkspaceFileObservation
@@ -427,6 +429,27 @@ namespace RNAssistant.Core.Storage
         public WorkspaceFileSnapshot CaptureFile(WorkspaceDescriptor workspace, string relativePath, long maximumBytes,
             CancellationToken token = default(CancellationToken), Action<FileTransferProgress> progress = null,
             bool markUnknownOnSizeRefusal = false)
+        { return CaptureFileCore(workspace, relativePath, maximumBytes, token, progress, markUnknownOnSizeRefusal, false); }
+
+        // Only a direct, whole-file model read requests inspection. Search, previews,
+        // ordinary reads and mutation preparation must never resolve an attempt.
+        internal WorkspaceFileObservation InspectModelText(WorkspaceDescriptor workspace, string relativePath,
+            int maximumCharacters, CancellationToken token)
+        {
+            if (maximumCharacters < 1 || maximumCharacters > MaximumWindowTextCharacters)
+                throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
+            var snapshot = CaptureFileCore(workspace, relativePath, long.MaxValue, token, null, false, true);
+            try
+            {
+                return ReadTextWindow(workspace, relativePath,
+                    new ResourceTextWindow(0, maximumCharacters, false, maximumCharacters, true), token, snapshot, true);
+            }
+            catch (WorkspaceFileException error)
+            { throw new WorkspaceFileException(error.Code, error.Message, snapshot.Reference.Identity); }
+        }
+
+        private WorkspaceFileSnapshot CaptureFileCore(WorkspaceDescriptor workspace, string relativePath, long maximumBytes,
+            CancellationToken token, Action<FileTransferProgress> progress, bool markUnknownOnSizeRefusal, bool inspect)
         {
             if (maximumBytes < 1) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             token.ThrowIfCancellationRequested();
@@ -434,8 +457,34 @@ namespace RNAssistant.Core.Storage
             using (AcquireFileScope(path, out var id, out var scope, token))
             {
                 token.ThrowIfCancellationRequested();
-                EnsureNoUnresolved(scope);
                 ResolvePath(workspace, relativePath, false);
+                var pending = _journal.Unresolved(scope);
+                if (pending.Count != 0)
+                {
+                    if (!inspect) throw UnresolvedFile();
+                    if (pending.Count != 1 || pending[0].State != MutationAttemptState.DispatchMayHaveOccurred ||
+                        !pending[0].Target.Equals(Identity(id)) || pending[0].Operation == "files.mkdir" ||
+                        ((pending[0].Operation == "files.create" || pending[0].Operation == "files.replace") &&
+                            pending[0].Payload?.ContentType == "application/octet-stream"))
+                        throw new WorkspaceFileException("recovery_ambiguous", "The pending operation requires manual inspection.", Identity(id));
+                    try
+                    {
+                        var result = ReconcileUnderLease(workspace, relativePath, path, id, scope, pending, token);
+                        var current = result.Current;
+                        if (current == null)
+                            throw new WorkspaceFileException("resource_not_found", "The file is absent after inspection. The earlier effect remains unknown.");
+                        if (current.RelativePath != relativePath)
+                            throw new WorkspaceFileException("target_changed", "The file is now at " + current.RelativePath + ". Read that path explicitly.");
+                        var revision = _revisions.GetRevision(scope, current.Reference);
+                        _revisions.RegisterView(scope, new ResourceRevisionView(current.Reference, ResourceRepresentations.Raw,
+                            revision.ContentSha256, revision.Payload, ResourceCoverage.Whole()));
+                        return new WorkspaceFileSnapshot(relativePath, PublishedEvidence(current.Reference, ResourceRepresentations.Raw));
+                    }
+                    catch (WorkspaceFileException error) when (error.Code != "target_changed")
+                    { throw new WorkspaceFileException(error.Code, error.Message, Identity(id)); }
+                    catch (Exception error) when (error is UnauthorizedAccessException || error is IOException && !(error is WorkspaceFileException))
+                    { throw new WorkspaceFileException("inspection_unavailable", error.Message, Identity(id)); }
+                }
                 if (!File.Exists(path))
                 {
                     ObserveMissing(scope, id);
@@ -631,10 +680,9 @@ namespace RNAssistant.Core.Storage
         {
             var scopes = (evidence ?? Enumerable.Empty<ResourceEvidence>()).Where(item => item != null)
                 .Select(item => item.ScopeId).Distinct().ToArray();
-            if (_journal.Unresolved().Any(attempt => attempt.State == MutationAttemptState.DispatchMayHaveOccurred &&
-                scopes.Contains(attempt.ScopeId)))
-                throw new WorkspaceFileException("unresolved_previous_effect", "File authority has an unresolved dispatch.");
-            return _authority.CaptureMany(scopes);
+            try { return ResourceJournal.CapturePublished(_authority, _journal, scopes, false, CancellationToken.None); }
+            catch (ResourceRequestException error) when (error.ErrorCode == "RESOURCE_AUTHORITY_NOT_READY")
+            { throw UnresolvedFile(); }
         }
 
         public WorkspaceFileObservation ReadExactText(WorkspaceDescriptor workspace, string relativePath, ResourceRef exact)
@@ -878,7 +926,7 @@ namespace RNAssistant.Core.Storage
                         throw;
                     }
                     throw new WorkspaceFileException("effect_unknown",
-                        "Move dispatch or publication is uncertain; reconcile before retry. " + ex.Message);
+                        "Move dispatch or publication is uncertain; reconcile before retry. " + ex.Message, attempt.Target);
                 }
             }
         }
@@ -1011,7 +1059,7 @@ namespace RNAssistant.Core.Storage
                 {
                     if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; }
                     throw new WorkspaceFileException("effect_unknown",
-                        "Delete dispatch or publication is uncertain; reconcile before retry. " + ex.Message);
+                        "Delete dispatch or publication is uncertain; reconcile before retry. " + ex.Message, attempt.Target);
                 }
             }
         }
@@ -1147,84 +1195,89 @@ namespace RNAssistant.Core.Storage
             var path = ResolvePath(workspace, relativePath, false);
             using (AcquireFileScope(path, out var id, out var scope))
             {
-                var attempts = _journal.Unresolved().Where(item => item.ScopeId.Equals(scope)).ToArray();
-                if (attempts.Length == 0)
-                    throw new WorkspaceFileException("no_pending_effect", "This file has no unresolved mutation attempt.");
-                foreach (var prepared in attempts.Where(item => item.State == MutationAttemptState.Prepared))
-                {
-                    _journal.AbandonBeforeDispatch(prepared.AttemptId);
-                    if (prepared.Operation == "files.move") RemoveMoveIntent(prepared.AttemptId);
-                }
-                var dispatched = attempts.Where(item => item.State == MutationAttemptState.DispatchMayHaveOccurred).ToArray();
-                if (dispatched.Length == 0)
-                    return new WorkspaceFileRecoveryResult
-                    { Outcome = WorkspaceRecoveryOutcome.AbandonedBeforeDispatch, Exists = File.Exists(path) };
-                if (dispatched.Length != 1)
-                    throw new WorkspaceFileException("recovery_ambiguous", "Multiple dispatched attempts require manual inspection.");
-                var attempt = dispatched[0];
-                var snapshot = _authority.Capture(scope);
-                var published = snapshot.FindMutationCommit(attempt.AttemptId);
-                if (attempt.Operation == "files.move")
-                    return ReconcileMove(workspace, scope, id, attempt, snapshot, published);
-                if (published != null)
-                {
-                    _journal.Resolve(attempt.AttemptId, published.CommitId);
-                    return new WorkspaceFileRecoveryResult
-                    { Outcome = WorkspaceRecoveryOutcome.AlreadyPublished, Exists = File.Exists(path) || attempt.Operation == "files.mkdir" && Directory.Exists(path),
-                        Current = File.Exists(path) && attempt.Payload?.ContentType != "application/octet-stream" &&
-                            new FileInfo(path).Length <= MaximumTextBytes
-                            ? ReadCurrentUnderLease(scope, id, relativePath, path) : null };
-                }
-
-                var before = snapshot.GetHead(Identity(id));
-                WorkspaceFileObservation observed = null;
-                ResourceHeadState after;
-                if (File.Exists(path) || attempt.Operation == "files.mkdir" && Directory.Exists(path))
-                {
-                    var raw = attempt.Payload?.ContentType == "application/octet-stream" ||
-                        File.Exists(path) && new FileInfo(path).Length > MaximumTextBytes;
-                    string text = null; PayloadRef body;
-                    if (attempt.Operation == "files.mkdir") body = attempt.Payload;
-                    else if (raw)
-                    {
-                        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        {
-                            if (input.Length > 256L * 1024 * 1024 &&
-                                attempt.Operation != "files.patch" &&
-                                attempt.Operation != "files.restore" &&
-                                attempt.Payload?.ContentType != "text/plain; charset=utf-8")
-                                throw new WorkspaceFileException("file_too_large", "Recovery exceeds the binary file budget.");
-                            long length; var digest = ChatBlobStore.HashFile(input, out length, CancellationToken.None, null);
-                            body = PayloadRef.FromBlob(_blobs.StoreHashedFile(input, digest, length, "application/octet-stream", CancellationToken.None, null));
-                        }
-                    }
-                    else { var bytes = ReadBounded(path); text = Decode(bytes); body = PayloadRef.FromBlob(_blobs.StoreBytes(bytes, "text/plain; charset=utf-8")); }
-                    var hash = body.Sha256;
-                    var exact = before?.Knowledge == HeadKnowledge.Known &&
-                        _revisions.GetRevision(scope, before.Revision)?.ContentSha256 == hash ? before.Revision.Copy() : NewRevision(id);
-                    if (before?.Revision?.Revision != exact.Revision)
-                        _revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, hash, body, before?.Revision));
-                    _revisions.RegisterView(scope, new ResourceRevisionView(exact, attempt.Operation == "files.mkdir" ? ResourceRepresentations.Metadata : raw ? ResourceRepresentations.Raw : "text", hash, body, ResourceCoverage.Whole()));
-                    after = ResourceHeadState.Known(exact, snapshot.Generation + 1, "reconciled-unknown-effect");
-                    observed = new WorkspaceFileObservation
-                    { RelativePath = relativePath, Text = text, Reference = exact, ContentSha256 = hash };
-                }
-                else after = ResourceHeadState.Unavailable(Identity(id), snapshot.Generation + 1,
-                    "reconciled-missing-file-after-unknown-effect");
-                var effect = new ResourceEffect("fx_" + Guid.NewGuid().ToString("N"), attempt.Operation,
-                    ResourceEffectOutcome.UnknownAfterDispatch,
-                    new[] { new ResourceImpact(Identity(id), ResourceImpactRelation.Exact,
-                        before: before?.Revision, after: observed?.Reference, changeKind: "reconciled-current-state") },
-                    "Current state inspected; causality of interrupted dispatch is not proven.");
-                var commit = ResourceAuthorityCommit.Create(scope, snapshot.Generation, effect,
-                    new[] { new ResourceHeadChange(Identity(id), before, after) },
-                    AuthorityCommitReason.Reconciliation, attempt.AttemptId);
-                _authority.Publish(commit);
-                _journal.Resolve(attempt.AttemptId, commit.CommitId);
-                return new WorkspaceFileRecoveryResult
-                { Outcome = WorkspaceRecoveryOutcome.UnknownAfterDispatch, Exists = observed != null,
-                    Current = observed };
+                return ReconcileUnderLease(workspace, relativePath, path, id, scope, _journal.Unresolved(scope), CancellationToken.None);
             }
+        }
+
+        private WorkspaceFileRecoveryResult ReconcileUnderLease(WorkspaceDescriptor workspace, string relativePath,
+            string path, string id, ResourceAuthorityScopeId scope, IReadOnlyList<MutationAttempt> attempts, CancellationToken token)
+        {
+            if (attempts.Count == 0)
+                throw new WorkspaceFileException("no_pending_effect", "This file has no unresolved mutation attempt.");
+            foreach (var prepared in attempts.Where(item => item.State == MutationAttemptState.Prepared))
+            {
+                _journal.AbandonBeforeDispatch(prepared.AttemptId);
+                if (prepared.Operation == "files.move") RemoveMoveIntent(prepared.AttemptId);
+            }
+            var dispatched = attempts.Where(item => item.State == MutationAttemptState.DispatchMayHaveOccurred).ToArray();
+            if (dispatched.Length == 0)
+                return new WorkspaceFileRecoveryResult
+                { Outcome = WorkspaceRecoveryOutcome.AbandonedBeforeDispatch, Exists = File.Exists(path) };
+            if (dispatched.Length != 1)
+                throw new WorkspaceFileException("recovery_ambiguous", "Multiple dispatched attempts require manual inspection.");
+            var attempt = dispatched[0];
+            var snapshot = _authority.Capture(scope);
+            var published = snapshot.FindMutationCommit(attempt.AttemptId);
+            if (attempt.Operation == "files.move")
+                return ReconcileMove(workspace, scope, id, attempt, snapshot, published);
+            if (published != null)
+            {
+                _journal.Resolve(attempt.AttemptId, published.CommitId);
+                return new WorkspaceFileRecoveryResult
+                { Outcome = WorkspaceRecoveryOutcome.AlreadyPublished, Exists = File.Exists(path) || attempt.Operation == "files.mkdir" && Directory.Exists(path),
+                    Current = File.Exists(path) && attempt.Payload?.ContentType != "application/octet-stream" &&
+                        new FileInfo(path).Length <= MaximumTextBytes
+                        ? ReadCurrentUnderLease(scope, id, relativePath, path) : null };
+            }
+
+            var before = snapshot.GetHead(Identity(id));
+            WorkspaceFileObservation observed = null;
+            ResourceHeadState after;
+            if (File.Exists(path) || attempt.Operation == "files.mkdir" && Directory.Exists(path))
+            {
+                var raw = attempt.Payload?.ContentType == "application/octet-stream" ||
+                    File.Exists(path) && new FileInfo(path).Length > MaximumTextBytes;
+                string text = null; PayloadRef body;
+                if (attempt.Operation == "files.mkdir") body = attempt.Payload;
+                else if (raw)
+                {
+                    using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        if (input.Length > 256L * 1024 * 1024 &&
+                            attempt.Operation != "files.patch" &&
+                            attempt.Operation != "files.restore" &&
+                            attempt.Payload?.ContentType != "text/plain; charset=utf-8")
+                            throw new WorkspaceFileException("file_too_large", "Recovery exceeds the binary file budget.");
+                        long length; var digest = ChatBlobStore.HashFile(input, out length, token, null);
+                        body = PayloadRef.FromBlob(_blobs.StoreHashedFile(input, digest, length, "application/octet-stream", token, null));
+                    }
+                }
+                else { var bytes = ReadBounded(path); text = Decode(bytes); body = PayloadRef.FromBlob(_blobs.StoreBytes(bytes, "text/plain; charset=utf-8")); }
+                var hash = body.Sha256;
+                var exact = before?.Knowledge == HeadKnowledge.Known &&
+                    _revisions.GetRevision(scope, before.Revision)?.ContentSha256 == hash ? before.Revision.Copy() : NewRevision(id);
+                if (before?.Revision?.Revision != exact.Revision)
+                    _revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, hash, body, before?.Revision));
+                _revisions.RegisterView(scope, new ResourceRevisionView(exact, attempt.Operation == "files.mkdir" ? ResourceRepresentations.Metadata : raw ? ResourceRepresentations.Raw : "text", hash, body, ResourceCoverage.Whole()));
+                after = ResourceHeadState.Known(exact, snapshot.Generation + 1, "reconciled-unknown-effect");
+                observed = new WorkspaceFileObservation
+                { RelativePath = relativePath, Text = text, Reference = exact, ContentSha256 = hash };
+            }
+            else after = ResourceHeadState.Unavailable(Identity(id), snapshot.Generation + 1,
+                "reconciled-missing-file-after-unknown-effect");
+            var effect = new ResourceEffect("fx_" + Guid.NewGuid().ToString("N"), attempt.Operation,
+                ResourceEffectOutcome.UnknownAfterDispatch,
+                new[] { new ResourceImpact(Identity(id), ResourceImpactRelation.Exact,
+                    before: before?.Revision, after: observed?.Reference, changeKind: "reconciled-current-state") },
+                "Current state inspected; causality of interrupted dispatch is not proven.");
+            var commit = ResourceAuthorityCommit.Create(scope, snapshot.Generation, effect,
+                new[] { new ResourceHeadChange(Identity(id), before, after) },
+                AuthorityCommitReason.Reconciliation, attempt.AttemptId);
+            _authority.Publish(commit);
+            _journal.Resolve(attempt.AttemptId, commit.CommitId);
+            return new WorkspaceFileRecoveryResult
+            { Outcome = WorkspaceRecoveryOutcome.UnknownAfterDispatch, Exists = observed != null,
+                Current = observed };
         }
 
         private WorkspaceFileRecoveryResult ReconcileMove(WorkspaceDescriptor workspace,
@@ -1415,7 +1468,7 @@ namespace RNAssistant.Core.Storage
                     throw;
                 }
                 throw new WorkspaceFileException("effect_unknown",
-                    "File dispatch or publication is uncertain; inspect the file and mutation journal before retry. " + ex.Message);
+                    "File dispatch or publication is uncertain; inspect the file and mutation journal before retry. " + ex.Message, attempt.Target);
             }
         }
 
@@ -1488,9 +1541,14 @@ namespace RNAssistant.Core.Storage
 
         private void EnsureNoUnresolved(ResourceAuthorityScopeId scope)
         {
-            if (_journal.Unresolved().Any(attempt => attempt.ScopeId.Equals(scope)))
-                throw new WorkspaceFileException("unresolved_previous_effect",
-                    "A possible previous file effect is unresolved; reconcile it before another write.");
+            if (_journal.Unresolved(scope).Count != 0)
+                throw UnresolvedFile();
+        }
+
+        private static WorkspaceFileException UnresolvedFile()
+        {
+            return new WorkspaceFileException("unresolved_previous_effect",
+                "A possible previous file effect is unresolved. Inspect the current file with a whole core.read before another write.");
         }
 
         private IDisposable AcquireFileScope(string absolutePath, out string id, out ResourceAuthorityScopeId scope,

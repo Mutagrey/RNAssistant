@@ -92,6 +92,12 @@ target ordinal. If the file publication survives an interruption before the chat
 terminal, recovery retains the owner receipt and reports the interrupted call
 as Unknown. Reopening the chat never repeats the file operation.
 
+The terminal retains the exact inspection target for uncertain file writes.
+Replay rebuilds the outstanding inspection from the same facts. A later complete
+live observation of that target allows progress while cumulative health stays
+Unknown. A failed exact inspection can require manual verification. An unrelated
+read or a retained historical body leaves the obligation open.
+
 Current-chat `chat.rename` validates the accepted title, self target and changed/
 no-op status against metadata in that same terminal commit. Addressed rename writes
 the exact target metadata first and stores a deterministic target OperationId/revision

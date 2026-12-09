@@ -26,6 +26,7 @@ namespace RNAssistant.Core.Agent
             internal ToolOperationReference Operation;
             internal DateTime? AfterUtc;
             internal bool ManualVerification;
+            internal bool InspectionUnavailable;
         }
         private readonly List<PendingInspection> _inspections = new List<PendingInspection>();
         private readonly HashSet<string> _unknown = new HashSet<string>(StringComparer.Ordinal);
@@ -70,7 +71,7 @@ namespace RNAssistant.Core.Agent
         // Reconstructed from terminal facts; never clears unknown replay guards.
         internal bool InspectionRequired => _inspections.Count != 0;
         internal bool RequiresManualInspection => InspectionRequired && _inspections.All(item =>
-            item.ManualVerification && item.Operation == null);
+            (item.ManualVerification || item.InspectionUnavailable) && item.Operation == null);
         internal string InspectionGuidance => RequiresManualInspection ? ModelProtocolWire.ManualInspectionGuidance : ModelProtocolWire.UnknownEffectGuidance;
 
         internal void RetainReplayGuard(ToolCall call, ToolExecutionProgress progress)
@@ -141,7 +142,15 @@ namespace RNAssistant.Core.Agent
                     else _nativeUnknown.Remove(key);
                     if (progress.OpaqueAction) _opaqueUnknown.Add(key);
                 }
-                var targets = (effect?.Impacts ?? new ResourceImpact[0]).Select(impact => impact.Identity)
+                // A partial batch only owes inspection for its uncertain members.
+                // Older terminals may retain the exact source without a child effect.
+                var affected = effect?.Targets?.Count > 0
+                    ? effect.Targets.Where(item => item.Status == ResourceTargetStatus.Unknown)
+                        .SelectMany(item => item.Effect?.Impacts.Count > 0
+                            ? item.Effect.Impacts.Select(impact => impact.Identity)
+                            : new[] { item.Source?.Identity }).Where(identity => identity != null)
+                    : (effect?.Impacts ?? new ResourceImpact[0]).Select(impact => impact.Identity);
+                var targets = affected
                     .Concat(progress.Recovery?.ResourceIdentity == null ? new ResourceIdentity[0] :
                         new[] { progress.Recovery.ResourceIdentity }).Distinct().ToArray();
                 // Native work owns an exact status scope, not a whole-table scan.
@@ -176,6 +185,18 @@ namespace RNAssistant.Core.Agent
                 // by policy. Equal results advise planning; run limits still apply.
             }
             var observations = (evidence ?? new ResourceEvidence[0]).Where(e => e != null).ToArray();
+            if (progress.IndependentLocalRead)
+            {
+                foreach (var pending in _inspections.Where(item => item.Target != null && item.Operation == null))
+                {
+                    if ((progress.Recovery?.FailureKind == ToolFailureKind.InspectionUnavailable &&
+                        pending.Target.Equals(progress.Recovery.ResourceIdentity)) ||
+                        observations.Any(item => item.ScopeId.Kind == "file" && pending.Target.Equals(item.Resource.Identity) &&
+                            !item.Immutable && !item.Complete && item.ReadMetadata?.RequestedCoverage?.Kind == ResourceCoverageKinds.Whole &&
+                            item.ObservedAt > pending.AfterUtc))
+                        pending.InspectionUnavailable = true;
+                }
+            }
             if (progress.ObservedAfterInput)
             {
                 _unchanged.Clear();
