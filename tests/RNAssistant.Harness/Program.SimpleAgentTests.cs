@@ -319,6 +319,15 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void AssertRejectedAttempt(ChatSession session, string text)
+        {
+            var attempt = session.Messages.Where(message => message.Activity?.Kind == "model_attempt")
+                .Select(ConversationRunProjection.ReadRetainedAttempt).Single(item => item.Body.Message == text);
+            AssertEqual(ModelRuntimeDisposition.Rejected, attempt.Runtime, "rejected response retained for inspection");
+            AssertTrue(!ContextCompactionRuntime.BuildActiveWindow(session).Any(message =>
+                (message.Content ?? string.Empty).Contains(text)), "rejected response excluded from model history");
+        }
+
         private static void SimpleAgentRejectsContinueThenWaitsForReply()
         {
             foreach (var responseMode in new[] { AgentResponseModes.JsonSchema, AgentResponseModes.JsonObject })
@@ -356,8 +365,7 @@ namespace RNAssistant.Harness
                 AssertEqual("format_repair", (string)repairBody["type"], "unsupported continue receives typed repair");
                 AssertContains((string)repairBody["instruction"], ModelProtocolWire.RepairResponseGuidance(responseMode == AgentResponseModes.JsonSchema, true), "repair follows the selected control contract without duplicating its full prompt");
                 AssertContains((string)repairBody["instruction"], ModelProtocolWire.MessageFieldGuidance, "repair does not require per-call narration");
-                AssertTrue(!session.Messages.Any(message => (message.Content ?? "").Contains("I will continue.")),
-                    "rejected narrative never enters durable chat history");
+                AssertRejectedAttempt(session, "I will continue.");
                 if (responseMode == AgentResponseModes.JsonSchema)
                 {
                     AssertTrue(JToken.DeepEquals(new JArray("execute", "reflection", "finish"),
@@ -723,8 +731,8 @@ namespace RNAssistant.Harness
                 "Create a report.", adapter, tools, skills, new DocumentContext(), new AppSettings(),
                 NewSession(adapter), null);
             var prompt = FlattenSimple(messages);
-            AssertContains(prompt, "\"type\":\"function\"", "native-like tool JSON");
-            AssertContains(prompt, "schemaLoaded", "runtime identifies callable schemas in the compact context");
+            AssertContains(prompt, "### excel.sheet.add", "callable tool definition");
+            AssertContains(prompt, "## Capabilities — available now", "runtime identifies callable schemas in the compact context");
             AssertContains(prompt, "excel.sheet.add", "first tool present");
             AssertContains(prompt, "core.read", "resource reader present");
             AssertContains(prompt, "common.test", "skill id present");
@@ -733,10 +741,10 @@ namespace RNAssistant.Harness
                 "skill revision remains outside model catalog");
             AssertTrue(prompt.IndexOf("TEST_SKILL_SENTINEL", StringComparison.Ordinal) < 0, "full skill is not in catalog");
             AssertContains(prompt, "core.tools.read", "unified capability loading guidance present");
-            AssertContains(prompt, "\"kind\":\"skill\"", "skill kind is explicit in compact catalog");
+            AssertContains(prompt, "`common.test` (skill)", "skill kind is explicit in compact catalog");
             AssertContains(prompt, "metadata only", "catalog is not mistaken for loaded skill instructions");
             AssertContains(prompt, "SELECTED_SKILL", "task selection in the next request is explicit");
-            AssertContains(prompt, "Batch only independent local reads", "shared multi-tool guidance present");
+            AssertContains(prompt, "Batch independent edits", "shared multi-tool guidance present");
             AssertContains(prompt, "data.truncated=true", "bounded tool-result guidance present");
             AssertTrue(prompt.IndexOf("ROUTE:", StringComparison.OrdinalIgnoreCase) < 0, "no route wrapper");
             AssertTrue(prompt.IndexOf("NEXT_ACTION_POLICY", StringComparison.OrdinalIgnoreCase) < 0, "no action heuristic");
@@ -1137,15 +1145,15 @@ namespace RNAssistant.Harness
                 AssertTrue(adapter.HasSheet("Report"), "tool executed");
                 AssertEqual(1, adapter.ExcelSheetRequests.Count(command => command.ToolId == "excel.sheet.add"), "one write dispatch");
                 AssertEqual(session.Messages.Single(message => message.ToolName == "excel.sheet.add" &&
-                    message.AcceptedCallOrigin != null).ToolCallId,
+                    ToolProtocolMessages.IsResult(message)).EvidenceReference.Alias,
                     result.RunViewState.ModelResults.Single().Evidence.Single(),
                     "the projected model claim cites the accepted write call");
                 AssertEqual(3, calls.Count, "schema read, execution, and final model turns");
-                AssertContains(FlattenSimple(calls[0]), "\"id\":\"excel.sheet.add\"",
+                AssertContains(FlattenSimple(calls[0]), "`excel.sheet.add` (tool)",
                     "Excel tool is discoverable before schema admission");
                 AssertContains(FlattenSimple(calls[1]), "\"kind\":\"tool-schema\"", "schema evidence reaches model");
                 var finalRequest = FlattenSimple(calls[2]);
-                AssertContains(finalRequest, "TOOL_RESULT", "tool result label");
+                AssertContains(finalRequest, "\"type\":\"tool_results\"", "tool result label");
                 AssertContains(finalRequest, "\"status\":\"ok\"", "tool result status ok");
                 AssertContains(finalRequest, "\"name\":\"excel.sheet.add\"", "tool result name");
                 AssertContains(finalRequest, "\"message\":", "tool result message");
@@ -1184,14 +1192,15 @@ namespace RNAssistant.Harness
                     if (response == "__INVALID_FINISH__" || response == "__FINISH__" ||
                         response == "__HONEST_FINISH__")
                     {
-                        var callId = session.Messages.Single(item => item.ToolName == "excel.sheet.add" &&
-                            item.AcceptedCallOrigin != null).ToolCallId;
+                        var evidence = session.Messages.Single(item => item.ToolName == "excel.sheet.add" &&
+                            ToolProtocolMessages.IsResult(item)).EvidenceReference.Alias;
                         var honest = response == "__HONEST_FINISH__";
                         var invalidShape = response == "__INVALID_FINISH__";
                         response = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
                             "Report the observed sheet write.", honest ? "Лист Report не создан." : "Лист Report создан.",
                             results: new[] { new ConversationResultClaim(honest ? "Sheet Report was not created." : "Sheet Report was created.",
-                                new[] { callId }, honest ? ConversationAssessment.NotSatisfied : ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Partial);
+                                new[] { evidence }, honest ? ConversationAssessment.NotSatisfied : ConversationAssessment.Satisfied) },
+                            outcome: honest ? ConversationOutcome.UnableToComplete : ConversationOutcome.Completed);
                         if (invalidShape)
                         {
                             var invalid = JObject.Parse(response);
@@ -1218,7 +1227,7 @@ namespace RNAssistant.Harness
                     "the folded error retains its actionable message");
                 AssertContains(requests[3].Last().Content, "forbids root field executionSummary",
                     "model cannot inject runtime health into v8");
-                AssertContains(requests.Last().Last().Content, "contradictory_assessment",
+                AssertContains(FlattenSimple(requests.Last()), "contradictory_assessment",
                     "satisfied claims on failed writes are rejected before an honest finish");
                 AssertEqual(RunViewLifecycles.Completed, result.RunViewState.Lifecycle, "loop completion is independent of execution health");
                 AssertRunViewState(result, session, "errors", 0, 1, 0);
@@ -1727,8 +1736,12 @@ namespace RNAssistant.Harness
 
                 var terminalCases = new[]
                 {
-                    "Укажите лист", "Документ недоступен.", "Не могу выполнить запрос.", "", "  "
+                    "Укажите лист", "Документ недоступен.", "Не могу выполнить запрос.", "  Ответ с пробелами  "
                 };
+                foreach (var blank in new[] { "", "  " })
+                    RuntimeThrows<ArgumentException>(() => ModelProtocolWire.WriteAcceptedDecision(
+                        ConversationResponse.FinishAction, "Answer directly.", blank,
+                        results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed));
                 foreach (var terminalCase in terminalCases)
                 {
                     var terminalSession = NewSession(adapter);
@@ -1839,8 +1852,7 @@ namespace RNAssistant.Harness
                     "format repair cannot instruct the model to abandon unfinished work by changing only action");
                 AssertContains(FlattenSimple(requests[1]), ModelProtocolWire.ResponseGuidance(responseMode == AgentResponseModes.JsonSchema, true),
                     "repair receives the selected response contract, with the shared mandatory execute calls rule");
-                AssertTrue(!session.Messages.Any(message => (message.Content ?? string.Empty).Contains(promise)),
-                    "invalid no-tool response is not accepted into durable history");
+                AssertRejectedAttempt(session, promise);
                 if (needsTool)
                 {
                     var outputs = session.Messages.Where(message => !string.IsNullOrWhiteSpace(message.ToolCallId) &&
@@ -2009,15 +2021,15 @@ namespace RNAssistant.Harness
                     ModelContextBudget.ContinuationReserveTokens(promptSettings),
                     "minimal Excel/VBA editing core keeps the shared continuation reserve");
                 var prompt = FlattenSimple(request);
-                AssertContains(prompt, "\"name\":\"core.find\"", "semantic resource discovery exposed");
-                AssertContains(prompt, "\"name\":\"core.read\"", "resource reads exposed");
-                AssertTrue(prompt.IndexOf("\"name\":\"common.resources_list\"", StringComparison.Ordinal) < 0 &&
-                    prompt.IndexOf("\"name\":\"common.resources_resolve\"", StringComparison.Ordinal) < 0,
+                AssertContains(prompt, "- `core.find` —", "semantic resource discovery exposed");
+                AssertContains(prompt, "- `core.read` —", "resource reads exposed");
+                AssertTrue(prompt.IndexOf("common.resources_list", StringComparison.Ordinal) < 0 &&
+                    prompt.IndexOf("common.resources_resolve", StringComparison.Ordinal) < 0,
                     "retired resource transport tools are absent");
-                AssertContains(prompt, "\"name\":\"core.tools.search\"", "unified capability search exposed");
-                AssertContains(prompt, "\"name\":\"core.tools.read\"", "unified exact capability loading exposed");
-                AssertContains(prompt, "\"id\":\"skills.vba.code.editing\"", "exact VBA skill id is in compact catalog");
-                AssertTrue(prompt.IndexOf("\"id\":\"common.vba_inspect\"", StringComparison.Ordinal) < 0,
+                AssertContains(prompt, "- `core.tools.search` —", "unified capability search exposed");
+                AssertContains(prompt, "- `core.tools.read` —", "unified exact capability loading exposed");
+                AssertContains(prompt, "`skills.vba.code.editing` (skill)", "exact VBA skill id is in compact catalog");
+                AssertTrue(prompt.IndexOf("common.vba_inspect", StringComparison.Ordinal) < 0,
                     "invented VBA capability id is absent from the authoritative catalog");
                 var callableNames = ResponseSchemaCallNames(requestOptions.ResponseSchemaJson)
                     .ToList();
@@ -2031,26 +2043,26 @@ namespace RNAssistant.Harness
                 {
                     AssertTrue(!callableNames.Contains(optionalId, StringComparer.OrdinalIgnoreCase),
                         "optional lifecycle/execution tool needs admission: " + optionalId);
-                    AssertContains(prompt, "\"id\":\"" + optionalId + "\"", "optional tool remains discoverable");
+                    AssertContains(prompt, "`" + optionalId + "` (tool)", "optional tool remains discoverable");
                 }
-                AssertTrue(prompt.IndexOf("\"name\":\"common.vba_create_module\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("common.vba_create_module", StringComparison.Ordinal) < 0,
                     "redundant create alias is hidden from the model");
-                AssertTrue(prompt.IndexOf("\"name\":\"common.vba_replace_text\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("common.vba_replace_text", StringComparison.Ordinal) < 0,
                     "redundant replace alias is hidden from the model");
-                AssertTrue(prompt.IndexOf("\"name\":\"common.vba_read_lines\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("common.vba_read_lines", StringComparison.Ordinal) < 0,
                     "VBA range-read alias is removed");
-                AssertTrue(prompt.IndexOf("\"name\":\"common.vba_read_module\"", StringComparison.Ordinal) < 0 &&
-                    prompt.IndexOf("\"name\":\"common.vba_search_code\"", StringComparison.Ordinal) < 0 &&
-                    prompt.IndexOf("\"name\":\"common.vba_list_backups\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("common.vba_read_module", StringComparison.Ordinal) < 0 &&
+                    prompt.IndexOf("common.vba_search_code", StringComparison.Ordinal) < 0 &&
+                    prompt.IndexOf("common.vba_list_backups", StringComparison.Ordinal) < 0,
                     "VBA discovery and reads use only the shared resource contract");
                 AssertTrue(prompt.IndexOf("\"expectedCodeSha256\"", StringComparison.Ordinal) < 0,
                     "model-facing VBA schemas do not require a hash argument");
-                AssertTrue(prompt.IndexOf("\"name\":\"excel.vba_read_module\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("excel.vba_read_module", StringComparison.Ordinal) < 0,
                     "raw host VBA read backend remains hidden");
-                AssertTrue(prompt.IndexOf("\"name\":\"excel.vba_replace_module\"", StringComparison.Ordinal) < 0,
+                AssertTrue(prompt.IndexOf("excel.vba_replace_module", StringComparison.Ordinal) < 0,
                     "raw whole-module backend remains hidden");
-                AssertContains(prompt, "\"id\":\"office.macro.run\"", "host-neutral arbitrary macro execution is discoverable by exact id");
-                AssertTrue(prompt.IndexOf("\"id\":\"excel.run_macro\"", StringComparison.Ordinal) < 0,
+                AssertContains(prompt, "`office.macro.run` (tool)", "host-neutral arbitrary macro execution is discoverable by exact id");
+                AssertTrue(prompt.IndexOf("excel.run_macro", StringComparison.Ordinal) < 0,
                     "host macro backend is hidden from the compact catalog");
             });
         }
@@ -2987,7 +2999,7 @@ namespace RNAssistant.Harness
                     LoadSkillResponse("skills.skill.authoring"),
                     ModelProtocolWire.WriteAcceptedCall("Save the requested skill.", "Создаю skill.",
                         new ConversationToolCall { Name = "skills.upsert", Arguments = new JObject {
-                            ["id"] = "common.test", ["description"] = "Test", ["bodyMarkdown"] = "# Test" } }),
+                            ["id"] = "skills.user.test", ["description"] = "Test", ["bodyMarkdown"] = "# Test" } }),
                     null
                 });
                 var session = NewSession(adapter);
@@ -3043,35 +3055,31 @@ namespace RNAssistant.Harness
                     new ConversationRunInput(settings, NewContext(adapter), tools), null).GetAwaiter().GetResult();
 
                 AssertEqual("Skill сохранён.", final.AssistantText, "continued final response");
-                AssertEqual(skillCallId, final.RunViewState.ModelResults.Single().Evidence.Single(),
-                    "finish cites the original confirmed call ID");
+                var confirmed = session.Messages.Single(message => message.ToolCallId == skillCallId && ToolProtocolMessages.IsResult(message));
+                AssertEqual(confirmed.EvidenceReference.Alias, final.RunViewState.ModelResults.Single().Evidence.Single(),
+                    "finish cites the evidence issued for the confirmed call");
                 AssertRunViewState(final, session, "clean", 1, 0, 0);
                 AssertEqual(3, session.LastRun.IterationsUsed, "confirmation continuation keeps cumulative iteration budget");
                 AssertEqual(2, session.LastRun.ToolStepsUsed, "confirmed result replaces reserved logical tool step");
                 var replay = FlattenSimple(calls[2]);
                 AssertContains(replay, "RUNTIME_CONTEXT", "user-role continuation keeps runtime context");
-                AssertEqual(2, calls[2].Count(message =>
-                    message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
-                    !string.Equals(message.Role, "assistant", StringComparison.Ordinal)),
-                    "schema evidence and completed mutation remain separate typed results");
-                AssertEqual(1, calls[2].Count(message => message.ToolName == "skills.upsert" &&
-                    message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
-                    !string.Equals(message.Role, "assistant", StringComparison.Ordinal)),
-                    "confirmed mutation is delivered once");
-                AssertTrue(calls[2].Any(message => message.ToolName == "skills.upsert" &&
-                    message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion),
-                    "confirmed result is retained as a typed tool result");
+                var frames = calls[2].Select(message => ModelProtocolWire.ReadServiceMessage(message, "tool_results"))
+                    .Where(frame => frame != null).ToList();
+                AssertEqual(2, frames.Count, "skill selection and completed mutation remain separate result batches");
+                var saved = frames.SelectMany(frame => frame["results"]).Single(item => (string)item["name"] == "skills.upsert");
+                AssertEqual("ok", (string)saved["status"], "only the final confirmed result is delivered");
+                AssertEqual(confirmed.EvidenceReference.Alias, (string)saved["evidence"], "replay delivers the same evidence");
                 AssertContains(replay, "skills.upsert", "folded confirmation keeps its tool identity");
                 var runtimeMessage = calls[2].First(RuntimeContextPrompt.IsRuntimeContext);
                 AssertContains(runtimeMessage.Content, "### skills.upsert", "selected skill keeps its callable authoring schema");
-                AssertContains(runtimeMessage.Content, "`common.test` (skill)", "created skill appears in the next catalog");
+                AssertContains(runtimeMessage.Content, "`skills.user.test` (skill)", "created skill appears in the next catalog");
                 AssertTrue(replay.IndexOf("waiting_confirmation", StringComparison.OrdinalIgnoreCase) < 0, "no stale waiting result");
                 var replayMessages = calls[2].ToList();
                 var userIndex = replayMessages.FindIndex(message => message.Role == "user" && !message.ProtocolMessage &&
                     (message.Content ?? string.Empty).Contains("Create a test skill."));
-                var resultIndex = replayMessages.FindIndex(message => message.ToolName == "skills.upsert" &&
-                    message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
-                    !string.Equals(message.Role, "assistant", StringComparison.Ordinal));
+                var resultIndex = replayMessages.FindIndex(message =>
+                    ModelProtocolWire.ReadServiceMessage(message, "tool_results")?["results"]?
+                        .Any(item => (string)item["name"] == "skills.upsert") == true);
                 AssertTrue(userIndex >= 0 && userIndex < resultIndex,
                     "user request precedes the completed tool result in replay");
             });
@@ -3249,14 +3257,12 @@ namespace RNAssistant.Harness
                     var response = responses.Dequeue();
                     if (response == "__FINISH__")
                     {
-                        var callId = messages.Single(message => message.Role == "assistant" &&
-                            message.ToolName == "excel.range.clear" &&
-                            message.AcceptedCallOrigin != null).ToolCallId;
+                        var evidence = (string)LastToolResult(messages, "excel.range.clear")["evidence"];
                         response = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
                             "Report the confirmed policy drift.",
                             "Определение инструмента изменилось; действие не выполнено.",
                             results: new[] { new ConversationResultClaim("The clear was not dispatched.",
-                                new[] { callId }, ConversationAssessment.NotSatisfied) }, outcome: ConversationOutcome.UnableToComplete);
+                                new[] { evidence }, ConversationAssessment.NotSatisfied) }, outcome: ConversationOutcome.UnableToComplete);
                     }
                     return Task.FromResult(new LlmCompletionResult { Content = response });
                 };
