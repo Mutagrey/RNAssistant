@@ -2385,13 +2385,10 @@ namespace RNAssistant.Harness
                     var response = responses.Dequeue();
                     if (response == null)
                     {
-                        var evidence = session.Messages.Where(message => message.EvidenceReference != null && message.Activity == null &&
-                            message.ToolName == VbaToolCatalog.RunMacro)
-                            .Select(message => message.EvidenceReference.Alias).ToArray();
-                        AssertEqual(1, evidence.Length, "the normal macro return is cited");
+                        var evidence = new[] { (string)LastToolResult(messages, VbaToolCatalog.RunMacro)["evidence"] };
                         response = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                            "Report the normal invocation with an explicit effect limitation.", "SimpleMacro вызван и штатно завершился. Его изменения отдельно не проверялись.",
-                            results: new[] { new ConversationResultClaim("Запустить SimpleMacro; эффект не проверен.",
+                            "Report the normal invocation with an explicit effect limitation.", "Module1.MigrateApiKey вызван и штатно завершился. Его изменения отдельно не проверялись.",
+                            results: new[] { new ConversationResultClaim("Запустить Module1.MigrateApiKey; эффект не проверен.",
                                 evidence, ConversationAssessment.PartiallySatisfied) }, outcome: ConversationOutcome.Partial);
                     }
                     return Task.FromResult(new LlmCompletionResult { Content = response });
@@ -2403,11 +2400,12 @@ namespace RNAssistant.Harness
                     {
                         AgentResponseMode = AgentResponseModes.JsonSchema,
                         AutoConfirmToolActions = true,
+                        ContextWindowOverrideTokens = 65536,
                         MaxAgentIterations = 6
                     }, tools, null)
                     .GetAwaiter().GetResult();
 
-                AssertEqual(6, calls.Count, "schema loads, macro execution, inspection, partial recheck and final response");
+                AssertEqual(6, calls.Count, "manual verification follows macro execution and inspection without another dispatch");
                 var initialCallable = ResponseSchemaCallNames(requestOptions[0].ResponseSchemaJson).ToArray();
                 var admittedCallable = ResponseSchemaCallNames(requestOptions[1].ResponseSchemaJson).ToArray();
                 AssertTrue(!initialCallable.Contains("office.macro.run", StringComparer.OrdinalIgnoreCase) &&
@@ -2426,7 +2424,7 @@ namespace RNAssistant.Harness
                 AssertEqual("partial", result.RunViewState.ModelOutcome, "the model reports the unverified effect honestly");
                 AssertEqual("partially_satisfied", result.RunViewState.ModelResults.Single().Assessment,
                     "the invocation limitation remains explicit without a new protocol field");
-                AssertContains(result.AssistantText, "SimpleMacro вызван и штатно завершился", "normal return reaches the user");
+                AssertContains(result.AssistantText, "Module1.MigrateApiKey вызван и штатно завершился", "normal return reaches the user");
                 AssertContains(result.AssistantText, "изменения отдельно не проверялись", "unknown effects remain explicit");
             });
         }
@@ -3368,13 +3366,15 @@ namespace RNAssistant.Harness
                         "<p data-row=\"" + index + "\">Точный текст &amp; символы: \\n \\t \\\\</p>\r\n")) +
                     "<script>const stamp = '2026-08-28T12:34:56.000Z'; const path = 'C:\\\\reports';</script>\n" +
                     "<footer>END_OF_COMPLETE_HTML</footer></body></html>";
+                var session = NewSession(adapter);
+                var workspace = CreateHtmlToolWorkspace(executor, session);
                 var rawWrite = ModelProtocolWire.WriteAcceptedCall("Save the complete HTML body.",
                     "Save complete HTML.", new ConversationToolCall
                     {
                         Name = ResourceMutationToolCatalog.Write,
                         Arguments = new JObject
                         {
-                            ["target"] = "HTML file: report.html", ["content"] = html
+                            ["target"] = "HTML file: report.html in " + workspace, ["content"] = html
                         }
                     });
                 var responses = new Queue<string>(new[]
@@ -3386,7 +3386,6 @@ namespace RNAssistant.Harness
                     "__READ_HTML__", rawWrite, null
                 });
                 var requestCount = 0;
-                var session = NewSession(adapter);
                 var service = CreateConversationRunService(adapter, executor, (settings, messages, options, stream, token) =>
                 {
                     requestCount++;
@@ -3439,10 +3438,12 @@ namespace RNAssistant.Harness
                     AssertEqual(html, (string)JObject.Parse(parsed.Response.ToolCalls.Single().ArgumentsJson)["content"],
                         "ID assignment preserves every HTML character in history");
                 }
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                 AssertTrue(session.HtmlWorkspace.Files.Any(file => file.Path == "report.html"), "live HTML file exists");
                 AssertEqual(html, session.HtmlWorkspace.Files.Single(file => file.Path == "report.html").Content,
                     "executor receives the complete original HTML");
                 var replayed = AssertKernelReplay(session);
+                HtmlWorkspaceEditorResourceService.RefreshSelected(replayed, HtmlFixtureOwner(executor));
                 AssertTrue(replayed.HtmlWorkspace.Files.Any(file => file.Path == "report.html"), "replayed HTML file exists: " + JsonConvert.SerializeObject(replayed.HtmlWorkspaceRecovery));
                 AssertEqual(html, replayed.HtmlWorkspace.Files.Single(file => file.Path == "report.html").Content,
                     "durable replay retains the full HTML and its accepted IDs");

@@ -200,7 +200,7 @@ namespace RNAssistant.Harness
             AssertEqual(1, resourceMessage.ResourceRefs.Count,
                 "durable resource message retains exact evidence");
 
-            foreach (var tool in new[] { "excel.chart.upsert", "vba.module.write", "files.create" })
+            foreach (var tool in new[] { "excel.chart.upsert", "core.write", "resources.delete" })
             {
                 var operation = Command(tool); operation.ToolCallId = "diagnostic_" + tool;
                 var input = AgentJsonProtocol.CreateToolResultMessage(operation, TerminalToolResult.Error("Inspect the target.",
@@ -241,14 +241,16 @@ namespace RNAssistant.Harness
                 },
                 TerminalToolResult.Ok("Read.", "{}"),
                 ToolResultRoles.Tool);
-            var semanticApi = new LlmMessageBuilder().Build(
-                new[] { semanticAccepted, semanticResult }, new AppSettings());
-            var semanticAssistant = (JObject)semanticApi.Messages[0];
-            var semanticFunction = (JObject)semanticAssistant
-                .SelectToken("tool_calls[0].function");
+            semanticAccepted.ToolCallReference = ModelReference.Create(ModelReferenceKind.ToolCall, 1);
+            semanticResult.ToolCallReference = semanticAccepted.ToolCallReference;
+            semanticResult.EvidenceReference = ModelReference.Create(ModelReferenceKind.Evidence, 1);
+            var projected = ModelReferenceProjection.Project(new[] { semanticAccepted, semanticResult });
+            var semanticApi = new LlmMessageBuilder().Build(projected, new AppSettings());
+            var semanticAssistant = JObject.FromObject(semanticApi.Messages[0]);
+            var semanticFunction = JObject.Parse((string)semanticAssistant["content"])["tool_calls"][0];
             AssertEqual(ResourceToolCatalog.ReadToolId, (string)semanticFunction["name"],
-                "native resource replay uses the exact public id without an rna prefix");
-            var semanticArguments = JObject.Parse((string)semanticFunction["arguments"]);
+                "resource replay uses the exact public id without an rna prefix");
+            var semanticArguments = semanticFunction["arguments"];
             AssertEqual("VBA module: MOD_CTX_CodingStandards", (string)semanticArguments["target"],
                 "native resource replay preserves the semantic target");
             AssertTrue(semanticArguments["uri"] == null && semanticArguments["cursor"] == null &&
@@ -262,7 +264,10 @@ namespace RNAssistant.Harness
                     new ToolCall("synthetic_alias", "rna_common_resources_read", "{}"),
                     out error),
                 "synthetic rna alias is rejected even when accepted metadata agrees");
-            semanticAccepted.ToolCalls[0].Name = "rna_common_resources_read";
+            semanticAccepted.ToolName = "rna_common_resources_read";
+            var retired = JObject.Parse(semanticAccepted.Content);
+            retired["tool_calls"][0]["name"] = semanticAccepted.ToolName;
+            semanticAccepted.Content = retired.ToString(Newtonsoft.Json.Formatting.None);
             ExpectProtocolPreflightBlock(() => ConversationProtocolContext.EnsureCurrentHistory(
                 new ChatSession
                 {
