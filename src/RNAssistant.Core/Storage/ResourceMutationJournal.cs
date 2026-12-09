@@ -85,7 +85,7 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        public IReadOnlyList<MutationAttempt> Unresolved()
+        public IReadOnlyList<MutationAttempt> Unresolved(ResourceAuthorityScopeId scope = null)
         {
             lock (_sync)
             using (StorageFileSystem.AcquireWriteLock(_path + ".lck"))
@@ -99,7 +99,7 @@ namespace RNAssistant.Core.Storage
                         .ToArray();
                     _unresolvedVersion = _projectionVersion;
                 }
-                return _unresolved;
+                return scope == null ? _unresolved : _unresolved.Where(item => item.ScopeId.Equals(scope)).ToArray();
             }
         }
 

@@ -410,7 +410,7 @@ namespace RNAssistant.Core.Models
         MutationAttempt MarkDispatchMayHaveOccurred(string attemptId);
         MutationAttempt Resolve(string attemptId, string authorityCommitId);
         MutationAttempt AbandonBeforeDispatch(string attemptId);
-        IReadOnlyList<MutationAttempt> Unresolved();
+        IReadOnlyList<MutationAttempt> Unresolved(ResourceAuthorityScopeId scope = null);
         IDisposable AcquireScope(ResourceAuthorityScopeId scope, bool waitForOwner = false,
             System.Threading.CancellationToken token = default(System.Threading.CancellationToken));
     }

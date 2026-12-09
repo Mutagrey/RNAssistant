@@ -1525,8 +1525,10 @@ namespace RNAssistant.Core.Storage
             using (StorageFileSystem.AcquireWriteLock(Path.Combine(directory, "locators.lck")))
             {
                 var saved = ReadLocator(locatorPath, absolutePath);
-                if (saved != null) return saved.FileId;
                 var pendingId = PendingMoveFileId(absolutePath);
+                if (saved != null && pendingId != null && saved.FileId != pendingId)
+                    throw new WorkspaceFileException("recovery_ambiguous", "A move conflicts with this path's file identity.");
+                if (saved != null) return saved.FileId;
                 if (pendingId != null) return pendingId;
                 var id = "file_" + Guid.NewGuid().ToString("N");
                 using (var stream = new FileStream(locatorPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -1627,21 +1629,35 @@ namespace RNAssistant.Core.Storage
             var directory = MoveIntentDirectory();
             if (!Directory.Exists(directory)) return null;
             StorageFileSystem.EnsureRegularDirectory(directory);
-            var unresolved = _journal.Unresolved().Where(item => item.Operation == "files.move")
-                .ToDictionary(item => item.AttemptId, StringComparer.Ordinal);
-            if (unresolved.Count == 0) return null;
             string id = null;
             foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
             {
-                if (StorageFileSystem.IsReparsePoint(path)) throw new IOException("Move intent cannot be a link.");
-                var intent = JsonConvert.DeserializeObject<FileMoveIntent>(File.ReadAllText(path, StrictUtf8));
+                FileMoveIntent intent;
+                try
+                {
+                    if (StorageFileSystem.IsReparsePoint(path)) throw new IOException("Move intent cannot be a link.");
+                    intent = JsonConvert.DeserializeObject<FileMoveIntent>(File.ReadAllText(path, StrictUtf8));
+                }
+                catch (FileNotFoundException) { continue; } // The move owner removed a completed intent.
                 if (intent == null || string.IsNullOrWhiteSpace(intent.AttemptId) ||
                     Path.GetFileNameWithoutExtension(path) != intent.AttemptId ||
                     string.IsNullOrWhiteSpace(intent.FileId))
                     throw new InvalidDataException("Move intent is invalid.");
-                MutationAttempt attempt;
-                if (!unresolved.TryGetValue(intent.AttemptId, out attempt) ||
-                    intent.SourceAbsolutePath != absolutePath && intent.TargetAbsolutePath != absolutePath) continue;
+                if (intent.SourceAbsolutePath != absolutePath && intent.TargetAbsolutePath != absolutePath) continue;
+                var scope = Scope(intent.FileId);
+                var attempt = _journal.Unresolved(scope).SingleOrDefault(item => item.AttemptId == intent.AttemptId);
+                if (attempt == null)
+                {
+                    // Older Office startup could close this attempt without relocating
+                    // its locator. Never assign either path a fresh identity in that case.
+                    var commit = _authority.CaptureAddressed(scope, new ResourceIdentity[0]).FindMutationCommit(intent.AttemptId);
+                    if (commit?.Reason == AuthorityCommitReason.MutationEffect &&
+                        commit.Effect?.Outcome == ResourceEffectOutcome.UnknownAfterDispatch)
+                        throw new WorkspaceFileException("recovery_ambiguous", "Interrupted move was closed without file reconciliation. Inspect both paths: " +
+                            intent.SourceRelativePath + " and " + intent.TargetRelativePath);
+                    continue;
+                }
+                if (attempt.Operation != "files.move") throw new InvalidDataException("Move intent has a different operation.");
                 if (!attempt.ScopeId.Equals(Scope(intent.FileId)) || !attempt.Target.Equals(Identity(intent.FileId)))
                     throw new InvalidDataException("Move intent does not match its mutation attempt.");
                 if (id != null && id != intent.FileId)

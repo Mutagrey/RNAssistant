@@ -831,17 +831,42 @@ namespace RNAssistant.Office.Services
         {
             foreach (var pending in journal.Unresolved())
             {
+                if (!OwnsInterrupted(journal, pending)) continue;
                 IDisposable lease;
                 try { lease = journal.AcquireScope(pending.ScopeId); }
                 catch (System.IO.IOException) { continue; }
                 using (lease)
                 {
-                    var current = journal.Unresolved().FirstOrDefault(item => item.AttemptId == pending.AttemptId);
+                    var current = journal.Unresolved(pending.ScopeId).FirstOrDefault(item => item.AttemptId == pending.AttemptId);
                     if (current == null) continue;
                     if (current.State == MutationAttemptState.Prepared) journal.AbandonBeforeDispatch(current.AttemptId);
                     else PublishAttempt(authority, journal, current, null);
                 }
             }
+        }
+
+        private static bool OwnsInterrupted(IResourceMutationJournal journal, MutationAttempt attempt)
+        {
+            // The journal is shared with Workspace. In particular, resolving a file
+            // move here would detach its two-path intent before the file owner sees it.
+            var operation = attempt.Operation;
+            if (attempt.ScopeId.Kind == "document")
+                return ResourceMutationDomains.IsDocumentArtifactOperation(operation) ||
+                    new VbaResourceMutationDomain().Owns(operation) || ExcelPowerQueryMutationDomain.OwnsOperation(operation) ||
+                    attempt.Target.Equals(new ResourceIdentity(ResourceUri.Create("document", attempt.ScopeId.Id, "root")));
+            if (attempt.ScopeId.Equals(CatalogPublicationService.ScopeId))
+                return CatalogResourceMutationDomain.OwnsOperation(operation) || LocalHtmlAssetMutationDomain.OwnsOperation(operation);
+            if (attempt.ScopeId.Kind != "conversation") return false;
+            if (ConversationResourceMutationDomain.IsHistoryMutation(operation))
+                return attempt.IntendedImpacts.Any(impact =>
+                    impact.Identity.Equals(ResourceStateProvider.Identity(attempt.ScopeId, "artifacts")));
+            if (TaskListToolCatalog.Owns(operation) && journal is ResourceJournal resources)
+            {
+                var origin = resources.Attempt(attempt.ScopeId, attempt.AttemptId)?.Fact.Call?.Origin;
+                return origin?.ConversationScope.StartsWith("document:", StringComparison.Ordinal) == true;
+            }
+            return ExternalBrowserToolHandler.Owns(operation) || ResourceDefinitionToolHandler.Owns(operation) ||
+                new ConversationResourceMutationDomain().Owns(operation);
         }
 
         private static ResourceEffectOutcome Outcome(ToolExecutionRecord record)

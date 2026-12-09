@@ -1204,6 +1204,16 @@ namespace RNAssistant.Harness
                 try { files.MoveText(workspace, "pending.js", pending.Reference, "moved.js"); }
                 catch (WorkspaceFileException ex) { unknown = ex.Code == "effect_unknown"; }
                 AssertTrue(unknown, "interrupted move has unknown effect");
+                var shared = new ResourceJournal(paths);
+                var doc = new ResourceAuthorityScopeId("document", "office-test");
+                var root = new ResourceIdentity(ResourceUri.Create("document", doc.Id, "root"));
+                var office = shared.Prepare(doc, "excel.test", root);
+                shared.MarkDispatchMayHaveOccurred(office.AttemptId);
+                ResourceMutationAuthorityObserver.ReconcileInterrupted(
+                    new ResourceAuthorityService(shared, shared, shared), shared);
+                AssertEqual(ResourceEffectOutcome.UnknownAfterDispatch,
+                    shared.Capture(doc).FindMutationCommit(office.AttemptId).Effect.Outcome, "Office resolves its own interrupted write");
+                AssertEqual("files.move", shared.Unresolved().Single().Operation, "Office startup leaves the move with its owner");
                 var restarted = new WorkspaceFileService(paths);
                 var sourceBlocked = false;
                 var targetBlocked = false;
@@ -1233,6 +1243,26 @@ namespace RNAssistant.Harness
                     "source path resolves pending move after locator and workspace root switched");
                 AssertEqual(another.Reference.Uri, finalOwner.ReadText(workspace, "relocated.js").Reference.Uri,
                     "target retains identity after locator recovery");
+
+                // Reproduce the old startup publication, which resolved a move
+                // without verifying either path or updating the file locator.
+                var old = finalOwner.CreateText(workspace, "old.js", "old");
+                finalOwner.FaultPoint = point => { if (point == "after-dispatch") throw new IOException("crash"); };
+                RuntimeThrows<WorkspaceFileException>(() => finalOwner.MoveText(workspace, "old.js", old.Reference, "new.js"));
+                var interrupted = shared.Unresolved().Single();
+                var snapshot = shared.Capture(interrupted.ScopeId);
+                var before = snapshot.GetHead(interrupted.Target);
+                var effect = new ResourceEffect("fx_" + Guid.NewGuid().ToString("N"), interrupted.Operation,
+                    ResourceEffectOutcome.UnknownAfterDispatch, interrupted.IntendedImpacts, "historical startup");
+                var commit = ResourceAuthorityCommit.Create(interrupted.ScopeId, snapshot.Generation, effect,
+                    new[] { new ResourceHeadChange(interrupted.Target, before,
+                        ResourceHeadState.Unknown(interrupted.Target, snapshot.Generation + 1, "interrupted")) },
+                    AuthorityCommitReason.MutationEffect, interrupted.AttemptId);
+                shared.Publish(commit);
+                shared.Resolve(interrupted.AttemptId, commit.CommitId);
+                foreach (var path in new[] { "old.js", "new.js" })
+                    AssertEqual("recovery_ambiguous", RuntimeThrows<WorkspaceFileException>(() =>
+                        finalOwner.ReadText(workspace, path)).Code, "orphan intent protects " + path);
             });
         }
 

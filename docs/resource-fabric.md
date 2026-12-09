@@ -183,6 +183,11 @@ bytes and fail when unavailable. `WorkspaceFileResourceProvider.ReadExact` expos
 that retained text as a typed `ResourceReadObservation` with whole-view payload,
 byte length and exact evidence. It uses the existing small-text path or streamed large-source path and rejects
 unpublished revisions and missing/corrupt payloads without a live-file fallback.
+
+Office startup reconciles its own mutation domains. A pending file move keeps
+both paths tied to one identity. An old move intent paired with a generic
+Office unknown terminal requires manual inspection of both paths (`recovery_ambiguous`).
+
 Reading an old revision does not refresh or republish the head; its currentness
 still comes from frozen authority.
 

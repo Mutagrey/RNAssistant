@@ -240,13 +240,15 @@ namespace RNAssistant.Core.Storage
             }, CancellationToken.None);
         }
 
-        public IReadOnlyList<MutationAttempt> Unresolved()
+        public IReadOnlyList<MutationAttempt> Unresolved(ResourceAuthorityScopeId scope = null)
         {
             return Access((db, cursor) => {
                 var locations = new List<KeyValuePair<ResourceAuthorityScopeId, string>>();
                 using (var command = db.CreateCommand())
                 {
-                    command.CommandText = "SELECT scope,operation FROM resource_attempt WHERE state IN (0,1) ORDER BY prepared_ticks,attempt";
+                    command.CommandText = "SELECT scope,operation FROM resource_attempt WHERE state IN (0,1)" +
+                        (scope == null ? "" : " AND scope=$scope") + " ORDER BY prepared_ticks,attempt";
+                    if (scope != null) command.Parameters.AddWithValue("$scope", scope.ToString());
                     using (var reader = command.ExecuteReader())
                         while (reader.Read()) locations.Add(new KeyValuePair<ResourceAuthorityScopeId, string>(ParseScope(reader.GetString(0)), reader.GetString(1)));
                 }
