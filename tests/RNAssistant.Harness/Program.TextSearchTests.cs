@@ -243,6 +243,26 @@ namespace RNAssistant.Harness
             AssertTrue(ToolResultHistoryReader.TryRead(sameRunResult, out sameRunWire, out sameRunError) &&
                 sameRunWire.Result.DataJson.Contains("\"next\":true"),
                 "the latest search in the owning run keeps its live continuation");
+            var actualSearch = ContinuityResult(savedSearch.ToolCallId, "core.search",
+                ToolResult.Ok("Search has more results.", JsonConvert.SerializeObject(page)), "user");
+            actualSearch.RunId = savedSearch.RunId;
+            var rejectedRequest = new ResourceTextSearchRequest { Target = "a.js", Query = "" };
+            var rejected = RuntimeThrows<ResourceRequestException>(() =>
+                owner.SearchModel(rejectedRequest, inputs, CancellationToken.None));
+            var failedSearch = ContinuityResult("rejected-search", "core.search",
+                ToolResult.Error(rejected.Message, JsonConvert.SerializeObject(new { code = rejected.ErrorCode })), "user");
+            failedSearch.RunId = savedSearch.RunId;
+            AssertTrue(owner.OwnsResult(savedSearch.RunId, savedSearch.ToolCallId),
+                "a refused search does not replace the live cursor");
+            var afterRejected = new ModelContextCompiler(ownsSearch: owner.OwnsResult).Compile(authority, new ChatMessage[0],
+                new[] { new ChatMessage { Role = "user", Content = "Search then continue.", RunId = savedSearch.RunId },
+                    actualSearch, failedSearch }, null, new ToolCatalogEntry[0], new AppSettings { ToolResultRole = "user" }, 20000);
+            ToolResultWireReadResult stillLiveWire; string stillLiveError;
+            var earlier = afterRejected.Messages.Single(message => message.Id == actualSearch.Id);
+            AssertTrue(ToolResultHistoryReader.TryRead(earlier, out stillLiveWire, out stillLiveError),
+                "the earlier search is still delivered after a rejected call");
+            AssertTrue(stillLiveWire.Result.DataJson.Contains("\"next\":true"),
+                "projection must not expire a retained cursor: " + stillLiveWire.Result.DataJson);
             var tracker = new AgentProgressTracker();
             var args = new Dictionary<string, object> { ["target"] = "a.js", ["query"] = "hit", ["limit"] = 1, ["next"] = true };
             var nextCall = new ToolCall("next-id", "core.search", JsonConvert.SerializeObject(args));

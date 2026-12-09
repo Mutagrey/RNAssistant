@@ -182,11 +182,12 @@ namespace RNAssistant.Core.Services
             var currentRunId = currentUser?.RunId;
             var browserFrame = PrepareBrowserMedia(frozenFacts, workingSet, currentRunId, settings);
             if (browserFrame != null) frozenFacts.Add(browserFrame);
-            var liveSearchResultId = string.IsNullOrWhiteSpace(currentRunId) ? null :
-                frozenFacts.LastOrDefault(item => item.RunId == currentRunId &&
+            // A rejected search can leave the previous cursor live.
+            var liveSearchResultId = string.IsNullOrWhiteSpace(currentRunId) || _ownsSearch == null ? null :
+                frozenFacts.FindLast(item => item.RunId == currentRunId &&
                     item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
                     string.Equals(item.ToolName, "core.search", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(item.ToolCallId))?.Id;
+                    !string.IsNullOrWhiteSpace(item.ToolCallId) && _ownsSearch(currentRunId, item.ToolCallId))?.Id;
             var consumed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var fact in frozenFacts)
             {
@@ -545,7 +546,7 @@ namespace RNAssistant.Core.Services
                         if (projectionSkills == null) projectionSkills = authority.Skills.Skills;
                         atom.Messages[index] = _projection.Project(message, tools, projectionSkills,
                             parts => atom.BodyParts[message.Id] = parts, skillSurface?.Tools,
-                            liveContinuation: message.Id == liveSearchResultId && _ownsSearch?.Invoke(currentRunId, message.ToolCallId) == true);
+                            liveContinuation: liveSearchResultId != null && message.Id == liveSearchResultId);
                         foreach (var skill in skillSurface?.Instructions ?? new SkillDefinition[0])
                         {
                             var part = ContextClaimProjection.CompactSelectedSkillRead(atom.Messages[index], skill,
