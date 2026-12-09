@@ -163,6 +163,7 @@ namespace RNAssistant.Core.Services
         {
             if (summary.Lifecycle == RunLifecycle.Waiting) return "running";
             if (summary.Lifecycle == RunLifecycle.AwaitingConfirmation) return "waiting_confirmation";
+            if (summary.Lifecycle == RunLifecycle.Failed && summary.Reason == "runtime_interrupted") return "interrupted";
             if (summary.Lifecycle == RunLifecycle.Completed &&
                 summary.Reason == "awaiting_user") return "awaiting_user";
             return summary.Lifecycle.ToString().ToLowerInvariant();

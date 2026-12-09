@@ -1182,6 +1182,10 @@ Default production composition is unchanged; Windows/Office qualification remain
 
 ## Journal interrupted-run recovery — 2026-11-12
 
+The kernel records a lost run owner as `Failed` with reason `runtime_interrupted`.
+The shared chat projection reports `interrupted` so Office, Workspace and plugins
+can show the recovery reason and any uncertain effect after reopening.
+
 Office and Workspace retain the existing lease and exact run/cursor fence. Recovery
 now submits the kernel interruption through `ConversationRunCommit`: an entered read
 gets Error, a possible write gets Unknown, and its terminal/counts/diagnostic are
