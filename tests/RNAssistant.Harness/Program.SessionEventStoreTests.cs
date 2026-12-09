@@ -1887,10 +1887,11 @@ namespace RNAssistant.Harness
                     .Where(field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
                     .Select(field => (string)field.GetRawConstantValue())
                     .ToArray();
-                AssertEqual(declaredTypes.Length, descriptors.Count,
-                    "closed catalog has neither missing nor extra persisted event types");
-                AssertTrue(declaredTypes.All(type => descriptors.Any(item => item.Type == type)),
-                    "closed catalog classifies every persisted session event type");
+                // Native chat commits project a diagnostic row without an appendable event-port kind.
+                var classified = descriptors.Select(item => item.Type).Concat(new[] { SessionEventTypes.ChatCommitted });
+                AssertTrue(declaredTypes.OrderBy(type => type, StringComparer.Ordinal)
+                    .SequenceEqual(classified.OrderBy(type => type, StringComparer.Ordinal)),
+                    "the wire catalog contains every classified kind and the native chat projection exactly once");
 
                 var storageDescriptor = SessionEventDescriptors.For(SessionEventKind.SessionCommit);
                 AssertEqual(SessionEventWriteScope.StorageInternal, storageDescriptor.WriteScope,
@@ -1910,8 +1911,13 @@ namespace RNAssistant.Harness
                 var rejectedDescriptor = SessionEventDescriptors.For(SessionEventKind.ModelAttemptRejected);
                 AssertEqual(SessionEventAuthority.Diagnostic, rejectedDescriptor.Authority,
                     "rejected model attempt grants no authority");
-                AssertEqual(SessionEventDurability.Mandatory, rejectedDescriptor.Durability,
-                    "rejected attempt remains a required diagnostic boundary");
+                AssertEqual(SessionEventDurability.BestEffort, rejectedDescriptor.Durability,
+                    "the rejection trace is optional alongside the retained kernel attempt");
+                var retainedAttempt = SessionEventDescriptors.For(SessionEventKind.ModelAttemptRetained);
+                AssertEqual(SessionEventDurability.Mandatory, retainedAttempt.Durability,
+                    "the kernel attempt itself must be durable");
+                AssertEqual(SessionEventAuthority.Authority, retainedAttempt.Authority,
+                    "the retained attempt owns the accepted or rejected disposition");
 
                 var acceptedMarker = SessionEventDescriptors.For(SessionEventKind.ModelResponseAccepted);
                 AssertEqual(SessionEventAuthority.Diagnostic, acceptedMarker.Authority,
