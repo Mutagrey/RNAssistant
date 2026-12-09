@@ -106,6 +106,12 @@ namespace RNAssistant.Office.Services
                     SkillAuthoringCatalog.Owns(name) ? SkillAuthoringToolHandler.ForModel(data) :
                     PromptToolProjection.ForModel(data);
             }
+            else if (name == ExcelChartToolIds.CreateChatChart && source.ResultResource != null &&
+                data is JObject receipt && JToken.DeepEquals(receipt["externalized"], new JValue(true)))
+            {
+                var projected = ModelResultProjection.ProjectGenericData(name, source);
+                data = ModelResultProjection.SelectFields(projected, "externalized", "kind", "original_chars", "hint");
+            }
             else if (IsExcelResult(name))
             {
                 data = ProjectExcelData(data);

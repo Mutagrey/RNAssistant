@@ -2137,7 +2137,9 @@ that read-only snapshot on each access. Immutable `ResourceRef` values are reuse
 later edits to the input collection cannot change the terminal result.
 
 `AgentJsonProtocol` bounds the parsed data without copying the full tree first.
-An externalized chart uses its receipt directly; other payloads are copied only
+An externalized chart uses its receipt directly. The model receives the chart kind,
+original size, externalization flag and a semantic lookup hint through `core.find`.
+The exact resource URI remains in durable history. Other payloads are copied only
 when replacing a hint on the original object. The bounded view is passed directly
 to `WriteParsed`, without an intermediate `DataJson` serialization. The source
 tree and immutable terminal result remain unchanged.

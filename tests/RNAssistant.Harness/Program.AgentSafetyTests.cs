@@ -1827,7 +1827,7 @@ namespace RNAssistant.Harness
 
         private static void AgentToolResultDataIsBounded()
         {
-            var command = new ToolInvocation { ToolId = "excel.read_range", ToolCallId = "call_large" };
+            var command = new ToolInvocation { ToolId = "excel.inspect", ToolCallId = "call_large" };
             var data = JsonConvert.SerializeObject(new { value = new string('x', 50000) + "TOOL_RESULT_END" });
             var toolResult = new ToolResultMaterialization(TerminalToolResult.Ok("read", data));
             var result = JObject.Parse(AgentJsonProtocol.BuildToolResult(command, toolResult, 256));
@@ -2077,14 +2077,14 @@ namespace RNAssistant.Harness
                 "accepted v8 reason and message cannot replay an exact resource reference");
             var literalCall = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall
             {
-                Id = "source_literal", Name = "files.create",
-                Arguments = new Dictionary<string, object> { { "relativePath", "note.txt" },
-                    { "text", genericReference.Uri } }
+                Id = "source_literal", Name = "core.write",
+                Arguments = new Dictionary<string, object> { { "target", "Workspace file: note.txt" },
+                    { "content", genericReference.Uri } }
             }, "Store the supplied literal.", "Keep source bytes exact.", null,
                 ToolResultRoles.User, FixtureCallOrigin());
             var literalProjection = ModelToolResultProjection.Project(literalCall);
             AssertEqual(genericReference.Uri,
-                (string)JObject.Parse(literalProjection.Content)["tool_calls"][0]["arguments"]["text"],
+                (string)JObject.Parse(literalProjection.Content)["tool_calls"][0]["arguments"]["content"],
                 "v8 projection preserves a URI-shaped literal inside exact tool arguments");
 
             var oldHtmlMessage = "HTML workspace file saved: index.html. Current files (1): index.html." +
@@ -2290,6 +2290,7 @@ namespace RNAssistant.Harness
                     StringComparison.OrdinalIgnoreCase) < 0,
                 "retained assistant claims cannot replay an archived runtime hash");
 
+            command = new ToolInvocation { ToolId = ExcelChartToolIds.CreateChatChart, ToolCallId = "call_chart" };
             var chartSession = new ChatSession
             {
                 Host = "Excel",
@@ -2310,7 +2311,7 @@ namespace RNAssistant.Harness
                 "chart result becomes its specialized resource even when it fits inline");
             var chartEnvelope = JObject.Parse(AgentJsonProtocol.BuildToolResult(command, chartResult, 10000));
             AssertEqual(ArtifactUri(chartSession, chartArtifact), (string)chartEnvelope.SelectToken("resources[0].uri"),
-                "chart URI is available to the next model step");
+                "durable chart receipt retains the exact URI");
             AssertEqual("result", (string)chartEnvelope.SelectToken("resources[0].relation"),
                 "chart result resource has an explicit relation");
             AssertTrue(chartEnvelope.SelectToken("resources[0].kind") == null,
@@ -2335,9 +2336,10 @@ namespace RNAssistant.Harness
                     ArtifactUri(chartSession, chartArtifact),
                     StringComparison.Ordinal) < 0,
                 "model chart projection hides the exact result resource");
-            AssertContains((string)JObject.Parse(
-                    chartProjection.Content.Substring("TOOL_RESULT:\n".Length))
-                    .SelectToken("data.hint"),
+            var receipt = JObject.Parse(chartProjection.Content)["data"];
+            AssertEqual(true, (bool?)receipt["externalized"], "model sees that the chart is stored separately");
+            AssertEqual(chartData.Length, (int)receipt["original_chars"], "model receives the chart size");
+            AssertContains((string)receipt["hint"],
                 "core.find",
                 "model chart projection directs semantic discovery");
             AssertEqual(chartArtifact.Id, ToolResultResourceService.ExternalizeIfNeeded(
@@ -2407,8 +2409,8 @@ namespace RNAssistant.Harness
 
         private static void AgentToolResultRejectsInsufficientPromptBudget()
         {
-            foreach (var characters in new[] { 75000, 160000 })
-                CheckCompleteInspectResult(ToolResultRoles.Tool, characters, 24000, 1.0, false);
+            foreach (var characters in new[] { 200000, 320000 })
+                CheckCompleteInspectResult(ToolResultRoles.Tool, characters, 49152, 1.0, false);
         }
 
         private static void AgentToolResultUsesCalibratedPromptBudget()
@@ -2478,18 +2480,14 @@ namespace RNAssistant.Harness
                         "delivery does not require a separate resource between character and token thresholds");
                 if (fits)
                 {
-                    var projectedResult = calls[2].Item1.Single(message =>
-                        message.ToolName == "excel.inspect" && message.Role != "assistant");
-                    ToolResultWireReadResult wire; string error;
-                    AssertTrue(ToolResultHistoryReader.TryRead(projectedResult, out wire, out error), "model result is valid JSON");
-                    AssertEqual(ToolResultStatus.Ok, wire.Result.Status, "read outcome is retained");
-                    AssertTrue(JToken.DeepEquals(expectedData, ToolResultWire.ParseData(wire.Result.DataJson)),
+                    var projectedResult = LastToolResult(calls[2].Item1, "excel.inspect");
+                    AssertEqual("ok", (string)projectedResult["status"], "read outcome is retained");
+                    AssertTrue(JToken.DeepEquals(expectedData, projectedResult["data"]),
                         "the next actual model request carries all observed chart fields, including the final bytes");
-                    AssertTrue(!projectedResult.Content.Contains("payload_externalized") &&
-                        !projectedResult.Content.Contains("core.find"),
+                    var content = projectedResult.ToString(Formatting.None);
+                    AssertTrue(!content.Contains("payload_externalized") && !content.Contains("core.find"),
                         "full data is not replaced by a marker or unnecessary reread instruction");
-                    AssertTrue(wire.Result.Resources.Count == 0 &&
-                        projectedResult.Content.IndexOf("rna://", StringComparison.OrdinalIgnoreCase) < 0,
+                    AssertTrue(projectedResult["resources"] == null && !content.Contains("rna://"),
                         "hydration preserves runtime-reference isolation");
                 }
                 else AssertContains(turn.AssistantText, "budget", "actual overflow is visible to the user");
