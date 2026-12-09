@@ -593,6 +593,7 @@ namespace RNAssistant.Harness
             using (var release = new ManualResetEventSlim())
             using (var bridge = new AssistantWebBridge(new AssistantController
             {
+                PendingChat = PendingBridgeChat("chat-a", "pending-test"),
                 RunEntered = entered,
                 RunRelease = release,
                 CurrentDocumentChatSelection = chatId => chatId == "chat-a" || chatId == "chat-b"
@@ -1179,9 +1180,20 @@ namespace RNAssistant.Harness
             AssertEqual("compaction", progress["payload"]["activity"]["Kind"].Value<string>(), "compact activity kind");
         }
 
+        private static ChatStateResponse PendingBridgeChat(string chatId, string pendingId)
+        {
+            var pending = new PendingConfirmationViewState(pendingId, "call-1", "core.write");
+            return new ChatStateResponse
+            {
+                ActiveChatId = chatId,
+                RunViewState = new RunViewState("pending-run", "turn", "", RunViewLifecycles.AwaitingConfirmation,
+                    RunViewHealth.Clean, 0, 0, 0, 0, 0, 0, pending, null, null, DateTime.UtcNow)
+            };
+        }
+
         private static void BridgeConfirmProgressCarriesChatAndRunIds()
         {
-            var controller = new AssistantController();
+            var controller = new AssistantController { PendingChat = PendingBridgeChat("chat-confirm", "pending-1") };
             var progressMessages = new List<string>();
             var bridge = new AssistantWebBridge(controller, progressMessages.Add);
             var token = BridgeToken(bridge);
@@ -1193,7 +1205,7 @@ namespace RNAssistant.Harness
             var response = JObject.Parse(responseJson);
             AssertTrue(response["ok"].Value<bool>(), "confirm response ok");
             AssertEqual("chat-confirm", controller.LastChatId, "confirm chat id");
-            AssertTrue(!string.IsNullOrWhiteSpace(controller.LastRunId), "confirm run id forwarded");
+            AssertEqual("pending-run", controller.LastRunId, "confirmation uses the pending run of the addressed chat");
             AssertEqual(2, progressMessages.Count, "confirm progress and live state count");
             var progress = JObject.Parse(progressMessages[0]);
             AssertEqual("chat-confirm", progress["payload"]["chatId"].Value<string>(), "confirm progress chat id");
@@ -1247,7 +1259,7 @@ namespace RNAssistant.Harness
             var bridge = new AssistantWebBridge(controller, null);
             var token = BridgeToken(bridge);
             var responseJson = bridge.HandleMessageAsync(
-                "{\"contractVersion\":2,\"id\":\"b3\",\"type\":\"saveSettings\",\"bridgeToken\":\"" + token + "\",\"payload\":{\"settings\":{\"model\":\"gpt-test\",\"uiTheme\":\"dark\",\"debugModelTraffic\":true,\"screenCaptureProtectionEnabled\":false,\"reasoningRequestMode\":\"custom_json\",\"reasoningCustomJson\":\"{\\\"thinking\\\":{\\\"budget\\\":4096}}\",\"systemPromptRole\":\"system\",\"agentResponseMode\":\"json_schema\",\"toolResultRole\":\"tool\",\"fallbackToJsonObject\":false,\"maxAgentFormatRetries\":4,\"historyIntegrityMode\":\"hmac_sha256\",\"historyEncryptionMode\":\"aes256_cbc_hmac_sha256\",\"historyKeySource\":\"custom_secret\",\"modelImageSupportOverrides\":{\"gpt-test\":true},\"modelAudioSupportOverrides\":{\"gpt-audio\":true}},\"apiKey\":\"secret\",\"historySecret\":\"portable secret\"}}")
+                "{\"contractVersion\":2,\"id\":\"b3\",\"type\":\"saveSettings\",\"bridgeToken\":\"" + token + "\",\"payload\":{\"settings\":{\"model\":\"gpt-test\",\"uiTheme\":\"dark\",\"debugModelTraffic\":true,\"screenCaptureProtectionEnabled\":false,\"reasoningRequestMode\":\"custom_json\",\"reasoningCustomJson\":\"{\\\"thinking\\\":{\\\"budget\\\":4096}}\",\"systemPromptRole\":\"system\",\"agentResponseMode\":\"json_schema\",\"maxAgentFormatRetries\":4,\"historyIntegrityMode\":\"hmac_sha256\",\"historyEncryptionMode\":\"aes256_cbc_hmac_sha256\",\"historyKeySource\":\"custom_secret\",\"modelImageSupportOverrides\":{\"gpt-test\":true},\"modelAudioSupportOverrides\":{\"gpt-audio\":true}},\"apiKey\":\"secret\",\"historySecret\":\"portable secret\"}}")
                 .GetAwaiter()
                 .GetResult();
 
@@ -1261,8 +1273,6 @@ namespace RNAssistant.Harness
             AssertContains(controller.LastSettings.ReasoningCustomJson, "budget", "settings custom reasoning json");
             AssertEqual("system", controller.LastSettings.SystemPromptRole, "system prompt role");
             AssertEqual(AgentResponseModes.JsonSchema, controller.LastSettings.AgentResponseMode, "agent response mode");
-            AssertEqual(ToolResultRoles.Tool, controller.LastSettings.ToolResultRole, "tool result role");
-            AssertTrue(!controller.LastSettings.FallbackToJsonObject, "json schema fallback setting");
             AssertEqual(4, controller.LastSettings.MaxAgentFormatRetries, "format retry limit");
             AssertEqual(true, controller.LastSettings.ModelImageSupportOverrides["gpt-test"].Value, "model image override");
             AssertEqual(true, controller.LastSettings.ModelAudioSupportOverrides["gpt-audio"].Value, "model audio override");

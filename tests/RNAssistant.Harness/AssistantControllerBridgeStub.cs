@@ -167,9 +167,11 @@ namespace RNAssistant.Office
             };
         }
         public ChatCatalogResponse ListChats() { return ChatCatalogState(); }
+        internal ChatStateResponse PendingChat { get; set; }
         public ChatStateResponse GetChatState(string chatId = null)
         {
             LastChatId = chatId;
+            if (PendingChat != null && PendingChat.ActiveChatId == chatId) return PendingChat;
             return ChatState(null, chatId);
         }
         public ChatStateResponse GetChatDetail(string chatId, Action<string, long> reportStage = null)
