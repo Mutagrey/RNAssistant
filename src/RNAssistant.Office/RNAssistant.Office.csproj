@@ -429,7 +429,7 @@
     <Compile Include="WebView\LocalBrowserPage.cs" />
     <Compile Include="WebView\LocalBrowserPage.History.cs" />
     <Compile Include="WebView\LocalBrowserPage.Automation.cs" />
-    <Compile Include="Tools\BrowserKeySequence.cs" />
+    <Compile Include="WebView\BrowserKeySequence.cs" />
     <Compile Include="WebView\LocalBrowserPage.Control.cs" />
     <Compile Include="WebView\LocalBrowserPage.Dialogs.cs" />
     <Compile Include="WebView\LocalBrowserPage.Downloads.cs" />

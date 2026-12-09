@@ -154,6 +154,7 @@
     <Compile Include="..\..\src\RNAssistant.Office\WebView\BridgeRequestCancellationRegistry.cs" Link="Office\WebView\BridgeRequestCancellationRegistry.cs" />
     <Compile Include="..\..\src\RNAssistant.Office\WebView\WebViewSecurityPolicy.cs" Link="Office\WebView\WebViewSecurityPolicy.cs" />
     <Compile Include="..\..\src\RNAssistant.Office\WebView\WebResourceDeferrals.cs" Link="Office\WebView\WebResourceDeferrals.cs" />
+    <Compile Include="..\..\src\RNAssistant.Office\WebView\BrowserKeySequence.cs" Link="Office\WebView\BrowserKeySequence.cs" />
     <Compile Include="..\..\src\RNAssistant.Desktop\OfficeTargetRegistry.cs" Link="Desktop\OfficeTargetRegistry.cs" />
     <Compile Include="..\..\src\RNAssistant.OfficeHosts\Targets\OfficeTargetDescriptor.cs" Link="OfficeHosts\Targets\OfficeTargetDescriptor.cs" />
   </ItemGroup>

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace RNAssistant.Office.Tools
+namespace RNAssistant.Office.WebView
 {
     internal static class BrowserKeySequence
     {
