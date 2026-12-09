@@ -39,7 +39,7 @@
 
   function ready() {
     return typeof window.RNAssistantEChartsFactory === "function" &&
-      !!window.echarts && window.echarts.version === "5.6.0";
+      !!window.echarts && window.echarts.version === "6.1.0";
   }
 
   function begin() {
@@ -54,7 +54,7 @@
   function finish() {
     restoreDefine();
     if (!captured || !ready()) {
-      throw new Error("Bundled ECharts 5.6.0 failed to initialize.");
+      throw new Error("Bundled ECharts 6.1.0 failed to initialize.");
     }
     return window.echarts;
   }
@@ -79,7 +79,7 @@
       };
       script.onerror = function () {
         restoreDefine();
-        reject(new Error("Bundled ECharts 5.6.0 failed to load."));
+        reject(new Error("Bundled ECharts 6.1.0 failed to load."));
       };
       (window.document.head || window.document.documentElement).appendChild(script);
     }).catch(function (error) {

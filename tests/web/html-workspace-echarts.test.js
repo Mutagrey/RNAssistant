@@ -24,7 +24,7 @@ vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-html-resource-export
 vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-html-workspace-preview.js"), "utf8"), context,
   { filename: "app-html-workspace-preview.js" });
 
-assert.equal(context.echarts.version, "5.6.0");
+assert.equal(context.echarts.version, "6.1.0");
 assert.equal(typeof context.RNAssistantEChartsFactory, "function");
 assert.equal(context.define, undefined, "temporary AMD capture is removed");
 
@@ -44,7 +44,7 @@ const chart = context.RNAssistantHtmlWorkspacePreview.build({
   ],
   hostBridge: false
 });
-const runtime = chart.match(/<script data-rn-vendor="echarts-5\.6\.0">([\s\S]*?)<\/script>/);
+const runtime = chart.match(/<script data-rn-vendor="echarts-6\.1\.0">([\s\S]*?)<\/script>/);
 assert.ok(runtime, "chart workspace embeds the pinned runtime");
 assert.match(runtime[1], /Licensed to the Apache Software Foundation/);
 assert.doesNotMatch(chart, /https?:\/\/[^\s\"']*(?:chart|echarts)/i);
@@ -52,7 +52,7 @@ assert.doesNotMatch(chart, /https?:\/\/[^\s\"']*(?:chart|echarts)/i);
 const child = vm.createContext({ Deno: {} });
 child.window = child;
 vm.runInContext(runtime[1], child, { timeout: 5000 });
-assert.equal(child.echarts.version, "5.6.0");
+assert.equal(child.echarts.version, "6.1.0");
 console.log("PASS HTML ECharts: sandbox/export assembly receives the exact local bundle without CDN");
 
 // Resource capture/reading is covered by html-workspace-export; this fixture pins
@@ -81,7 +81,7 @@ const documentChart = context.RNAssistantHtmlWorkspacePreview.build({
   }],
   hostBridge: false
 });
-const vendorClose = documentChart.indexOf("</script>", documentChart.indexOf('data-rn-vendor="echarts-5.6.0"'));
+const vendorClose = documentChart.indexOf("</script>", documentChart.indexOf('data-rn-vendor="echarts-6.1.0"'));
 const workspaceOpen = documentChart.indexOf('data-rn-path="dashboard.js"');
 const bodyClose = documentChart.toLowerCase().lastIndexOf("</body>");
 assert.ok(vendorClose >= 0 && vendorClose < workspaceOpen && workspaceOpen < bodyClose,
@@ -90,9 +90,9 @@ const documentScripts = Array.from(documentChart.matchAll(/<script(?![^>]*type=)
 const documentRuntime = vm.createContext({ Deno: {}, addEventListener() {} });
 documentRuntime.window = documentRuntime;
 for (const source of documentScripts) vm.runInContext(source, documentRuntime, { timeout: 5000 });
-assert.equal(documentRuntime.echarts.version, "5.6.0");
+assert.equal(documentRuntime.echarts.version, "6.1.0");
 assert.deepEqual(JSON.parse(JSON.stringify(documentRuntime.__workspaceScriptRan)),
-  { version: "5.6.0", name: "sales" });
+  { version: "6.1.0", name: "sales" });
 assert.doesNotMatch(documentChart, /rnassistant-html-fetch/);
 assert.doesNotMatch(context.RNAssistantHtmlWorkspacePreview.build({
   activeFileId: "index.html", files: [{ id: "index.html", path: "index.html", kind: "html", content: "<main>Local</main>" }]
@@ -134,13 +134,13 @@ assert.throws(() => missingRuntime.RNAssistantHtmlWorkspacePreview.build({
     { id: "app.js", path: "app.js", kind: "script", content: "echarts.init(document.getElementById('chart'));" }
   ],
   hostBridge: false
-}), /Bundled echarts 5\.6\.0 is unavailable/);
+}), /Bundled echarts 6\.1\.0 is unavailable/);
 console.log("PASS HTML ECharts: standalone export fails closed when the pinned dependency is unavailable");
 
 assert.deepEqual(Array.from(context.RNAssistantHtmlWorkspacePreview.dependencies([
   { id: "dashboard.js", path: "dashboard.js", kind: "script", content: "echarts.init(node);" }
 ])).map(item => ({ id: item.id, version: item.version, loaded: item.loaded, readOnly: item.readOnly })), [
-  { id: "runtime/echarts.min.js", version: "5.6.0", loaded: true, readOnly: true }
+  { id: "runtime/echarts.min.js", version: "6.1.0", loaded: true, readOnly: true }
 ]);
 assert.equal(context.RNAssistantHtmlWorkspacePreview.dependencies([
   { id: "plain.js", path: "plain.js", kind: "script", content: "render();" }

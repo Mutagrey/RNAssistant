@@ -2009,6 +2009,7 @@ preflight-before-read and staging abort on failure. XLSX tests also cover a ZIP
 directory larger than one transport chunk. No C# build is needed; these do not
 qualify native source transport/module pins or representative 80-MB Excel throughput.
 After vendor changes run `node tests/web/vendor-gate.test.js` for hashes/licenses.
+Use `node tests/web/vendor-offline.test.js` with Playwright for attempted external requests during local rendering.
 The scope and manual probe are in [Data Templates](../../docs/data-templates.md).
 
 Native runtime transport: `tabular native:` covers the compiled module-bundle pin,

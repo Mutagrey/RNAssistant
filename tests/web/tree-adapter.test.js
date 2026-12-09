@@ -90,7 +90,7 @@ const count = context.RNAssistantHtmlWorkspaceTree.render({
   ],
   dataSources: [{ id: "d", name: "metrics", json: "{\"ok\":true}" }],
   dependencies: [{ id: "runtime/echarts.min.js", path: "runtime/echarts.min.js", title: "echarts.min.js",
-    kind: "script", version: "5.6.0", loaded: true, readOnly: true, description: "Bundled runtime" }],
+    kind: "script", version: "6.1.0", loaded: true, readOnly: true, description: "Bundled runtime" }],
   plans: [{ id: "p", title: "Plan", kind: "plan_document", meta: "plan", text: "steps" }],
   artifacts: [{ id: "a", title: "Chart", kind: "chart", meta: "chart", text: "chart" }],
   selected: { type: "file", id: "h" },

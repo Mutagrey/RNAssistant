@@ -3,26 +3,26 @@
     "manifest": {
       "formatVersion": 1,
       "id": "dompurify",
-      "version": "3.4.14",
+      "version": "3.5.1",
       "description": "dompurify",
-      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.14.tgz",
+      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
       "license": "MPL-2.0 OR Apache-2.0",
       "licenses": [
-        "licenses/dompurify-3.4.14/Apache-2.0.txt",
-        "licenses/dompurify-3.4.14/MPL-2.0.txt"
+        "licenses/dompurify-3.5.1/Apache-2.0.txt",
+        "licenses/dompurify-3.5.1/MPL-2.0.txt"
       ],
       "files": [
         {
           "path": "purify.min.js",
-          "sha256": "c2f26ea4fc0d88141c9aa430eb515ac86fce59418ceebd85fa475b87a8d6c3e6"
+          "sha256": "e2b2eb392a362df483ef5e198d55357c566c9e201091e05d84bd60547edd2f35"
         },
         {
-          "path": "licenses/dompurify-3.4.14/Apache-2.0.txt",
+          "path": "licenses/dompurify-3.5.1/Apache-2.0.txt",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
         },
         {
-          "path": "licenses/dompurify-3.4.14/MPL-2.0.txt",
-          "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+          "path": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+          "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
         }
       ],
       "entrypoints": [
@@ -37,19 +37,19 @@
       {
         "path": "purify.min.js",
         "sourcePath": "js/vendor/purify.min.js",
-        "sourceSha256": "c2f26ea4fc0d88141c9aa430eb515ac86fce59418ceebd85fa475b87a8d6c3e6",
+        "sourceSha256": "e2b2eb392a362df483ef5e198d55357c566c9e201091e05d84bd60547edd2f35",
         "carrierField": null
       },
       {
-        "path": "licenses/dompurify-3.4.14/Apache-2.0.txt",
-        "sourcePath": "licenses/dompurify-3.4.14/Apache-2.0.txt",
+        "path": "licenses/dompurify-3.5.1/Apache-2.0.txt",
+        "sourcePath": "licenses/dompurify-3.5.1/Apache-2.0.txt",
         "sourceSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
         "carrierField": null
       },
       {
-        "path": "licenses/dompurify-3.4.14/MPL-2.0.txt",
-        "sourcePath": "licenses/dompurify-3.4.14/MPL-2.0.txt",
-        "sourceSha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+        "path": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+        "sourcePath": "licenses/dompurify-3.5.1/MPL-2.0.txt",
+        "sourceSha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
         "carrierField": null
       }
     ]
@@ -288,12 +288,12 @@
     "manifest": {
       "formatVersion": 1,
       "id": "katex",
-      "version": "0.16.11",
+      "version": "0.19.1",
       "description": "katex",
-      "source": "https://registry.npmjs.org/katex/-/katex-0.16.11.tgz",
+      "source": "https://registry.npmjs.org/katex/-/katex-0.19.1.tgz",
       "license": "MIT",
       "licenses": [
-        "licenses/katex-0.16.11/LICENSE"
+        "licenses/katex-0.19.1/LICENSE"
       ],
       "files": [
         {
@@ -378,18 +378,18 @@
         },
         {
           "path": "katex.min.css",
-          "sha256": "f0dbfcc2940b4d788c805c1a1e117e898d2814b0f1a52bf16640543216e0964d"
+          "sha256": "1a18155222e88777a8ad26099cca6bddb1a5173c3f8e6aecb7904002114c14e1"
         },
         {
           "path": "auto-render.min.js",
-          "sha256": "7b57d427ac6270677daf8d8380ded2cc73336f9149a167b8e1fe0d6ef66604ae"
+          "sha256": "e5372d199bcdae8b4de71d0f7ceba72a4ba12774a27c60a6f1f77d03b3228ee4"
         },
         {
           "path": "katex.min.js",
-          "sha256": "e6bfe5deebd4c7ccd272055bab63bd3ab2c73b907b6e6a22d352740a81381fd4"
+          "sha256": "fa140498b8cfc8302cbe5e7cb1bdbc1f952bc38b3fa258ede09e73edbf9a74bc"
         },
         {
-          "path": "licenses/katex-0.16.11/LICENSE",
+          "path": "licenses/katex-0.19.1/LICENSE",
           "sha256": "766ccc1f306c885aa45542a9846bbd0a505b27a0374f146778171c2254ce18e3"
         }
       ],
@@ -613,24 +613,24 @@
       {
         "path": "katex.min.css",
         "sourcePath": "css/vendor/katex.min.css",
-        "sourceSha256": "f0dbfcc2940b4d788c805c1a1e117e898d2814b0f1a52bf16640543216e0964d",
+        "sourceSha256": "1a18155222e88777a8ad26099cca6bddb1a5173c3f8e6aecb7904002114c14e1",
         "carrierField": null
       },
       {
         "path": "auto-render.min.js",
         "sourcePath": "js/vendor/auto-render.min.js",
-        "sourceSha256": "7b57d427ac6270677daf8d8380ded2cc73336f9149a167b8e1fe0d6ef66604ae",
+        "sourceSha256": "e5372d199bcdae8b4de71d0f7ceba72a4ba12774a27c60a6f1f77d03b3228ee4",
         "carrierField": null
       },
       {
         "path": "katex.min.js",
         "sourcePath": "js/vendor/katex.min.js",
-        "sourceSha256": "e6bfe5deebd4c7ccd272055bab63bd3ab2c73b907b6e6a22d352740a81381fd4",
+        "sourceSha256": "fa140498b8cfc8302cbe5e7cb1bdbc1f952bc38b3fa258ede09e73edbf9a74bc",
         "carrierField": null
       },
       {
-        "path": "licenses/katex-0.16.11/LICENSE",
-        "sourcePath": "licenses/katex-0.16.11/LICENSE",
+        "path": "licenses/katex-0.19.1/LICENSE",
+        "sourcePath": "licenses/katex-0.19.1/LICENSE",
         "sourceSha256": "766ccc1f306c885aa45542a9846bbd0a505b27a0374f146778171c2254ce18e3",
         "carrierField": null
       }
@@ -640,9 +640,9 @@
     "manifest": {
       "formatVersion": 1,
       "id": "echarts",
-      "version": "5.6.0",
+      "version": "6.1.0",
       "description": "Интерактивные диаграммы",
-      "source": "https://registry.npmjs.org/echarts/-/echarts-5.6.0.tgz",
+      "source": "https://registry.npmjs.org/echarts/-/echarts-6.1.0.tgz",
       "license": "Apache-2.0",
       "licenses": [
         "licenses/echarts/LICENSE",
@@ -652,7 +652,7 @@
       "files": [
         {
           "path": "echarts.min.js",
-          "sha256": "bf4a223524e40b77c304bec67e1222cf551f14880cf42c69dc046558e11c07b1"
+          "sha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0"
         },
         {
           "path": "licenses/echarts/LICENSE",
@@ -660,7 +660,7 @@
         },
         {
           "path": "licenses/echarts/NOTICE",
-          "sha256": "fa99ac3af859d0e13166906dc53a73ad34a08898da7e8ae83407275496e9e30c"
+          "sha256": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016"
         },
         {
           "path": "licenses/echarts/LICENSE-d3",
@@ -679,7 +679,7 @@
       {
         "path": "echarts.min.js",
         "sourcePath": "data-templates/vendor/echarts.min.js",
-        "sourceSha256": "bf4a223524e40b77c304bec67e1222cf551f14880cf42c69dc046558e11c07b1",
+        "sourceSha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0",
         "carrierField": null
       },
       {
@@ -691,7 +691,7 @@
       {
         "path": "licenses/echarts/NOTICE",
         "sourcePath": "data-templates/vendor/licenses/echarts/NOTICE",
-        "sourceSha256": "fa99ac3af859d0e13166906dc53a73ad34a08898da7e8ae83407275496e9e30c",
+        "sourceSha256": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016",
         "carrierField": null
       },
       {
@@ -1157,20 +1157,20 @@
     "manifest": {
       "formatVersion": 1,
       "id": "mermaid",
-      "version": "12.2.0",
+      "version": "12.4.1",
       "description": "mermaid",
-      "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.2.0.tgz",
+      "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.4.1.tgz",
       "license": "MIT",
       "licenses": [
-        "licenses/mermaid-12.2.0/LICENSE"
+        "licenses/mermaid-12.4.1/LICENSE"
       ],
       "files": [
         {
           "path": "mermaid.min.js",
-          "sha256": "a8a6a6f805b074a8261a2825c86f99c8054acb3b35f50bb7e24a4f9f2c3c3b9f"
+          "sha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820"
         },
         {
-          "path": "licenses/mermaid-12.2.0/LICENSE",
+          "path": "licenses/mermaid-12.4.1/LICENSE",
           "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80"
         }
       ],
@@ -1186,12 +1186,12 @@
       {
         "path": "mermaid.min.js",
         "sourcePath": "js/vendor/mermaid.min.js",
-        "sourceSha256": "a8a6a6f805b074a8261a2825c86f99c8054acb3b35f50bb7e24a4f9f2c3c3b9f",
+        "sourceSha256": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820",
         "carrierField": null
       },
       {
-        "path": "licenses/mermaid-12.2.0/LICENSE",
-        "sourcePath": "licenses/mermaid-12.2.0/LICENSE",
+        "path": "licenses/mermaid-12.4.1/LICENSE",
+        "sourcePath": "licenses/mermaid-12.4.1/LICENSE",
         "sourceSha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
         "carrierField": null
       }

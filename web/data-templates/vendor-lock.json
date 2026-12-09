@@ -63,17 +63,17 @@
     },
     {
       "id": "echarts",
-      "version": "5.6.0",
+      "version": "6.1.0",
       "license": "Apache-2.0",
-      "npmTarball": "https://registry.npmjs.org/echarts/-/echarts-5.6.0.tgz",
-      "npmIntegrity": "sha512-oTbVTsXfKuEhxftHqL5xprgLoc0k7uScAwtryCgWF6hPYFLRwOUHiFmHGCBKP5NPFNkDVopOieyUqYGH8Fa3kA==",
-      "gitHead": "fe42bc1ea3a8d2ef7864cfe303de34f480149d09",
+      "npmTarball": "https://registry.npmjs.org/echarts/-/echarts-6.1.0.tgz",
+      "npmIntegrity": "sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==",
+      "gitHead": "c5a48f5f97d23e5379720870b8444cd05b50ffb4",
       "runtime": [
         {
           "path": "vendor/echarts.min.js",
-          "bytes": 1034102,
-          "sha256": "bf4a223524e40b77c304bec67e1222cf551f14880cf42c69dc046558e11c07b1",
-          "sourceUrl": "https://cdnjs.cloudflare.com/ajax/libs/echarts/5.6.0/echarts.min.js"
+          "bytes": 1121883,
+          "sha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0",
+          "sourceUrl": "https://unpkg.com/echarts@6.1.0/dist/echarts.min.js"
         }
       ],
       "licenses": [
@@ -84,7 +84,7 @@
         },
         {
           "path": "vendor/licenses/echarts/NOTICE",
-          "sha256": "fa99ac3af859d0e13166906dc53a73ad34a08898da7e8ae83407275496e9e30c",
+          "sha256": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016",
           "bytes": 168
         },
         {

@@ -78,12 +78,23 @@ qualification gap is tracked in the
 Task pane JS/CSS is committed in `web/`:
 
 - `marked 12.0.2`
-- `DOMPurify 3.4.14`
+- `DOMPurify 3.5.1`
+- `Mermaid 12.4.1` with its own embedded DOMPurify 3.4.17
 - `highlight.js 11.9.0`
 - `CodeMirror 5.65.16`
-- `KaTeX 0.16.11`
-- `Apache ECharts 5.6.0`
+- `KaTeX 0.19.1`
+- `Apache ECharts 6.1.0`
 - `Viewer.js 1.12.0`
+
+For the December update the npm archives matched their SHA-512 integrity values.
+`node tests/web/vendor-offline.test.js` exercises sanitization, math with local
+fonts, strict Mermaid diagrams and ECharts SVG rendering in a clean Chromium
+context. The fixture serves only pinned files and rejects external requests and
+WebSockets. The bundled Mermaid language protocol declares a `telemetry/event`
+message type. No external request was observed in the exercised paths. The
+embedded sanitizer still needs review against
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
+Windows runtime background traffic and other vendor paths remain open.
 
 Exact runtime files, SHA-256 hashes, package commits/integrities, transitive browser
 asset decisions and local license texts are recorded in

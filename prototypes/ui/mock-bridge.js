@@ -477,8 +477,8 @@
 
   async function dispatch(type, payload, requestId) {
     if (type === "resolveHtmlVendor") {
-      if (payload.id !== "echarts" || payload.version !== "5.6.0")
-        fail("В примере доступен только поставляемый ECharts 5.6.0.", "preview_vendor_unavailable");
+      if (payload.id !== "echarts" || payload.version !== "6.1.0")
+        fail("В примере доступен только поставляемый ECharts 6.1.0.", "preview_vendor_unavailable");
       var vendorResponse = await fetch("/preview/web/js/vendor/echarts.min.js");
       if (!vendorResponse.ok) fail("Локальный ECharts недоступен.", "preview_vendor_unavailable");
       return { js: await vendorResponse.text(), css: "" };

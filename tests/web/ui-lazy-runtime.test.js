@@ -109,7 +109,7 @@ console.log("PASS lazy UI: hidden chat state updates do not rebuild transcript D
   assert.equal(first, second, "parallel chart requests share one vendor load");
   const loaded = await first;
   assert.equal(appended, 1);
-  assert.equal(loaded.version, "5.6.0");
+  assert.equal(loaded.version, "6.1.0");
   assert.equal(typeof chartContext.RNAssistantEChartsFactory, "function");
   console.log("PASS lazy UI: first chart use loads and captures ECharts exactly once");
   console.log("OK 4/4");

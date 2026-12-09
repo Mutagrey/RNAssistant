@@ -16,14 +16,14 @@ manifest or those URLs.
 | Package | Version | License | Local license text |
 |---|---:|---|---|
 | Dockview Core | 8.8.3 | MIT | [Local license](licenses/dockview-8.8.3/LICENSE) |
-| DOMPurify | 3.4.14 | MPL-2.0 OR Apache-2.0 | [`licenses/dompurify-3.4.14`](licenses/dompurify-3.4.14/) |
-| Mermaid | 12.2.0 | MIT; bundled dependency notices retained | [`licenses/mermaid-12.2.0/LICENSE`](licenses/mermaid-12.2.0/LICENSE) |
+| DOMPurify | 3.5.1 | MPL-2.0 OR Apache-2.0 | [`licenses/dompurify-3.5.1`](licenses/dompurify-3.5.1/) |
+| Mermaid | 12.4.1 | MIT; bundled dependency notices retained | [`licenses/mermaid-12.4.1/LICENSE`](licenses/mermaid-12.4.1/LICENSE) |
 | marked | 12.0.2 | MIT (plus bundled Markdown notice) | [`licenses/marked-12.0.2/LICENSE.md`](licenses/marked-12.0.2/LICENSE.md) |
 | highlight.js | 11.9.0 | BSD-3-Clause | [`licenses/highlight.js-11.9.0/LICENSE`](licenses/highlight.js-11.9.0/LICENSE) |
 | CodeMirror | 5.65.16 | MIT | [`licenses/codemirror-5.65.16/LICENSE`](licenses/codemirror-5.65.16/LICENSE) |
 | Feather Icons | 4.29.2 | MIT | [`licenses/feather-icons-4.29.2/LICENSE`](licenses/feather-icons-4.29.2/LICENSE) |
-| KaTeX | 0.16.11 | MIT | [`licenses/katex-0.16.11/LICENSE`](licenses/katex-0.16.11/LICENSE) |
-| Apache ECharts | 5.6.0 | Apache-2.0; bundled d3 notice BSD-3-Clause | [`licenses/echarts-5.6.0`](licenses/echarts-5.6.0/) |
+| KaTeX | 0.19.1 | MIT | [`licenses/katex-0.19.1/LICENSE`](licenses/katex-0.19.1/LICENSE) |
+| Apache ECharts | 6.1.0 | Apache-2.0; bundled d3 notice BSD-3-Clause | [`licenses/echarts-6.1.0`](licenses/echarts-6.1.0/) |
 | Fuse.js | 7.1.0 | Apache-2.0 | [`licenses/fuse.js-7.1.0/LICENSE`](licenses/fuse.js-7.1.0/LICENSE) |
 | Tabulator | 6.5.0 | MIT | [`licenses/tabulator-tables-6.5.0/LICENSE`](licenses/tabulator-tables-6.5.0/LICENSE) |
 | SheetJS Community Edition | 0.20.3 | Apache-2.0 | [`licenses/sheetjs-0.20.3/LICENSE`](licenses/sheetjs-0.20.3/LICENSE) |
@@ -42,7 +42,7 @@ the npm release has no `gitHead`, so no source-build commit identity is invented
 See its [rebuild and scope notes](licenses/powerquery-parser-5.0.0/README.md).
 
 KaTeX ships only the 20 WOFF2 files used by current WebView2. Its local CSS is a
-documented derivative of the exact 0.16.11 distribution: unused `.woff`/`.ttf`
+documented derivative of the exact 0.19.1 distribution: unused `.woff`/`.ttf`
 fallback URLs were removed so every URL resolves to a manifested local file.
 ECharts uses its prebuilt browser bundle; `zrender`/`tslib` are embedded and no
 separate dependency is loaded. The HTML-workspace pool is explicitly limited to

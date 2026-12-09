@@ -102,7 +102,7 @@ Pinned browser assets are:
 
 | Library | Application owner and use | Current activation |
 |---|---|---|
-| [ECharts 5.6.0](https://echarts.apache.org/handbook/en/concepts/dataset/) | Results/quality visualization from bounded aggregates | Browser-only lazy `DataTemplatesVendors.load("echarts")`; no chart screen yet |
+| [ECharts 6.1.0](https://echarts.apache.org/handbook/en/concepts/dataset/) | Results/quality visualization from bounded aggregates | Browser-only lazy `DataTemplatesVendors.load("echarts")`; no chart screen yet |
 | [Tabulator 6.5.0](https://www.tabulator.info/docs/6.x/virtual-dom/) | Parameter, mapping and result grids with bounded page input | Browser-only lazy `load("tabulator")`; no grid screen yet |
 | [SheetJS CE 0.20.3](https://docs.sheetjs.com/docs/miscellany/formats/) | Future XLSB/legacy Excel adapter and Excel export | Bundled, inactive; Worker reader/export adapter pending |
 | sax 1.6.1 | Incremental XML tokens in the existing selective XLSX Worker | Active only in that Worker |

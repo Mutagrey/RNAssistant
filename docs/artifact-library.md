@@ -1493,7 +1493,7 @@ are preview frames, never child artifacts or independently durable revisions.
   batches/streams. Refresh reconciles source authority and reopens head bindings;
   it does not manufacture a workspace revision or replace an exact binding. A
   workspace whose HTML/JavaScript references a supported vendor global receives
-  only that pinned local dependency: `echarts` 5.6.0 for charts, `Tabulator` 6.5.0
+  only that pinned local dependency: `echarts` 6.1.0 for charts, `Tabulator` 6.5.0
   with its CSS for local data grids, `Fuse` 7.1.0 for fuzzy search, `XLSX`
   (SheetJS CE 0.20.3 full browser build) for offline parsing of raw XLSX/XLSM/XLSB/
   XLS/ODS/CSV originals, `vis.Network` 10.1.2 for interactive local relationship
