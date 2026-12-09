@@ -61,8 +61,7 @@ namespace RNAssistant.Office.WebView
         {
             var profile = Path.Combine(Path.GetTempPath(), "RNAssistant", "LocalBrowser", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(profile);
-            var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = BrowserNetworkPolicy.BrowserArguments };
-            var value = await CoreWebView2Environment.CreateAsync(null, profile, options);
+            var value = await WebViewEnvironmentFactory.CreateAsync(null, profile);
             _current = value;
             value.BrowserProcessExited += (sender, args) => {
                 if (ReferenceEquals(_current, value)) { _current = null; _opening = null; }

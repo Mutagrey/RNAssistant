@@ -204,8 +204,6 @@ namespace RNAssistant.Office.WebView
                 {
                     if (_stopping || Volatile.Read(ref _stopRequested) != 0) return;
                     Directory.CreateDirectory(_profile);
-                    var environmentOptions = new CoreWebView2EnvironmentOptions {
-                        AdditionalBrowserArguments = BrowserNetworkPolicy.BrowserArguments };
                     var fixedRuntime = FindFixedRuntimeFolder();
                     Exception firstError = null;
                     // The Shell can use an offline fixed Runtime. Preserve that
@@ -217,7 +215,7 @@ namespace RNAssistant.Office.WebView
                         try
                         {
                             Directory.CreateDirectory(profile);
-                            var environment = await CoreWebView2Environment.CreateAsync(candidate, profile, environmentOptions);
+                            var environment = await WebViewEnvironmentFactory.CreateAsync(candidate, profile);
                             environment.BrowserProcessExited += (sender, args) => Task.Run(() => {
                                 TryDeleteProfile(profile);
                                 TryDeleteEmptyFolder(_profile);

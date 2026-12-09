@@ -209,7 +209,7 @@ namespace RNAssistant.Office.WebView
 
                     Directory.CreateDirectory(candidate.UserDataFolder);
                     RuntimeLog.Info("WebView2 candidate=" + candidate.Name + ", userData=" + candidate.UserDataFolder);
-                    var environment = await CoreWebView2Environment.CreateAsync(candidate.BrowserFolder, candidate.UserDataFolder).ConfigureAwait(true);
+                    var environment = await WebViewEnvironmentFactory.CreateAsync(candidate.BrowserFolder, candidate.UserDataFolder).ConfigureAwait(true);
                     var environmentMs = startupTimer.ElapsedMilliseconds - candidateStartMs;
                     cancellationToken.ThrowIfCancellationRequested();
                     await _webView.EnsureCoreWebView2Async(environment).ConfigureAwait(true);

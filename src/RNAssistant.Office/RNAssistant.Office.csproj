@@ -424,6 +424,7 @@
     <Compile Include="WebView\AssistantWebBridge.cs" />
     <Compile Include="WebView\AssistantWebBridge.Plugins.cs" />
     <Compile Include="WebView\LocalBrowserEnvironment.cs" />
+    <Compile Include="WebView\WebViewEnvironmentFactory.cs" />
     <Compile Include="WebView\LocalBrowserRenderer.cs" />
     <Compile Include="WebView\LocalBrowserRenderer.Actions.cs" />
     <Compile Include="WebView\LocalBrowserPage.cs" />

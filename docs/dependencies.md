@@ -5,6 +5,22 @@ to each shipped version and its transitive code. Local operation with zero
 telemetry and zero external requests is mandatory. A matching hash establishes
 file identity. Runtime network behaviour needs separate observation.
 
+### WebView2 requires a separate decision
+
+Microsoft documents required and optional diagnostic data in the Windows
+runtime. Compliance with the zero-telemetry rule remains open for this dependency.
+The Shell, local pages, plugins and JavaScript executor share environment creation.
+RNAssistant requests local crash handling, disables background networking and
+DNS resolution through the existing local Browser arguments, and supplies no
+crash uploader. These controls cover part of the runtime's behaviour. The host,
+its worker processes and the installed updater still require independent evidence
+or a different deployment decision. Restart all Office processes when changing
+environment options for a shared profile.
+[WebView2 data and privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)
+· [Crash reporting option](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2environmentoptions.iscustomcrashreportingenabled)
+
+### Managed packages
+
 NuGet packages are committed in `packages/`:
 
 The [managed notices](../vendor/managed-licenses/) ship in Native Portable,
