@@ -391,43 +391,53 @@ namespace RNAssistant.Core.Storage
                 item.Item4 != null ? ProjectControlEvent(item.Item4, chat) : ProjectPeerEvent(item.Item2, chat);
         }
 
+        private int CountChatEvents(SqliteConnection db, string chat, long after, long through)
+        {
+            using (var command = Command(db, "SELECT COUNT(*) FROM (" + ChatEventQuery + ")"))
+            {
+                command.Parameters.AddWithValue("$chat", chat);
+                command.Parameters.AddWithValue("$after", after);
+                command.Parameters.AddWithValue("$through", through);
+                return Convert.ToInt32(command.ExecuteScalar());
+            }
+        }
+
         internal TrajectoryQueryPage ReadRawPage(ConversationMetadata session, TrajectoryQueryRequest request, CancellationToken token)
         {
-            var before = RNAssistant.Core.Services.EventStreamTrajectoryQuery.ParseCursor(request.Cursor);
+            var before = RNAssistant.Core.Services.EventStreamTrajectoryQuery.ValidateRaw(request);
+            var after = Math.Max(1L, request.MinSequence ?? 1L) - 1;
+            var through = Math.Min(session.Revision, request.MaxSequence ?? session.Revision);
             var limit = request.PageSize <= 0 ? 100 : Math.Min(200, request.PageSize);
             RequireTextRoot();
             using (RuntimeStorageActivity.Acquire(_paths, token))
             {
                 var page = Access((db, cursor) => {
                     RequireChatRevision(session, TextChat(db, session.Id));
-                    int total;
-                    using (var command = Command(db, "SELECT COUNT(*) FROM (" + ChatEventQuery + ")"))
-                    {
-                        command.Parameters.AddWithValue("$chat", session.Id); command.Parameters.AddWithValue("$after", 0);
-                        command.Parameters.AddWithValue("$through", session.Revision);
-                        total = Convert.ToInt32(command.ExecuteScalar());
-                    }
+                    var total = CountChatEvents(db, session.Id, 0, session.Revision);
+                    var matches = after == 0 && through == session.Revision ? total : CountChatEvents(db, session.Id, after, through);
                     var operations = new List<KeyValuePair<string, bool>>();
                     using (var command = Command(db, "SELECT e.operation,EXISTS(SELECT 1 FROM chat_diagnostic_current c WHERE c.stream=$stream AND c.chat=$chat AND c.sequence=e.sequence) FROM (" +
                         ChatEventQuery + " ORDER BY sequence DESC LIMIT $limit) e ORDER BY e.sequence DESC"))
                     {
-                        command.Parameters.AddWithValue("$chat", session.Id); command.Parameters.AddWithValue("$after", 0);
-                        command.Parameters.AddWithValue("$through", Math.Min(session.Revision, before.HasValue ? before.Value - 1 : session.Revision));
+                        command.Parameters.AddWithValue("$chat", session.Id);
+                        command.Parameters.AddWithValue("$after", after);
+                        command.Parameters.AddWithValue("$through", before.HasValue ? Math.Min(through, before.Value - 1) : through);
                         command.Parameters.AddWithValue("$limit", limit + 1);
                         using (var reader = command.ExecuteReader()) while (reader.Read())
                             operations.Add(new KeyValuePair<string, bool>(reader.GetString(0), reader.GetBoolean(1)));
                     }
-                    return Tuple.Create(total, operations.Count > limit, operations.Take(limit).Select(row => {
+                    var receipts = operations.Take(limit).Select(row => {
                         token.ThrowIfCancellationRequested();
                         return Tuple.Create(ReadEventReceipt(db, session.Id, row.Key), row.Value);
-                    }).ToArray());
+                    }).ToArray();
+                    return new { Total = total, Matches = matches, HasMore = operations.Count > limit, Receipts = receipts };
                 }, token);
-                var records = page.Item3.Select(row => {
+                var records = page.Receipts.Select(row => {
                     token.ThrowIfCancellationRequested();
                     return RNAssistant.Core.Services.EventStreamTrajectoryQuery.Project(ProjectReceipt(row.Item1, session.Id), null, row.Item2);
                 }).ToList();
-                return new TrajectoryQueryPage { Records = records, TotalEvents = page.Item1, TotalMatches = page.Item1,
-                    HasMore = page.Item2, Cursor = request.Cursor, NextCursor = page.Item2 ? "seq:" +
+                return new TrajectoryQueryPage { Records = records, TotalEvents = page.Total, TotalMatches = page.Matches,
+                    HasMore = page.HasMore, Cursor = request.Cursor, NextCursor = page.HasMore ? "seq:" +
                         records[records.Count - 1].Event.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture) : null };
             }
         }

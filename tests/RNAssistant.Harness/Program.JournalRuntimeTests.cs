@@ -221,6 +221,26 @@ namespace RNAssistant.Harness
                                 AssertEqual(reference.NextCursor, indexed.NextCursor, "raw page retains sequence pagination");
                                 AssertTrue(indexed.Records.Select(row => row.Event.EventId + row.Visibility)
                                     .SequenceEqual(reference.Records.Select(row => row.Event.EventId + row.Visibility)), "indexed raw visibility agrees with full reconstruction");
+                                var address = ConversationMetadata.From(retained);
+                                var range = new TrajectoryQueryRequest { MinSequence = events[1].Sequence, MaxSequence = events[3].Sequence, PageSize = 2 };
+                                foreach (var expectedSize in new[] { 2, 1, 0 })
+                                {
+                                    var expected = new EventStreamTrajectoryQuery().Query(events, range);
+                                    var reads = journal.Journal.ReadRecords;
+                                    var actual = journal.ReadRawPage(address, range, CancellationToken.None);
+                                    var loaded = journal.Journal.ReadRecords - reads;
+                                    AssertTrue(loaded <= 3 + expectedSize, "range reads only snapshot metadata and the requested receipts");
+                                    AssertEqual(expectedSize, actual.Records.Count, "inclusive range and exclusive cursor");
+                                    AssertEqual(events.Count, actual.TotalEvents, "full count outside the range");
+                                    AssertEqual(3, actual.TotalMatches, "range count before cursor");
+                                    AssertEqual(expected.NextCursor, actual.NextCursor, "range cursor");
+                                    AssertEqual(expected.HasMore, actual.HasMore, "range continuation");
+                                    AssertTrue(actual.Records.Select(row => row.Event.EventId + row.Visibility)
+                                        .SequenceEqual(expected.Records.Select(row => row.Event.EventId + row.Visibility)), "visibility uses the full snapshot");
+                                    range.Cursor = actual.NextCursor ?? "seq:1";
+                                }
+                                range.MinSequence = range.MaxSequence + 1;
+                                RuntimeThrows<ArgumentException>(() => journal.ReadRawPage(address, range, CancellationToken.None));
                                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                                 {
                                     var inspector = new ModelContextInspectorService(journal, new ChatBlobStore(paths), plane);

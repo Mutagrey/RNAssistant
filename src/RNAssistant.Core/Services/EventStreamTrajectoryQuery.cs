@@ -27,22 +27,28 @@ namespace RNAssistant.Core.Services
         public TrajectoryQueryPage Query(IReadOnlyList<SessionEvent> events, TrajectoryQueryRequest request)
         {
             request = request ?? new TrajectoryQueryRequest();
-            Validate(request);
-            var source = (events ?? new List<SessionEvent>()).Where(item => item != null).OrderBy(item => item.Sequence).ToList();
+            var beforeSequence = ValidateRaw(request);
+            var source = (events ?? new List<SessionEvent>()).Where(item => item != null).OrderByDescending(item => item.Sequence).ToList();
             var currentTargets = BuildCurrentTargets(source);
-            var records = source.Select(item => Project(item, currentTargets)).ToList();
-            var filtered = records.Where(item => Matches(item, request)).OrderByDescending(item => item.Event.Sequence).ToList();
-            var beforeSequence = ParseCursor(request.Cursor);
-            var available = beforeSequence.HasValue
-                ? filtered.Where(item => item.Event.Sequence < beforeSequence.Value).ToList()
-                : filtered;
             var pageSize = request.PageSize <= 0 ? 100 : Math.Min(MaxPageSize, request.PageSize);
-            var page = available.Take(pageSize).ToList();
-            var hasMore = available.Count > page.Count;
+            var page = new List<TrajectoryEventRecord>();
+            var matches = 0;
+            var hasMore = false;
+            foreach (var item in source)
+            {
+                if (item.Sequence < request.MinSequence || item.Sequence > request.MaxSequence) continue;
+                if (request.EventTypes.Count > 0 && !request.EventTypes.Contains(item.Type, StringComparer.OrdinalIgnoreCase)) continue;
+                var record = Project(item, currentTargets);
+                if (!Matches(record, request)) continue;
+                matches++;
+                if (item.Sequence >= beforeSequence) continue;
+                if (page.Count < pageSize) page.Add(record);
+                else hasMore = true;
+            }
             return new TrajectoryQueryPage
             {
                 TotalEvents = source.Count,
-                TotalMatches = filtered.Count,
+                TotalMatches = matches,
                 Cursor = request.Cursor,
                 NextCursor = hasMore && page.Count > 0 ? CursorPrefix + page[page.Count - 1].Event.Sequence.ToString(CultureInfo.InvariantCulture) : null,
                 HasMore = hasMore,
@@ -88,7 +94,7 @@ namespace RNAssistant.Core.Services
             };
         }
 
-        private static void Validate(TrajectoryQueryRequest request)
+        internal static long? ValidateRaw(TrajectoryQueryRequest request)
         {
             request.Search = (request.Search ?? string.Empty).Trim();
             request.Visibility = TrimOrNull(request.Visibility);
@@ -125,7 +131,7 @@ namespace RNAssistant.Core.Services
             {
                 throw new ArgumentException("Trajectory eventTypes accepts up to 64 names of 128 characters.", "request");
             }
-            ParseCursor(request.Cursor);
+            return ParseCursor(request.Cursor);
         }
 
         private static void Validate(TrajectoryViewQueryRequest request)
@@ -159,7 +165,7 @@ namespace RNAssistant.Core.Services
             return value.Length == 0 ? null : value;
         }
 
-        internal static long? ParseCursor(string cursor)
+        private static long? ParseCursor(string cursor)
         {
             if (string.IsNullOrWhiteSpace(cursor)) return null;
             long sequence;
@@ -209,11 +215,12 @@ namespace RNAssistant.Core.Services
             return terms.All(term => text.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
-        private static Dictionary<string, long> BuildCurrentTargets(IEnumerable<SessionEvent> events)
+        private static Dictionary<string, long> BuildCurrentTargets(IReadOnlyList<SessionEvent> newestFirst)
         {
             var targets = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            foreach (var sessionEvent in events ?? new List<SessionEvent>())
+            for (var index = newestFirst.Count - 1; index >= 0; index--)
             {
+                var sessionEvent = newestFirst[index];
                 if (!sessionEvent.IsConversationCommit || sessionEvent.Data == null) continue;
                 foreach (var operation in Operations(sessionEvent))
                 {
@@ -258,10 +265,6 @@ namespace RNAssistant.Core.Services
         private static bool Matches(TrajectoryEventRecord record, TrajectoryQueryRequest request)
         {
             var sessionEvent = record.Event;
-            if (request.MinSequence.HasValue && sessionEvent.Sequence < request.MinSequence.Value ||
-                request.MaxSequence.HasValue && sessionEvent.Sequence > request.MaxSequence.Value) return false;
-            if ((request.EventTypes ?? new List<string>()).Any() && !(request.EventTypes ?? new List<string>()).Any(value =>
-                string.Equals(value, sessionEvent.Type, StringComparison.OrdinalIgnoreCase))) return false;
             if (!MatchesValue(request.RunId, sessionEvent.RunId, ExtractValues(sessionEvent.Data, "RunId")) ||
                 !MatchesValue(request.TurnId, sessionEvent.TurnId, ExtractValues(sessionEvent.Data, "TurnId")) ||
                 !MatchesValue(request.StepId, sessionEvent.StepId, ExtractValues(sessionEvent.Data, "StepId")) ||
