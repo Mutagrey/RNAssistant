@@ -3,6 +3,6 @@ namespace RNAssistant.Application
 {
     internal static class TabularRuntimePin
     {
-        internal const string Sha256 = "de82e64495f1d8a9077c603db5a9562ed70f8fc6191ffd0f8c8c11d96002635a";
+        internal const string Sha256 = "53ff7cd9352ae62cc93028b847ebe0bb391dd400c174d13bd750e7457b44019e";
     }
 }

@@ -50,6 +50,9 @@ screen. Trusted `web/plugin-host` transport stays outside editable app code.
 The legacy compiled `TabularRuntimePin` remains only for its listed native/CLI
 consumers pending Windows qualification; it is not a plugin fallback. See
 [migration gates](stabilization/MIGRATION_MAP.md#data-templates-application-adapters--2026-10-16).
+The native lock includes the bounded dictionary mapping validation from
+`f8b28933`. Check it with `node tools/update-tabular-runtime-lock.js --check`.
+The Chromium source fixture rejects requests outside its local origin.
 
 Skills are development/use instructions for the agent. Tools operate on project
 files, tests and the application's typed commands; they do not duplicate the JS

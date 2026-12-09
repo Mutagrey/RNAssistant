@@ -51,8 +51,8 @@
     },
     {
       "path": "data-templates/core/template.js",
-      "bytes": 14913,
-      "sha256": "d0d06c6a12ae6eb44cab68981a07783153944ef97fc71377fb93ff3001305c18"
+      "bytes": 15041,
+      "sha256": "701c45e787dc22e86264ad5ecc013abf4b62fb4267dbdd062d345b65a6d5765c"
     },
     {
       "path": "data-templates/core/transform.js",

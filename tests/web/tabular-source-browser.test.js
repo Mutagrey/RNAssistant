@@ -57,7 +57,18 @@ const fakeWorkers = {
         ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
     try {
         const page = await browser.newPage(), errors = []; page.on("pageerror", error => errors.push(error.message));
-        await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
+        const origin = `http://127.0.0.1:${server.address().port}`;
+        const external = [];
+        await page.context().route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin === origin) return route.continue();
+            external.push(url.origin);
+            return route.abort();
+        });
+        page.on("console", message => {
+            if (/content security policy/i.test(message.text())) external.push("CSP violation");
+        });
+        await page.goto(origin + "/index.html");
         await page.evaluate(({ input, length }) => {
             window.input = input; window.sourceLength = length;
             window.code = promise => promise.then(() => "unexpected-success", error => error.code || error.message);
@@ -163,6 +174,7 @@ const fakeWorkers = {
             return results;
         });
         assert.deepEqual(invalidReplies, Array(5).fill("EXECUTOR_PROTOCOL_INVALID"));
+        assert.deepEqual(external, [], "local source extraction must never attempt an external request");
         console.log("PASS Worker source receipts: foreign run, sequence, offset, length and protocol cannot satisfy a pending read");
     } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
