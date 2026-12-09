@@ -87,10 +87,13 @@ Task pane JS/CSS is committed in `web/`:
 - `Viewer.js 1.12.0`
 
 For the December update the npm archives matched their SHA-512 integrity values.
-`node tests/web/vendor-offline.test.js` exercises sanitization, math with local
-fonts, strict Mermaid diagrams and ECharts SVG rendering in a clean Chromium
-context. The fixture serves only pinned files and rejects external requests and
-WebSockets. The bundled Mermaid language protocol declares a `telemetry/event`
+`node tests/web/vendor-offline.test.js` loads every JavaScript file from the web
+manifest in a clean Chromium context. It executes HTML package sources in a
+separate document and exercises editors, tables, XLSX, PDF, ZIP, graphs, math,
+local fonts and rendering. It permits local GETs for the fixture and manifest
+assets. Other requests, beacons, WebSockets and service worker registrations fail
+the check. Repeat the check for each update and inspect transitive code and
+feature-specific workers separately. The Mermaid language protocol declares a `telemetry/event`
 message type. No external request was observed in the exercised paths. The
 embedded sanitizer still needs review against
 [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
