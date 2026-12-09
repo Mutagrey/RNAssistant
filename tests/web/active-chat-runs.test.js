@@ -1,13 +1,8 @@
 'use strict';
-const assert=require('node:assert/strict'), path=require('node:path'), {spawn}=require('node:child_process'), {chromium}=require('playwright');
-(async()=>{
- const server=spawn('python3',['-B','prototypes/serve_ui.py','--port','0'],{cwd:path.resolve(__dirname,'../..')});
- const url=await new Promise(resolve=>server.stdout.on('data',data=>{const m=data.toString().match(/http:\/\/127\.0\.0\.1:\d+\//);if(m)resolve(m[0]);}));
- const browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{})});
- try{
-  const page=await browser.newPage({viewport:{width:1440,height:900}}), errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(url+'preview/web/?scenario=ready');
+const assert = require('node:assert/strict');
+const { withPreviewPage } = require('./preview-session');
+withPreviewPage(async ({ page, errors }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForFunction(()=>state.activeChatId==='preview-chat'&&!state.initializePromise);
   await page.evaluate(async()=>{
    const plugin=await send('getPluginChat',{pluginId:'data-templates'});
@@ -92,5 +87,4 @@ const assert=require('node:assert/strict'), path=require('node:path'), {spawn}=r
   assert.equal(await page.getByRole('menuitem',{name:'Активных запросов нет',exact:true}).isVisible(),true);
   assert.deepEqual(errors,[]);
   console.log('PASS active requests: background close, exact jump/Stop, pending and stale run guard, keyboard, narrow and zoom');
- }finally{await browser.close();server.kill();}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+}).catch(e=>{console.error(e);process.exitCode=1;});

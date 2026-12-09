@@ -155,14 +155,36 @@
       },
       stop: async function () {
         if (!running()) return;
-        var active = state.activeSends[id], live = state.chatRuns[id];
-        setChatRunCancelling(id, true); chatInbox(id).canceling = true; component.controls();
-        try {
-          if (chatInbox(id).running) applyChatInbox(await send("stopChatInbox", { chatId: id }));
-          else if (live && live.runId) await cancelChatRun(id, live.runId);
-          else if (active) await cancelBridgeRequest(active.requestId);
-        } catch (error) { setChatRunCancelling(id, false); chatInbox(id).canceling = false; component.notice(error); }
+        var active = state.activeSends[id], live = state.chatRuns[id], queue = chatInbox(id);
+        var stopId = queue.running && queue.stopId;
+        if (queue.canceling || live && live.cancelRequested) return;
+        if (!stopId && (queue.running || !(live && live.runId) && !active)) {
+          component.notice("Обновите чат перед остановкой.");
+          return;
+        }
+        function currentTarget() {
+          if (stopId) return chatInbox(id).stopId === stopId;
+          return !chatInbox(id).running && state.activeSends[id] === active && state.chatRuns[id] === live;
+        }
+        setChatRunCancelling(id, true);
+        if (stopId) queue.canceling = true;
         component.controls();
+        try {
+          if (stopId) {
+            var response = await send("stopChatInbox", { chatId: id, stopId: stopId });
+            if (currentTarget()) applyChatInbox(response);
+          } else {
+            var reply = live && live.runId ? await cancelChatRun(id, live.runId) : await cancelBridgeRequest(active.requestId);
+            if (!reply || !reply.cancelled) throw new Error("Остановка запроса не подтверждена.");
+          }
+        } catch (error) {
+          if (!currentTarget()) return;
+          setChatRunCancelling(id, false);
+          chatInbox(id).canceling = false;
+          var mounted = RNAssistantConversationPanel.office(id);
+          if (mounted) mounted.notice(error);
+        }
+        if (component.isCurrent()) component.controls();
       },
       canMessageAction: function (value) { return !!value.message && !component.loading && !snapshot().chatReadOnly && !running() && !pending() &&
         !edit() && !deleting && !pendingApproval() && (value.name !== "edit" || messageRole(value.message) === "user" && !RNAssistantAgentCommunication.sender(value.message)); },

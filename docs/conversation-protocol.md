@@ -3348,6 +3348,13 @@ correlated by `OperationId`, even if the worker has consumed it before acknowled
 This receipt connects the transient UI echo to the exact history message without
 matching text. Queue edits compare the input revision.
 
+Office `stopChatInbox` requires the displayed `chatId` and opaque `stopId`.
+The live Inbox checks the target under its lock. During execution it signals
+the bound invocation before pausing the queue. Worker startup, run binding,
+completion and worker exit change the target. Ordinary queue edits retain it.
+A stale Stop fails without affecting the next invocation, including a continuation
+with the same run ID. The client discards replies for superseded targets.
+
 `RunningMessageDelivery` selects Steer (default) or Queue for Enter during a run;
 the send button uses the same setting. Shift+Enter inserts a newline. Input,
 files and document selection remain available, with a separate Stop button.

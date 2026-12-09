@@ -84,7 +84,8 @@ namespace RNAssistant.MockDemo
                     if (!toolRunPassed)
                         Console.Error.WriteLine("Tool run failed: " + string.Join(" | ", state.Messages.Select(item => item.Content)));
 
-                    if (!controller.StopChatInbox(id).Paused) throw new Exception("The empty inbox was not paused.");
+                    if (!controller.StopChatInbox(id, controller.GetChatInbox(id).StopId).Paused)
+                        throw new Exception("The empty inbox was not paused.");
                     ChatCreationSessions(paths, adapter, out var store);
                     var transcript = store.Load(id).Messages;
                     var original = transcript.FindIndex(message => message.Role == "user");

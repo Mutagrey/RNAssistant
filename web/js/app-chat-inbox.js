@@ -71,6 +71,11 @@ function applyChatInbox(inbox, deferRender) {
   var stale = old && old.epoch === inbox.epoch && old.revision > inbox.revision;
   var changed = false;
   if (!stale) {
+    if (old && old.canceling && old.stopId) {
+      if (inbox.stopId === old.stopId) inbox.canceling = true;
+      else if (state.chatRuns[inbox.chatId] && state.chatRuns[inbox.chatId].cancelRequested)
+        setChatRunCancelling(inbox.chatId, false);
+    }
     state.chatInboxes[inbox.chatId] = inbox;
     (inbox.items || []).forEach(function (item) {
       changed = reconcileChatInputReceipt(inbox.chatId, item, true) || changed;

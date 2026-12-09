@@ -618,7 +618,8 @@ namespace RNAssistant.Office.WebView
                         }, cancellationToken).ConfigureAwait(false);
                         break;
                     case BridgeOperationId.StopChatInbox:
-                        responsePayload = await RunBridgeWorkAsync(() => _controller.StopChatInbox(Payload<ChatPayload>(payload).ChatId), cancellationToken).ConfigureAwait(false);
+                        var stopInbox = Payload<StopChatInboxRequest>(payload);
+                        responsePayload = await RunBridgeWorkAsync(() => _controller.StopChatInbox(stopInbox.ChatId, stopInbox.StopId), cancellationToken).ConfigureAwait(false);
                         break;
                     case BridgeOperationId.GetChatInbox:
                         var inboxRequest = Payload<ChatInboxRequest>(payload);

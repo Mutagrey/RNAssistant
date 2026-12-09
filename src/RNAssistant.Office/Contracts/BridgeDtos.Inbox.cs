@@ -63,9 +63,15 @@ namespace RNAssistant.Office.Contracts
         public long ExpectedRevision { get; set; }
         public string Text { get; set; }
     }
+    public sealed class StopChatInboxRequest : ChatPayload
+    {
+        [JsonProperty("stopId", Required = Required.Always)] public string StopId { get; set; }
+    }
+
     public sealed class ChatInboxResponse
     {
         [JsonProperty("chatId")] public string ChatId { get; set; }
+        [JsonProperty("stopId")] public string StopId { get; set; }
         [JsonProperty("epoch")] public string Epoch { get; set; }
         [JsonProperty("revision")] public long Revision { get; set; }
         [JsonProperty("items")] public List<ConversationInput> Items { get; set; }

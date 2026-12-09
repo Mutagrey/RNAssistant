@@ -225,6 +225,7 @@
     chatId = chatId || activeChatId;
     var run = previewRuns[chatId];
     return { chatId: chatId, epoch: "preview-inbox", revision: inboxRevision,
+      stopId: run ? run.runId : null,
       running: !!run, phase: run ? run.phase : "", paused: false,
       items: [], receipts: [], acceptedInput: receipt || null };
   }
@@ -564,6 +565,15 @@
         delete projectRuns[payload.sessionId];
       }
       return { requested: true };
+    }
+    if (type === "stopChatInbox") {
+      requireArtifactReader(payload);
+      var stopped = previewRuns[payload.chatId];
+      if (!stopped || stopped.runId !== payload.stopId) fail("Состояние чата изменилось.");
+      delete previewRuns[payload.chatId];
+      inboxRevision++;
+      emitChatState(payload.chatId);
+      return chatInbox(null, payload.chatId);
     }
     if (type === "getChatInbox") {
       requireArtifactReader(payload);

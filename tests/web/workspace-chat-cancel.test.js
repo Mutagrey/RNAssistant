@@ -1,44 +1,29 @@
 'use strict';
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { chromium } = require('playwright');
-const root = path.resolve(__dirname, '../..');
+const { withPreviewPage } = require('./preview-session');
 
 (async () => {
-  const server = spawn('python3', ['-B', 'prototypes/serve_ui.py', '--port', '0'], { cwd: root });
-  const address = await new Promise((resolve, reject) => {
-    server.stdout.on('data', chunk => {
-      const match = /RNAssistant design: (http:\/\/127\.0\.0\.1:\d+\/)/.exec(String(chunk));
-      if (match) resolve(match[1]);
-    });
-    server.once('exit', code => reject(Error('Preview server exited: ' + code)));
-  });
-  let browser;
-  try {
-    browser = await chromium.launch({ headless: true,
-      ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
-    for (const owner of ['project', 'plugin']) {
-      const page = await browser.newPage(), errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      await page.goto(address + 'preview/web/?scenario=ready');
+  for (const owner of ['project', 'plugin']) {
+    await withPreviewPage(async ({ page, errors }) => {
       await page.waitForFunction(() => state.activeChatId === 'preview-chat' && !state.initializePromise);
-      if (owner === 'project') await page.evaluate(() => RNAssistantProjectChats.setScope('projects'));
-      else {
-        await page.evaluate(() => RNAssistantPlugins.select('data-templates'));
-        await page.locator('#pluginSourceChat').click();
-      }
-      await page.waitForFunction(() => !!RNAssistantProjectChats.snapshot());
-      for (const scenario of ['drift', 'requested', 'replaced', 'terminal', 'unknown', 'late-error', 'drift-twice', 'leave']) {
-        const result = await page.evaluate(async ({ scenario, owner }) => {
-          const original = send, snapshot = RNAssistantProjectChats.snapshot();
+      await page.evaluate(async owner => {
+        const target = owner === 'plugin' ? await send('getPluginChat', { pluginId: 'data-templates' }) :
+          { project: { workspaceId: 'preview-data-workspace' }, sessionId: 'preview-project-review' };
+        await RNAssistantProjectChats.open(target.project.workspaceId, target.sessionId);
+      }, owner);
+      await page.waitForFunction(owner => RNAssistantConversationPanel.selected()?.contextOwner === owner &&
+        !RNAssistantConversationPanel.selected().loading, owner);
+      for (const scenario of ['drift', 'requested', 'replaced', 'terminal', 'unknown', 'late-error', 'late-success', 'late-terminal', 'drift-twice', 'leave']) {
+        const result = await page.evaluate(async scenario => {
+          const panel = RNAssistantConversationPanel.selected();
+          const original = send, snapshot = panel.snapshot();
           const target = { workspaceId: snapshot.project.workspaceId, sessionId: snapshot.sessionId };
           const saved = JSON.parse(JSON.stringify(snapshot.state)), calls = [];
-          let reads = 0;
-          const running = { ...saved, revision: saved.revision + 10, status: 'running',
+          let reads = 0, replacementEnabled;
+          const running = { ...saved, revision: (saved.revision ?? saved.Revision ?? 0) + 10, status: 'running',
             runId: 'cancel-run', cursor: 'events1.observed', runViewState: null, modelProgress: null };
-          snapshot.state = running;
-          const fresh = JSON.parse(JSON.stringify(snapshot));
+          panel.accept({ ...snapshot, state: running });
+          const fresh = JSON.parse(JSON.stringify(panel.snapshot()));
           fresh.state = { ...running, revision: running.revision + 1, cursor: 'events1.current' };
           if (scenario === 'replaced') fresh.state.runId = 'new-run';
           if (scenario === 'terminal') fresh.state.status = 'completed';
@@ -50,11 +35,14 @@ const root = path.resolve(__dirname, '../..');
             }
             if (type !== 'cancelProjectChat') return original(type, payload);
             calls.push({ ...payload });
-            if (scenario === 'leave') await RNAssistantProjectChats.setScope('office');
-            if (scenario === 'late-error') {
-              snapshot.state = { ...running, runId: 'new-run' };
-              RNAssistantProjectChats.render();
-              throw refusal('Old run cancellation failed');
+            if (scenario === 'leave') RNAssistantDockWorkspace.close(RNAssistantConversationPanel.key(panel.target));
+            if (scenario.startsWith('late-')) {
+              const next = scenario === 'late-terminal' ? { status: 'completed' } : { runId: 'new-run' };
+              panel.accept({ ...fresh, state: { ...fresh.state, ...next, revision: fresh.state.revision + 1 } });
+              replacementEnabled = !panel.node('stopButton').disabled;
+              panel.notice('New status');
+              if (scenario === 'late-error') throw refusal('Old run cancellation failed');
+              return { ...fresh, cancelStatus: 'Requested' };
             }
             if (scenario === 'unknown') throw refusal('project_chat_cancel_unknown');
             if (scenario === 'requested') return { ...fresh, cancelStatus: 'Requested' };
@@ -64,22 +52,17 @@ const root = path.resolve(__dirname, '../..');
               revision: fresh.state.revision + 1, status: 'cancelled' } };
           };
           try {
-            RNAssistantProjectChats.render();
-            const stopping = chatComposer().dispatch('stop');
-            const busy = document.querySelector('#stopButton').disabled;
+            const stopping = panel.composer.dispatch('stop');
+            const busy = panel.node('stopButton').disabled;
             await stopping;
-            const current = RNAssistantProjectChats.snapshot();
-            return { calls, reads, busy, status: current && current.state.status,
-              buttonDisabled: document.querySelector('#stopButton').disabled,
-              notice: document.querySelector('#workspaceChatNotice').textContent };
+            const current = panel.isCurrent() && panel.snapshot();
+            return { calls, reads, busy, replacementEnabled, status: current && current.state.status,
+              buttonDisabled: panel.node('stopButton').disabled,
+              notice: panel.node('inboxStatus').textContent };
           } finally {
             send = original;
-            // Reopen from the mock after each isolated race to reset revisions/owner.
-            await RNAssistantProjectChats.setScope('office');
-            if (owner === 'plugin') await RNAssistantPlugins.select('data-templates', target.sessionId);
-            else await RNAssistantProjectChats.open(target.workspaceId, target.sessionId);
           }
-        }, { scenario, owner });
+        }, scenario);
         if (scenario === 'drift') {
           assert.equal(result.calls.length, 2, owner + ': stale cancellation refreshes and retries once');
           assert.deepEqual(result.calls.map(call => [call.runId, call.cursor]),
@@ -97,19 +80,18 @@ const root = path.resolve(__dirname, '../..');
             assert.equal(result.notice, 'Отмена запрошена…');
           }
           if (scenario === 'replaced') assert.equal(result.status, 'running');
-          if (scenario === 'late-error') {
-            assert.equal(result.buttonDisabled, false);
-            assert.doesNotMatch(result.notice, /Old run/);
+          if (scenario.startsWith('late-')) {
+            assert.equal(result.notice, 'New status', owner + ': late Stop must preserve the current notice');
+            if (scenario !== 'late-terminal') {
+              assert.equal(result.replacementEnabled, true, 'replacement is stoppable before the old reply arrives');
+              assert.equal(result.buttonDisabled, false);
+            }
           }
           if (scenario === 'terminal') assert.equal(result.status, 'completed');
         }
       }
       assert.deepEqual(errors, [], owner + ': no page errors');
-      await page.close();
-    }
-    console.log('PASS workspace Stop: bounded stale refresh, exact run, terminal, unknown and navigation');
-  } finally {
-    if (browser) await browser.close();
-    server.kill();
+    });
   }
+  console.log('PASS workspace and plugin Stop: bounded retry, exact run, terminal, late replies and navigation');
 })().catch(error => { console.error(error); process.exitCode = 1; });

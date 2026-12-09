@@ -201,7 +201,8 @@
   function createPanelAdapter(component) {
     var target = component.target, node = component.node, composer = component.composer;
     var source = snapshotSource(target), owner = component.view.bindProjection(source, latestSnapshot);
-    var uploading = false, cancelling = false, pageRead = null, historyGeneration = 0;
+    var uploading = false, cancellingRunId = null, pageRead = null, historyGeneration = 0;
+    var stopRequested = "Отмена запрошена…";
     var unavailable = false;
     function snapshot() { return owner.snapshot() || { sessionId: target.sessionId, project: { workspaceId: target.workspaceId }, messages: [], state: {} }; }
     function state() { return field(snapshot(), "state") || {}; }
@@ -218,13 +219,14 @@
       !!snapshot().pendingId || running() && !field(state(), "canSteer"); }
     function accept(value, options) {
       if (!component.isCurrent()) return false;
+      var previousRunId = field(state(), "runId");
       owner.accept(value, options); component.loading = false; component.loadError = "";
       component.hasSnapshot = true;
       var title = field(state(), "title"); if (title) RNAssistantDockWorkspace.setTitle(RNAssistantConversationPanel.key(target), title);
       component.contextOwner = snapshot().project && snapshot().project.pluginId ? "plugin" : "project";
       unavailable = false; observer.recover(snapshot(), pending()); component.render();
       var lifecycle = runStatus(state());
-      if (["completed", "failed", "cancelled"].indexOf(lifecycle) >= 0 && component.error === "Отмена запрошена…")
+      if ((lifecycle !== "running" || previousRunId !== field(state(), "runId")) && component.error === stopRequested)
         component.notice("");
       if (window.RNAssistantActiveRuns && ["completed", "failed", "cancelled"].indexOf(lifecycle) >= 0)
         RNAssistantActiveRuns.terminal(target, field(state(), "runId"));
@@ -364,8 +366,12 @@
       }; },
       submit: function () { return submit(); },
       stop: async function () {
-        if (!running() || cancelling) return;
-        var runId = field(state(), "runId"); cancelling = true; component.controls();
+        var runId = field(state(), "runId");
+        if (!running() || !runId || cancellingRunId === runId) return;
+        cancellingRunId = runId; component.controls();
+        function currentRun() {
+          return component.isCurrent() && field(state(), "runId") === runId && running();
+        }
         function visible() {
           return component.isCurrent() && RNAssistantDockWorkspace.isVisible(RNAssistantConversationPanel.key(target));
         }
@@ -375,18 +381,20 @@
           var result;
           try { result = await cancel(); }
           catch (error) {
-            if (error.code !== "project_chat_stale" || !visible()) throw error;
+            if (error.code !== "project_chat_stale" || !currentRun() || !visible()) throw error;
             accept(await read());
-            if (!visible() || field(state(), "runId") !== runId || !running()) return;
+            if (!currentRun() || !visible()) return;
             result = await cancel();
           }
+          if (!currentRun()) return;
           accept(result);
-          if (field(result, "cancelStatus") === "Requested") component.notice("Отмена запрошена…");
-          else component.notice("");
+          if (currentRun() && field(result, "cancelStatus") === "Requested") component.notice(stopRequested);
         } catch (error) {
-          if (visible() && field(state(), "runId") === runId && running()) component.notice(error);
+          if (currentRun() && visible()) component.notice(error);
+        } finally {
+          if (cancellingRunId === runId) cancellingRunId = null;
+          if (component.isCurrent()) component.controls();
         }
-        finally { cancelling = false; component.controls(); }
       },
       resolve: function (value) {
         var current = runView(state());
@@ -447,7 +455,8 @@
         var input = field(state(), "userInput");
         return input && { runId: field(input, "runId"), data: field(input, "questionSet") };
       },
-      presentation: function () { return { running: running(), canceling: cancelling, readOnly: readOnly(snapshot()), sendBlocked: sendBlocked(),
+      presentation: function () { return { running: running(), canceling: !!cancellingRunId && cancellingRunId === field(state(), "runId"),
+        readOnly: readOnly(snapshot()), sendBlocked: sendBlocked(),
         awaitingApproval: !!snapshot().pendingId, queue: runningMessageDelivery() === "Queue" }; },
       attachFiles: async function (files) {
         if (!files.length || pending() || edit() || readOnly(snapshot()) || component.loading || window.state.bridgeUnavailable) return;

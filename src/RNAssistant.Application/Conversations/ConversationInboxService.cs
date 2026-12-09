@@ -76,6 +76,10 @@ namespace RNAssistant.Application.Conversations
             internal bool AgentWaiting;
             internal ConversationAgentPause AgentPause;
             internal bool Running, Accepting, Worker, Paused;
+            // Stable across queue edits. A new worker or invocation owns a different Stop.
+            internal ConversationRunHandle BoundRun;
+            internal string QueueStopId = Guid.NewGuid().ToString("N");
+            internal string StopId { get { return BoundRun?.InvocationId ?? QueueStopId; } }
             internal string PauseReason;
             internal long Revision, ViewRevision;
         }
@@ -289,8 +293,9 @@ namespace RNAssistant.Application.Conversations
         private static string ScopeKey(string host, string workspaceId, string documentKey, string chatId)
         { return (host ?? string.Empty) + "\0" + (workspaceId ?? string.Empty) + "\0" + (documentKey ?? string.Empty) + "\0" + chatId; }
 
-        internal void Bind(ChatSession session, bool queuedWait = false)
+        internal void Bind(ChatSession session, bool queuedWait = false, ConversationRunHandle run = null)
         {
+            if (run != null && run.ChatId != session.Id) throw new ArgumentException("Run belongs to another chat.", nameof(run));
             var box = Get(session);
             lock (box.Sync)
             {
@@ -299,6 +304,7 @@ namespace RNAssistant.Application.Conversations
                     throw new OperationCanceledException("Продолжение ожидания уже остановлено или изменилось.");
                 box.Session = session;
                 box.Running = true;
+                box.BoundRun = run;
                 box.Accepting = true;
                 box.ViewRevision++;
             }
@@ -310,6 +316,8 @@ namespace RNAssistant.Application.Conversations
             {
                 box.Session = session;
                 box.Running = false;
+                box.BoundRun = null;
+                box.QueueStopId = Guid.NewGuid().ToString("N");
                 box.Accepting = false;
                 box.ReadyAgentInputs.Clear();
                 box.AgentWaiting = false;
@@ -342,7 +350,7 @@ namespace RNAssistant.Application.Conversations
             {
                 snapshot = new ConversationInboxSnapshot
                 {
-                    ChatId = session.Id, Epoch = _epoch, Revision = box.ViewRevision,
+                    ChatId = session.Id, Epoch = _epoch, Revision = box.ViewRevision, StopId = box.StopId,
                     Phase = box.Session.LastRun == null ? null : box.Session.LastRun.Phase,
                     Running = box.Running || box.Worker, ActiveRun = box.Running,
                     HasPendingWait = HasPendingWait(box.Session), Paused = box.Paused, PauseReason = box.PauseReason,
@@ -603,13 +611,20 @@ namespace RNAssistant.Application.Conversations
                 return input;
             }
         }
-        internal void Pause(ChatSession session, string reason, Action cancelActiveRun = null)
+        internal void Pause(ChatSession session, string reason)
+        {
+            var box = Get(session);
+            lock (box.Sync) PauseLocked(box, reason);
+        }
+
+        internal void Stop(ChatSession session, string stopId)
         {
             var box = Get(session);
             lock (box.Sync)
             {
-                try { cancelActiveRun?.Invoke(); }
-                finally { PauseLocked(box, reason); }
+                if (box.StopId != stopId || (box.Running && box.BoundRun?.Cancel() != true))
+                    throw new InvalidOperationException("Состояние чата изменилось. Проверьте текущий запуск перед остановкой.");
+                PauseLocked(box, "Остановлено пользователем");
             }
         }
         internal bool PauseForRun(ChatSession session, string runId, string reason = "Остановлено пользователем")
@@ -1040,6 +1055,7 @@ namespace RNAssistant.Application.Conversations
             {
                 if (box.Worker || box.Running || !HasRunnableLocked(box, box.Session)) return false;
                 box.Worker = true;
+                box.QueueStopId = Guid.NewGuid().ToString("N");
                 box.ViewRevision++;
                 return true;
             }
@@ -1118,7 +1134,12 @@ namespace RNAssistant.Application.Conversations
         internal void EndWorker(ChatSession session)
         {
             var box = Get(session);
-            lock (box.Sync) { box.Worker = false; box.ViewRevision++; }
+            lock (box.Sync)
+            {
+                box.Worker = false;
+                box.QueueStopId = Guid.NewGuid().ToString("N");
+                box.ViewRevision++;
+            }
         }
         private SessionEvent Write(Inbox box, ConversationInput input, bool? paused = null, string reason = null,
             ConversationAgentPause agentPause = null, bool agentControl = false, string explicitRunId = null)

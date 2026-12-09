@@ -457,6 +457,11 @@ namespace RNAssistant.Harness
                 AssertTrue(inbox.Snapshot(empty).Running && !inbox.Snapshot(empty).ActiveRun,
                     "worker startup is distinct from an executing run");
                 AssertEqual("fresh", inbox.TakeNext(empty).Id, "no second resume command is needed");
+                var worker = inbox.Snapshot(empty).StopId;
+                inbox.Stop(empty, worker);
+                RuntimeThrows<OperationCanceledException>(() => inbox.EnsureCanDispatch(empty, "fresh"));
+                inbox.EndWorker(empty);
+                RuntimeThrows<InvalidOperationException>(() => inbox.Stop(empty, worker));
             });
         }
 

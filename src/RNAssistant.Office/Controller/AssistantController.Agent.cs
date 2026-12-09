@@ -72,7 +72,7 @@ namespace RNAssistant.Office
                 {
                     throw new InvalidOperationException("Pending tool was not found or was already resolved.");
                 }
-                _inbox.Bind(session);
+                _inbox.Bind(session, run: runLease);
                 ConversationRunPolicy.ForAcceptedRun(session);
                 ConversationProtocolContext.EnsureCanContinue(session, pending.Command, _toolExecutor.Payloads);
                 settings = ChatSettingsResolver.ResolveAcceptedRun(_settingsService.Load(), session);
@@ -228,7 +228,7 @@ namespace RNAssistant.Office
                 var context = LoadContext(session);
                 var tools = _toolCatalog.GetFreshConversationTools().Where(tool => tool.Enabled).ToList();
                 var skills = _skillCatalog.GetVisibleSkills().Where(skill => skill.Enabled).ToList();
-                _inbox.Bind(session, queuedWait: true);
+                _inbox.Bind(session, queuedWait: true, run: lease);
                 session.LastRun.RuntimeId = _runtimeId;
                 _activeRuns.UpdateIdentity(session, runId);
                 trace = RunCausalTrace.Begin(_eventStore, session);

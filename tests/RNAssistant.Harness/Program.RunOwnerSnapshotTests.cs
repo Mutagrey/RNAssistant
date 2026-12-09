@@ -146,10 +146,23 @@ namespace RNAssistant.Harness
                 store.Save(session);
                 var events = new InboxFailingEvents(new ChatEventStoreAdapter(store));
                 var inbox = new ConversationInboxService(events);
-                inbox.Bind(session);
                 var owner = new ConversationRunOwner(ConversationLeaseService.ForOffice(paths));
-                using (owner.Start(session.Id, "run", session))
+                var idle = inbox.Snapshot(session).StopId;
+                string previous;
+                using (var first = owner.Start(session.Id, "run", session))
                 {
+                    inbox.Bind(session, run: first);
+                    previous = inbox.Snapshot(session).StopId;
+                    inbox.End(session, true, false);
+                }
+                using (var cancellation = new System.Threading.CancellationTokenSource())
+                using (var current = owner.Start(session.Id, "run", session, cancellation))
+                {
+                    inbox.Bind(session, run: current);
+                    RuntimeThrows<InvalidOperationException>(() => inbox.Stop(session, idle));
+                    RuntimeThrows<InvalidOperationException>(() => inbox.Stop(session, previous));
+                    AssertTrue(!current.Token.IsCancellationRequested && !inbox.Snapshot(session).Paused,
+                        "late Stop cannot cancel or pause a different invocation of the same run");
                     var run = owner.Get(session.Id);
                     AssertTrue(!new ConversationInboxService(null).PauseActiveRun(run), "Stop cannot replay or create an absent live Inbox");
                     foreach (var target in new[] { "host", "workspace", "document", "chat", "run" })
@@ -163,6 +176,8 @@ namespace RNAssistant.Harness
                         AssertTrue(!inbox.PauseActiveRun(wrong), "Stop refuses a different " + target);
                     }
                     AssertTrue(!inbox.Snapshot(session).Paused, "refused Stop preserves live queue");
+                    inbox.Stop(session, inbox.Snapshot(session).StopId);
+                    AssertTrue(current.Token.IsCancellationRequested, "exact Stop signals its bound invocation");
                     AssertTrue(inbox.PauseActiveRun(run), "exact identity pauses the bound Inbox");
                     AssertTrue(inbox.Snapshot(session).Paused, "exact pause takes effect");
                     AssertTrue(new ConversationInboxService(new ChatEventStoreAdapter(new ChatStore(paths))).Snapshot(

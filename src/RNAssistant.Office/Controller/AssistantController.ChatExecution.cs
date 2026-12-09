@@ -390,7 +390,7 @@ namespace RNAssistant.Office
                 if (ConversationInboxService.HasPendingWait(session))
                     throw new InvalidOperationException("Сначала продолжите сохранённое ожидание.");
                 ConversationRunPolicy.RequireCurrentSession(session);
-                _inbox.Bind(session);
+                _inbox.Bind(session, run: runLease);
                 if (input != null && input.InputId != null) _inbox.EnsureCanDispatch(session, input.InputId);
                 settings = ResolveChatSettings(session, settings);
                 ConversationProtocolContext.EnsureCurrentHistory(session);

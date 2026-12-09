@@ -75,7 +75,7 @@ namespace RNAssistant.Office
             LastReceiptOperationIds = receiptOperationIds;
             return new ChatInboxResponse { ChatId = chatId };
         }
-        public ChatInboxResponse StopChatInbox(string chatId) { return GetChatInbox(chatId); }
+        public ChatInboxResponse StopChatInbox(string chatId, string stopId) { return GetChatInbox(chatId); }
         public ChatInboxResponse SubmitChatInput(SubmitChatInputPayload request, Action<string, string, string, ChatActivity> progress,
             Action<ChatStateResponse> changed)
         {

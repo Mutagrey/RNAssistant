@@ -24,6 +24,7 @@ namespace RNAssistant.Application.Conversations
     internal sealed class ConversationInboxSnapshot
     {
         internal string ChatId { get; set; }
+        internal string StopId { get; set; }
         internal string Epoch { get; set; }
         internal long Revision { get; set; }
         internal List<ConversationInput> Items { get; set; }

@@ -29,7 +29,7 @@ namespace RNAssistant.Office
 
         private static ChatInboxResponse InboxResponse(ConversationInboxSnapshot snapshot)
         {
-            return new ChatInboxResponse { ChatId = snapshot.ChatId, Epoch = snapshot.Epoch,
+            return new ChatInboxResponse { ChatId = snapshot.ChatId, Epoch = snapshot.Epoch, StopId = snapshot.StopId,
                 Revision = snapshot.Revision, Items = snapshot.Items, Paused = snapshot.Paused,
                 PauseReason = snapshot.PauseReason, Phase = snapshot.Phase, Running = snapshot.Running, ActiveRun = snapshot.ActiveRun, HasPendingWait = snapshot.HasPendingWait,
                 RunPaused = snapshot.RunPaused, WaitTarget = snapshot.WaitTarget,
@@ -58,13 +58,12 @@ namespace RNAssistant.Office
             return session;
         }
 
-        public ChatInboxResponse StopChatInbox(string chatId)
+        public ChatInboxResponse StopChatInbox(string chatId, string stopId)
         {
-            var session = LoadInboxSession(chatId);
-            _inbox.Pause(session, "Остановлено пользователем", () => {
-                var run = _activeRuns.Get(chatId);
-                if (run != null) _activeRuns.Cancel(chatId, run.RunId);
-            });
+            if (string.IsNullOrWhiteSpace(chatId) || string.IsNullOrWhiteSpace(stopId))
+                throw new ArgumentException("An explicit chat and Stop target are required.");
+            var session = LoadAddressedSession(chatId);
+            _inbox.Stop(session, stopId);
             return InboxResponse(_inbox.Snapshot(session));
         }
 
