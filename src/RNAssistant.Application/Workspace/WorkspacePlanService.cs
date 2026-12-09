@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
@@ -51,12 +52,12 @@ namespace RNAssistant.Runtime
             _owner = artifacts ?? throw new ArgumentNullException(nameof(artifacts));
         }
 
-        internal void ReconcileInterrupted()
-        { using (_journal.AcquireScope(Scope, true)) ReconcileUnderLease(); }
+        internal void ReconcileInterrupted(CancellationToken token = default(CancellationToken))
+        { using (_journal.AcquireScope(Scope, true, token)) ReconcileUnderLease(); }
 
         private void ReconcileUnderLease()
         {
-            foreach (var pending in _journal.Unresolved().Where(item => item.ScopeId.Equals(Scope) && PlanDocumentToolCatalog.Owns(item.Operation)))
+            foreach (var pending in _journal.Unresolved(Scope).Where(item => PlanDocumentToolCatalog.Owns(item.Operation)))
             {
                 if (pending.State == MutationAttemptState.Prepared) _journal.AbandonBeforeDispatch(pending.AttemptId);
                 else PlanDocumentPublication.Publish(_authority, _revisions, _journal, pending, null);
@@ -236,7 +237,7 @@ namespace RNAssistant.Runtime
 
         internal WorkspacePlanState Inspect()
         {
-            if (_journal.Unresolved().Any(item => item.ScopeId.Equals(Scope) && PlanDocumentToolCatalog.Owns(item.Operation) &&
+            if (_journal.Unresolved(Scope).Any(item => PlanDocumentToolCatalog.Owns(item.Operation) &&
                 item.State == MutationAttemptState.DispatchMayHaveOccurred))
                 return new WorkspacePlanState { Available = false };
             if (string.IsNullOrWhiteSpace(_session.ActivePlanDocumentArtifactId)) return null;

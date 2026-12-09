@@ -18,6 +18,16 @@ namespace RNAssistant.Core.Services
         internal int VisitedMessages;
         internal ContextRequirementSummary Requirements;
 
+        // Candidate selection depends only on whether optional history is enabled.
+        // Each admission preview has its own remaining prompt budget.
+        internal ContextWorkingSet ForBudget(int budget)
+        {
+            var selected = new ContextWorkingSet { Budget = Math.Max(0, budget), Requirements = Requirements, VisitedMessages = VisitedMessages };
+            selected.Operations.AddRange(Operations.Where(item => budget > 0 || item.Required));
+            if (budget > 0) selected.Bodies.AddRange(Bodies);
+            return selected;
+        }
+
         public static ContextWorkingSet Restore(ChatSession session, IReadOnlyList<ChatMessage> active,
             int budget, IReadOnlyList<ChatMessage> archive = null)
         {

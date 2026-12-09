@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Llm;
@@ -87,8 +88,9 @@ namespace RNAssistant.Core.Services
             IReadOnlyList<ContextNote> notes, IReadOnlyList<ToolCatalogEntry> tools,
             AppSettings settings, int budget, bool enforceBudget = true,
             SkillRequestSurface skillSurface = null,
-            ContextWorkingSet workingSet = null)
+            ContextWorkingSet workingSet = null, CancellationToken token = default(CancellationToken))
         {
+            token.ThrowIfCancellationRequested();
             var selectedInstructions = new Dictionary<string, ChatMessage>(StringComparer.Ordinal);
             var selectedSkillReads = new HashSet<string>(StringComparer.Ordinal);
             if (skillSurface != null)
@@ -239,6 +241,7 @@ namespace RNAssistant.Core.Services
             // Correctness before collapse, deduplication, relevance, hydration or budget.
             foreach (var atom in atoms)
             {
+                token.ThrowIfCancellationRequested();
                 if (atom.ArchivedOperation) continue;
                 // Argument/dispatch failures have no source observation. A failed
                 // evaluation can carry exact source evidence: preserve its outcome
@@ -370,6 +373,7 @@ namespace RNAssistant.Core.Services
                 .Concat(atoms.Where(item => item.ArchivedOperation && !item.MustKeep).Reverse());
             foreach (var atom in materializationOrder)
             {
+                token.ThrowIfCancellationRequested();
                 ContextAtom restoredPair;
                 if (atom.ArchivedOperation && restoredTerminals.TryGetValue(atom.Messages[0].Id, out restoredPair))
                 {
@@ -508,7 +512,7 @@ namespace RNAssistant.Core.Services
                         }
                         try
                         {
-                            var content = _payloads.ReadText(message.ResultPayload.ToBlobReference());
+                            var content = _payloads.ReadText(message.ResultPayload.ToBlobReference(), token);
                             if (content == null) throw new System.IO.InvalidDataException("Exact payload is missing.");
                             content = ToolResultPersistence.Expand(message, content);
                             message.Content = message.SyntheticResourceObservation
@@ -699,7 +703,11 @@ namespace RNAssistant.Core.Services
                 cost.Replace(atom.TokenCost, updated);
                 atom.TokenCost = updated;
             };
-            foreach (var atom in atoms) measure(atom);
+            foreach (var atom in atoms)
+            {
+                token.ThrowIfCancellationRequested();
+                measure(atom);
+            }
             // Old write arguments are often the largest historical bodies. Fold
             // whole older frames only when needed; short receipts remain complete.
             foreach (var atom in atoms.Where(a => a.Kind == "terminal-mutation" && !a.KeepPair && a.Messages.Count == 2))

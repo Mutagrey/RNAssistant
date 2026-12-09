@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
@@ -42,10 +43,10 @@ namespace RNAssistant.Runtime
             _origin = origin;
         }
 
-        internal void ReconcileInterrupted()
+        internal void ReconcileInterrupted(CancellationToken token = default(CancellationToken))
         {
             if (_session == null) return;
-            using (_journal.AcquireScope(TaskListPublication.Scope(_session))) ReconcileUnderLease();
+            using (_journal.AcquireScope(TaskListPublication.Scope(_session), token: token)) ReconcileUnderLease();
         }
 
         internal void CommitFork()
@@ -149,9 +150,7 @@ namespace RNAssistant.Runtime
 
         private void ReconcileUnderLease()
         {
-            foreach (var pending in _journal.Unresolved().Where(item =>
-                item.ScopeId.Equals(TaskListPublication.Scope(_session)) &&
-                OwnsPending(item)))
+            foreach (var pending in _journal.Unresolved(TaskListPublication.Scope(_session)).Where(OwnsPending))
             {
                 if (pending.State == MutationAttemptState.Prepared) _journal.AbandonBeforeDispatch(pending.AttemptId);
                 else if (pending.Operation == TaskListPublication.ForkOperation || TaskListPublication.IsHistoryReset(pending.Operation))
@@ -180,8 +179,7 @@ namespace RNAssistant.Runtime
         internal TaskListStateProjection Inspect()
         {
             var scope = TaskListPublication.Scope(_session);
-            if (_journal.Unresolved().Any(item => item.ScopeId.Equals(scope) &&
-                OwnsPending(item) &&
+            if (_journal.Unresolved(scope).Any(item => OwnsPending(item) &&
                 item.State == MutationAttemptState.DispatchMayHaveOccurred))
                 return new TaskListStateProjection { Available = false };
             var identity = TaskListPublication.Identity(_session);

@@ -30,20 +30,27 @@ namespace RNAssistant.Core.Storage
         private WorkspaceFileSnapshot AcceptedStreamedTextSource(WorkspaceDescriptor workspace,
             string relativePath, ResourceRef expected)
         {
-            if (expected?.IsExact != true)
-                throw new WorkspaceFileException("target_conflict", "An exact accepted file read is required.");
-            WorkspaceFileSnapshot current;
-            try { current = CaptureFile(workspace, relativePath, long.MaxValue); }
-            catch (FileNotFoundException)
-            { throw new WorkspaceFileException("target_conflict", "Observed file is missing."); }
-            if (current.Reference.Uri != expected.Uri || current.Reference.Revision != expected.Revision)
-                throw new WorkspaceFileException("target_conflict", "Source changed since the accepted read.");
+            var current = CaptureAcceptedFile(workspace, relativePath, expected, CancellationToken.None);
             using (var retained = OpenExactRead(workspace, relativePath, expected, long.MaxValue))
                 EnsureStrictUtf8(retained);
             return current;
         }
 
-        private static void EnsureStrictUtf8(Stream input)
+        private WorkspaceFileSnapshot CaptureAcceptedFile(WorkspaceDescriptor workspace,
+            string relativePath, ResourceRef expected, CancellationToken token)
+        {
+            if (expected?.IsExact != true)
+                throw new WorkspaceFileException("target_conflict", "An exact accepted file read is required.");
+            WorkspaceFileSnapshot current;
+            try { current = CaptureFile(workspace, relativePath, long.MaxValue, token); }
+            catch (FileNotFoundException)
+            { throw new WorkspaceFileException("target_conflict", "Observed file is missing."); }
+            if (current.Reference.Uri != expected.Uri || current.Reference.Revision != expected.Revision)
+                throw new WorkspaceFileException("target_conflict", "Source changed since the accepted read.");
+            return current;
+        }
+
+        private static void EnsureStrictUtf8(Stream input, CancellationToken token = default(CancellationToken))
         {
             var decoder = StrictUtf8.GetDecoder();
             var bytes = new byte[81920];
@@ -52,7 +59,10 @@ namespace RNAssistant.Core.Storage
             {
                 int count;
                 while ((count = input.Read(bytes, 0, bytes.Length)) != 0)
+                {
+                    token.ThrowIfCancellationRequested();
                     decoder.GetChars(bytes, 0, count, chars, 0, false);
+                }
                 decoder.GetChars(Array.Empty<byte>(), 0, 0, chars, 0, true);
             }
             catch (DecoderFallbackException)

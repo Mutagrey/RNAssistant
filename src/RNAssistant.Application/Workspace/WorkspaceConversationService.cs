@@ -1714,16 +1714,16 @@ namespace RNAssistant.Runtime
             public async Task<AgentModelResult> SendAsync(AgentModelRequest request, CancellationToken cancellationToken)
             {
                 var contextTimer = System.Diagnostics.Stopwatch.StartNew();
-                var authority = CaptureModelAuthority(cancellationToken);
+                var authority = CaptureModelAuthority(cancellationToken, out var window);
                 var authorityMs = contextTimer.ElapsedMilliseconds;
                 EnsureCallableSet();
-                var admission = _callable.PreparePending((tools, state) => CanAdmitTools(authority, request, tools, state));
+                var admission = _callable.PreparePending((tools, state) => CanAdmitTools(authority, request, tools, state, window, cancellationToken));
                 if (admission != null)
                 {
                     _admissions.Append(admission, request.StepId);
                     _callable.Publish(admission);
                     _packState = admission.StateMessage;
-                    authority = CaptureModelAuthority(cancellationToken);
+                    authority = CaptureModelAuthority(cancellationToken, out window);
                 }
                 _skillSurface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, _callable.Tools, request.StepId, _settings);
                 var preparation = PrepareRequest(_skillSurface);
@@ -1731,7 +1731,7 @@ namespace RNAssistant.Runtime
                 ModelContextSnapshot snapshot;
                 try
                 {
-                    snapshot = CompileCurrent(authority, preparation, request);
+                    snapshot = CompileCurrent(authority, preparation, request, window: window, token: cancellationToken);
                 }
                 catch (PromptBudgetExceededException ex)
                 {
@@ -1751,11 +1751,12 @@ namespace RNAssistant.Runtime
                     _conversations.Commit(_session, new ConversationCommit(_session.Messages.Skip(firstMessage)));
                     _progress?.Invoke(new WorkspaceRunEvent("compacted", _session.LastRun.KernelState.Summary,
                         null, ConversationEventFeed.Cursor(_session)));
-                    authority = CaptureModelAuthority(cancellationToken);
-                    try { snapshot = CompileCurrent(authority, preparation, request); }
+                    authority = CaptureModelAuthority(cancellationToken, out window);
+                    try { snapshot = CompileCurrent(authority, preparation, request, window: window, token: cancellationToken); }
                     catch (PromptBudgetExceededException remaining)
                     { return AgentModelResult.Failed(ModelProtocolFailureKind.PromptBudgetExceeded, remaining.Message); }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 var compileMs = contextTimer.ElapsedMilliseconds - authorityMs - setupMs;
                 var options = preparation.Options;
                 options.ReasoningEnabled = _session.ReasoningEnabled;
@@ -1837,21 +1838,33 @@ namespace RNAssistant.Runtime
             }
 
             private bool CanAdmitTools(ModelAuthoritySnapshot authority, AgentModelRequest request,
-                IReadOnlyList<ToolCatalogEntry> tools, ChatMessage state)
+                IReadOnlyList<ToolCatalogEntry> tools, ChatMessage state, ModelWindow window, CancellationToken token)
             {
                 var surface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, tools, request.StepId, _settings);
                 var preparation = PrepareRequest(surface);
                 try
                 {
-                    var snapshot = CompileCurrent(authority, preparation, request, surface, packState: state);
+                    var snapshot = CompileCurrent(authority, preparation, request, surface, packState: state, window: window, token: token);
                     return preparation.EstimateAdmittedTokens(snapshot.Messages) <= ModelContextBudget.InputBudgetTokens(_settings);
                 }
                 catch (PromptBudgetExceededException) { return false; }
             }
 
-            private ModelAuthoritySnapshot CaptureModelAuthority(CancellationToken cancellationToken)
+            private sealed class ModelWindow
             {
-                var frozen = CaptureContextAuthority(cancellationToken);
+                internal List<ChatMessage> Facts;
+                internal ContextWorkingSet Restored;
+            }
+
+            private ModelAuthoritySnapshot CaptureModelAuthority(CancellationToken cancellationToken, out ModelWindow window)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                window = new ModelWindow {
+                    Facts = ContextCompactionRuntime.BuildActiveWindow(_session).ToList(),
+                    Restored = _contextStore.RestoreWorkingSet(_session, 64,
+                        Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings)), cancellationToken)
+                };
+                var frozen = CaptureContextAuthority(window, cancellationToken);
                 _skills = VisibleSkills(_skillPublications.Capture(frozen.Get(SkillPublicationService.ScopeId)));
                 return new ModelAuthoritySnapshot(frozen, TextPatternEngine.Sha256(JsonConvert.SerializeObject(_catalog)),
                     _skills, null, _session.Revision);
@@ -1885,7 +1898,8 @@ namespace RNAssistant.Runtime
             }
 
             private ModelContextSnapshot CompileCurrent(ModelAuthoritySnapshot authority, ModelRequestPreparation preparation, AgentModelRequest request,
-                SkillRequestSurface candidateSurface = null, ChatMessage previewResult = null, ChatMessage packState = null)
+                SkillRequestSurface candidateSurface = null, ChatMessage previewResult = null, ChatMessage packState = null,
+                ModelWindow window = null, CancellationToken token = default(CancellationToken))
             {
                 var surface = candidateSurface ?? _skillSurface;
                 var required = new List<ChatMessage>
@@ -1923,28 +1937,28 @@ namespace RNAssistant.Runtime
                 var state = packState ?? _packState ?? _callable?.RestorationStateMessage;
                 if (state != null) required.Add(state);
                 var budget = preparation.MessageBudget(required);
-                var facts = ContextCompactionRuntime.BuildActiveWindow(_session).ToList();
-                if (previewResult != null) facts.Add(previewResult);
-                var workingSet = _contextStore.RestoreWorkingSet(_session, 64, budget / 3,
-                    CancellationToken.None);
+                var facts = window?.Facts ?? ContextCompactionRuntime.BuildActiveWindow(_session).ToList();
+                if (previewResult != null) facts = facts.Concat(new[] { previewResult }).ToList();
+                var workingSet = window == null
+                    ? _contextStore.RestoreWorkingSet(_session, 64, budget / 3, token)
+                    : window.Restored.ForBudget(budget / 3);
                 return _compiler.Compile(authority, required, facts, _session.Context?.Notes, _catalog, _settings,
-                    budget, skillSurface: surface, workingSet: workingSet);
+                    budget, skillSurface: surface, workingSet: workingSet, token: token);
             }
 
-            private ResourceAuthoritySnapshotSet CaptureContextAuthority(CancellationToken cancellationToken)
+            private ResourceAuthoritySnapshotSet CaptureContextAuthority(ModelWindow window, CancellationToken cancellationToken)
             {
                 // Retained exact bytes are not a live read. Explicit reads and
                 // mutation preparation validate their own source under its gate.
                 cancellationToken.ThrowIfCancellationRequested();
-                var active = ContextCompactionRuntime.BuildActiveWindow(_session).Where(item =>
+                var active = window.Facts.Where(item =>
                     ContextCompactionRuntime.IsReplayMessage(item) && ToolProtocolMessages.IsResult(item) &&
                     item.ResourceEvidence?.Count > 0).ToArray();
-                var restored = _contextStore.RestoreWorkingSet(_session, 64,
-                    Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings)), cancellationToken);
+                var restored = window.Restored;
                 var bounded = restored.Operations.Concat(restored.Bodies).Select(item => item.Source)
                     .Concat(active).ToArray();
-                _taskLists.ReconcileInterrupted();
-                _plans.ReconcileInterrupted();
+                _taskLists.ReconcileInterrupted(cancellationToken);
+                _plans.ReconcileInterrupted(cancellationToken);
                 return _skillPublications.CaptureModelContext(bounded.SelectMany(item =>
                     item.ResourceEvidence ?? new List<ResourceEvidence>()).Select(item => item.ScopeId)
                     .Concat((_session.Context?.Notes ?? new List<ContextNote>()).Where(item => item?.Evidence != null).Select(item => item.Evidence.ScopeId))
@@ -2321,11 +2335,11 @@ namespace RNAssistant.Runtime
                         Mode(context), Flag(context, "matchCase"), requested.Value,
                         context.Execution.RunId + ":" + context.Execution.StepId) : null;
                     ResourceEvidence source = null;
+                    WorkspaceFileSnapshot current = null;
                     if (_operation == ResourceMutationToolCatalog.Restore && context.Arguments.TryGetValue("version", out var version) && version != null)
                         throw new WorkspaceFileException("unsupported_version", "Workspace restore selects the latest managed deletion.");
                     if (_operation != ResourceMutationToolCatalog.Restore)
                     {
-                        WorkspaceFileSnapshot current = null;
                         try { current = _files.CaptureFile(_workspace, path, long.MaxValue, token); }
                         catch (FileNotFoundException) { if (_operation != ResourceMutationToolCatalog.Write) throw; }
                         if (current != null)
@@ -2352,12 +2366,12 @@ namespace RNAssistant.Runtime
                     }
                     List<PatchPreview> patchPreview = null;
                     if (_operation == ResourceMutationToolCatalog.Patch)
-                        patchPreview = _files.ValidateTextEdits(_workspace, path, source.Resource, TextPatch.FromArguments(context.Arguments), token, source);
+                        patchPreview = _files.ValidateTextEdits(current, TextPatch.FromArguments(context.Arguments), token, source);
                     TextEditPlan replacementPlan = null;
                     int? replacementCount = null;
                     if (_operation == ResourceMutationToolCatalog.Replace)
                     {
-                        replacementPlan = _files.PlanReplacement(_workspace, path, source.Resource,
+                        replacementPlan = _files.PlanReplacement(current,
                             Value(context, "query"), Value(context, "replacement"), Mode(context), Flag(context, "matchCase"), requested, token);
                         replacementCount = replacementPlan.Edits.Count;
                     }

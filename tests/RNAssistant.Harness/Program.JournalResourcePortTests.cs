@@ -122,6 +122,37 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void JournalScopedPendingReads()
+        {
+            WithTempPaths(paths => {
+                var journal = new ResourceJournal(paths);
+                var scope = new ResourceAuthorityScopeId("file", "pending");
+                var attempt = journal.Prepare(scope, "files.replace", new ResourceIdentity("rna://file/pending"));
+                journal.MarkDispatchMayHaveOccurred(attempt.AttemptId);
+                var added = 0;
+                long? baseline = null;
+                foreach (var unrelated in new[] { 0, 1, 100 })
+                {
+                    while (added < unrelated)
+                    {
+                        var id = "other-" + added++;
+                        journal.Prepare(new ResourceAuthorityScopeId("file", id), "files.replace", new ResourceIdentity("rna://file/" + id));
+                    }
+                    var before = journal.Journal.ReadRecords;
+                    AssertEqual(attempt.AttemptId, journal.Unresolved(scope).Single().AttemptId, "exact pending scope");
+                    var reads = journal.Journal.ReadRecords - before;
+                    baseline = baseline ?? reads;
+                    AssertTrue(reads > 0 && reads == baseline, "unrelated attempts add no journal reads");
+                    Console.WriteLine("METRIC pending unrelated=" + unrelated + " records=" + reads);
+                    var scopes = new[] { scope, new ResourceAuthorityScopeId("file", "independent") };
+                    var captured = ResourceJournal.CapturePublished(journal, journal, scopes, true, CancellationToken.None);
+                    AssertTrue(captured.Get(scope) == null && captured.Get(scopes[1]) != null, "only pending file omitted");
+                    RuntimeThrows<ResourceRequestException>(() =>
+                        ResourceJournal.CapturePublished(journal, journal, scopes, false, CancellationToken.None));
+                }
+            });
+        }
+
         private static void JournalResourcePortRecovery()
         {
             WithTempPaths(paths => {

@@ -67,6 +67,7 @@ namespace RNAssistant.Core.Storage
                 var loaded = recent.ToDictionary(item => item.OperationId, StringComparer.Ordinal);
                 foreach (var operation in operations.Concat(bodies).Distinct(StringComparer.Ordinal))
                 {
+                    token.ThrowIfCancellationRequested();
                     if (loaded.ContainsKey(operation)) continue;
                     var receipt = Find(db, operation);
                     if (receipt == null || receipt.Fact.ChatId != chat)
@@ -76,6 +77,7 @@ namespace RNAssistant.Core.Storage
                 var calls = new Dictionary<string, ChatMessage>(StringComparer.Ordinal);
                 foreach (var item in loaded.Values)
                 {
+                    token.ThrowIfCancellationRequested();
                     var result = item.Fact.Result;
                     var call = FindCall(db, chat, result.RunId, result.ToolCallId);
                     if (call == null) throw new InvalidDataException("Context result has no accepted call.");
@@ -84,6 +86,7 @@ namespace RNAssistant.Core.Storage
                 var working = new ContextWorkingSet { Budget = Math.Max(0, workingBudget), Requirements = summary };
                 foreach (var item in loaded.Values.OrderBy(item => item.Position.Sequence))
                 {
+                    token.ThrowIfCancellationRequested();
                     if (active.Contains(item.OperationId)) continue;
                     var candidate = new ContextWorkingSet.Candidate(calls[item.OperationId], item.Fact.Result, required.Contains(item.OperationId));
                     if (operations.Contains(item.OperationId)) working.Operations.Add(candidate);

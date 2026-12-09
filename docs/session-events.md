@@ -98,6 +98,11 @@ live observation of that target allows progress while cumulative health stays
 Unknown. A failed exact inspection can require manual verification. An unrelated
 read or a retained historical body leaves the obligation open.
 
+Workspace freezes the active history and restores bounded candidates once per
+model preparation phase. Authority selection and compilation share that window
+with the actual prompt budget. Compaction starts a fresh phase. Stop reaches
+journal admission, candidate loading and cancellable body reads before HTTP.
+
 Current-chat `chat.rename` validates the accepted title, self target and changed/
 no-op status against metadata in that same terminal commit. Addressed rename writes
 the exact target metadata first and stores a deterministic target OperationId/revision

@@ -17,11 +17,32 @@ namespace RNAssistant.Core.Storage
             internal long Offset;
             internal byte[] Before, After;
         }
+        private Stream OpenEditSource(WorkspaceFileSnapshot snapshot, CancellationToken token)
+        {
+            var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true);
+            try
+            {
+                EnsureStrictUtf8(stream, token);
+                stream.Position = 0;
+                return stream;
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
+
         public List<PatchPreview> ValidateTextEdits(WorkspaceDescriptor workspace, string path, ResourceRef expected,
             TextPatch patch, CancellationToken token, ResourceEvidence observed = null)
         {
-            var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
-            using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
+            return ValidateTextEdits(CaptureAcceptedFile(workspace, path, expected, token), patch, token, observed);
+        }
+
+        internal List<PatchPreview> ValidateTextEdits(WorkspaceFileSnapshot snapshot,
+            TextPatch patch, CancellationToken token, ResourceEvidence observed)
+        {
+            using (var stream = OpenEditSource(snapshot, token))
             {
                 var parsed = observed == null ? patch : patch.WithCoverage(TextPatch.Coverage(new[] { observed }));
                 var edits = PlanByteEdits(stream, parsed, token);
@@ -42,15 +63,20 @@ namespace RNAssistant.Core.Storage
             ResourceMutationOrigin origin = null)
         {
             // One staged commit, even for many hunks. Source and result are streamed; memory follows patch size.
-            var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
-            using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
+            var snapshot = CaptureAcceptedFile(workspace, path, expected, token);
+            using (var stream = OpenEditSource(snapshot, token))
                 return CommitTextEdits(workspace, path, expected, stream, PlanByteEdits(stream, patch, token), onDispatch, token, effectOperation, origin);
         }
         public TextEditPlan PlanReplacement(WorkspaceDescriptor workspace, string path, ResourceRef expected,
             string query, string replacement, string mode, bool matchCase, int? count, CancellationToken token)
         {
-            var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
-            using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
+            return PlanReplacement(CaptureAcceptedFile(workspace, path, expected, token), query, replacement, mode, matchCase, count, token);
+        }
+
+        internal TextEditPlan PlanReplacement(WorkspaceFileSnapshot snapshot,
+            string query, string replacement, string mode, bool matchCase, int? count, CancellationToken token)
+        {
+            using (var stream = OpenEditSource(snapshot, token))
                 return PlanReplacement(stream, query, replacement, mode, matchCase, count, token);
         }
         public WorkspaceFileObservation ReplaceMatches(WorkspaceDescriptor workspace, string path, ResourceRef expected,
@@ -58,8 +84,8 @@ namespace RNAssistant.Core.Storage
             Action onDispatch, CancellationToken token, bool validateOnly = false, string effectOperation = null,
             ResourceMutationOrigin origin = null)
         {
-            var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
-            using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
+            var snapshot = CaptureAcceptedFile(workspace, path, expected, token);
+            using (var stream = OpenEditSource(snapshot, token))
             {
                 var source = ReadReplacementSource(stream, token);
                 var plan = TextEditPlan.Replace(source, query, replacement, mode, matchCase, count, token);

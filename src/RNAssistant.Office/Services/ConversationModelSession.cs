@@ -417,7 +417,7 @@ namespace RNAssistant.Office.Services
         {
             try
             {
-                _lastSnapshot = CompileCurrent(true);
+                _lastSnapshot = CompileCurrent(true, cancellationToken);
                 EnsureToolPackFits(_lastSnapshot, true);
             }
             catch (PromptBudgetExceededException ex) when (
@@ -427,7 +427,7 @@ namespace RNAssistant.Office.Services
                     _session, _settings, string.Empty, true, _progress, cancellationToken,
                     _currentAuthority, _runnableCatalog).ConfigureAwait(false);
                 if (checkpoint == null) throw;
-                _lastSnapshot = CompileCurrent(true);
+                _lastSnapshot = CompileCurrent(true, cancellationToken);
                 EnsureToolPackFits(_lastSnapshot, false);
             }
         }
@@ -450,14 +450,14 @@ namespace RNAssistant.Office.Services
             }
         }
 
-        private ModelContextSnapshot CompileCurrent(bool enforceBudget = false)
+        private ModelContextSnapshot CompileCurrent(bool enforceBudget = false, CancellationToken token = default(CancellationToken))
         {
             return CompileCurrent(
                 _toolPack.Tools,
                 _toolPack.Revision,
                 _packState ?? _toolPack.RestorationStateMessage,
                 enforceBudget,
-                true);
+                true, token: token);
         }
 
         private ModelContextSnapshot CompileCurrent(
@@ -465,7 +465,8 @@ namespace RNAssistant.Office.Services
             string toolGeneration,
             ChatMessage packState,
             bool enforceBudget,
-            bool retainAuthority, IReadOnlyList<SelectedSkill> candidateSelections = null, ChatMessage previewResult = null)
+            bool retainAuthority, IReadOnlyList<SelectedSkill> candidateSelections = null, ChatMessage previewResult = null,
+            CancellationToken token = default(CancellationToken))
         {
             var skills = _skillSnapshot;
             var skillDefinitions = skills.Skills;
@@ -496,7 +497,7 @@ namespace RNAssistant.Office.Services
             var workingBudget = Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings));
             var workingSet = _contextStore == null
                 ? ContextWorkingSet.Restore(_session, facts, workingBudget)
-                : _contextStore.RestoreWorkingSet(_session, 64, workingBudget, CancellationToken.None);
+                : _contextStore.RestoreWorkingSet(_session, 64, workingBudget, token);
             var archivedEvidence = workingSet.Operations.Concat(workingSet.Bodies)
                 .SelectMany(item => item.Source.ResourceEvidence ?? new List<ResourceEvidence>())
                 .Where(item => item != null);
@@ -509,7 +510,7 @@ namespace RNAssistant.Office.Services
             if (!string.IsNullOrWhiteSpace(_session.DocumentAuthorityId))
                 scopes.Add(ResourceAuthorityScopeId.Document(new DocumentAuthorityId(_session.DocumentAuthorityId)));
             var resources = _authority == null ? new ResourceAuthoritySnapshotSet(scopes.Distinct().Select(scope =>
-                new ResourceAuthoritySnapshot(scope, 0, null, 0, new ResourceHeadState[0]))) : _authority.CaptureModelContext(scopes, CancellationToken.None);
+                new ResourceAuthoritySnapshot(scope, 0, null, 0, new ResourceHeadState[0]))) : _authority.CaptureModelContext(scopes, token);
             // Compare against this same frozen tuple, not a second current-head read.
             // A later publication may affect the next request, never this one.
             var resourceCatalogGeneration = resources.Get(CatalogPublicationService.ScopeId).Generation;
@@ -529,7 +530,7 @@ namespace RNAssistant.Office.Services
             if (packState != null) required.Add(packState);
             var budget = PrepareRequest(tools).MessageBudget(required);
             return _compiler.Compile(frozen, required, facts, _context?.Notes, _runnableCatalog,
-                _settings, budget, enforceBudget, surface, workingSet: workingSet);
+                _settings, budget, enforceBudget, surface, workingSet: workingSet, token: token);
         }
 
         private ChatMessage MaterializeToolResultMessage(

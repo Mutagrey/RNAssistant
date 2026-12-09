@@ -222,6 +222,45 @@ namespace RNAssistant.Harness
             });
         }
 
+        private sealed class CountingContextStore : IConversationContextStore
+        {
+            private readonly IConversationContextStore _inner;
+            internal int Restores;
+            internal Action BeforeRestore;
+            internal CountingContextStore(IConversationContextStore inner) { _inner = inner; }
+            public ContextWorkingSet RestoreWorkingSet(ChatSession session, int recentResults, int workingBudget, CancellationToken token)
+            {
+                AssertTrue(token.CanBeCanceled, "Stop reaches context restoration");
+                Restores++;
+                BeforeRestore?.Invoke();
+                return _inner.RestoreWorkingSet(session, recentResults, workingBudget, token);
+            }
+        }
+
+        private static void WorkspaceStopDuringContext()
+        {
+            WithTempPaths(paths => {
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "stop-context"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                var actor = store.CreateSession(journal, workspace, "Stop");
+                using (var stop = new CancellationTokenSource())
+                {
+                    var context = new CountingContextStore(journal) { BeforeRestore = stop.Cancel };
+                    var calls = 0;
+                    var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor,
+                        CallableToolProfile.Explicit("stop", new[] { "core.read" }),
+                        request => { calls++; throw new InvalidOperationException("HTTP after Stop"); },
+                        contextStore: context, stop: stop.Token);
+                    AssertEqual(1, context.Restores, "Stop occurred inside preparation");
+                    AssertEqual(0, calls, "no provider request after Stop");
+                    AssertEqual(RunLifecycle.Cancelled, run.Summary.Lifecycle, "Stop during restore");
+                }
+            });
+        }
+
         private static void WorkspaceInspectUncertainWrites()
         {
             foreach (var scenario in new[] { "patch", "replace", "missing", "truncated" })
@@ -236,6 +275,7 @@ namespace RNAssistant.Harness
                 var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
                 IConversationStore chats = journal;
                 var actor = store.CreateSession(chats, workspace, "Inspect");
+                var context = new CountingContextStore(journal);
                 var path = Path.Combine(workspace.RootPath, "a.txt");
                 File.WriteAllText(path, "old");
                 File.WriteAllText(Path.Combine(workspace.RootPath, "b.txt"), "independent");
@@ -280,7 +320,8 @@ namespace RNAssistant.Harness
                         "Report the observed state.", "Current file inspected. Earlier write remains uncertain.",
                         results: new[] { new ConversationResultClaim("Current file inspected.", new[] { read.EvidenceReference.Alias },
                             ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Completed);
-                }, tool == ResourceMutationToolCatalog.Patch);
+                }, tool == ResourceMutationToolCatalog.Patch, contextStore: context);
+                AssertEqual(requests, context.Restores, "one bounded restore per ordinary request");
                 AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, tool + " " + run.Summary.Reason + " " + run.Summary.AssistantMessage);
                 AssertEqual(5, requests, "independent read and explicit inspection permit finish");
                 AssertEqual(1, writes, "one physical write");

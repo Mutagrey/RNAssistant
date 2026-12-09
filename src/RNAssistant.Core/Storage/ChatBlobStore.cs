@@ -215,18 +215,38 @@ namespace RNAssistant.Core.Storage
         }
 
         public string ReadText(ChatBlobReference reference)
+        { return ReadText(reference, CancellationToken.None); }
+
+        internal string ReadText(ChatBlobReference reference, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (ValidReference(reference) && reference.ByteLength <= MaximumCachedBodyBytes)
             {
                 var protector = Protection();
                 if (!ProtectionMatches(reference, protector)) return null;
                 try
                 {
-                    var cached = ReadCachedBody(reference, protector, CancellationToken.None);
+                    var cached = ReadCachedBody(reference, protector, token);
                     if (cached != null) return cached.ReadText();
                 }
                 catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException || error is CryptographicException)
                 { return null; }
+            }
+            if (token.CanBeCanceled && ValidReference(reference) && reference.ByteLength > MaximumCachedBodyBytes)
+            {
+                using (var stream = OpenVerifiedRead(reference, reference.ByteLength, token))
+                using (var reader = new StreamReader(stream, StrictUtf8, false))
+                {
+                    var text = new StringBuilder();
+                    var buffer = new char[8192];
+                    int count;
+                    while ((count = reader.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        text.Append(buffer, 0, count);
+                    }
+                    return text.ToString();
+                }
             }
             var bytes = ReadBytes(reference);
             return bytes == null ? null : StrictUtf8.GetString(bytes);

@@ -85,7 +85,9 @@ namespace RNAssistant.Harness
 
         private static AgentRunResult RunWorkspaceFileScript(AppDataPaths paths, WorkspaceDescriptor workspace,
             ConversationJournal journal, ResourceJournal resources, WorkspaceFileService files, ChatSession actor,
-            CallableToolProfile profile, Func<JObject, string> reply, bool strict = false)
+            CallableToolProfile profile, Func<JObject, string> reply, bool strict = false,
+            IConversationContextStore contextStore = null,
+            CancellationToken stop = default(CancellationToken))
         {
             IConversationStore chats = journal;
             var id = Guid.NewGuid().ToString("N");
@@ -108,14 +110,17 @@ namespace RNAssistant.Harness
                 settings.ContextWindowOverrideTokens = 65536;
                 settings.MaxAgentFormatRetries = 0;
                 var payloads = new ChatBlobStore(paths);
-                var ports = new WorkspaceConversationService.WorkspacePorts(paths, chats, journal, journal,
+                var ports = new WorkspaceConversationService.WorkspacePorts(paths, chats, contextStore ?? journal, journal,
                     new DocumentArtifactStore(resources, resources, payloads), files, payloads,
                     new WorkspaceWebSnapshotStore(paths, files), workspace, actor, settings, () => "fixture-key", null,
                     toolProfile: profile, mutationOrigin: context => journal.MutationOrigin(actor, context),
                     resourceAuthority: resources, resourceMutations: resources);
-                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(60));
                     result = ConversationRunCoordinator.RunAsync(new AgentRunRequest(id, id, user.Content,
                         new AgentRunLimits(10, 10)), ports, ports.Tools, ports, timeout.Token).GetAwaiter().GetResult();
+                }
             });
             return result;
         }
