@@ -85,6 +85,13 @@ needs no publication. Lost acknowledgement leaves the affected target Unknown,
 including when a durable receipt exists. Rebuild checks the same evidence. See
 [text mutations](text-mutations.md) for Office and Workspace batch limits.
 
+Workspace binds each file mutation to the accepted call and its runtime entry
+when preparing the resource attempt. This covers write, patch, replace, copy,
+move, delete and restore, including streamed files. A patch also records the
+target ordinal. If the file publication survives an interruption before the chat
+terminal, recovery retains the owner receipt and reports the interrupted call
+as Unknown. Reopening the chat never repeats the file operation.
+
 Current-chat `chat.rename` validates the accepted title, self target and changed/
 no-op status against metadata in that same terminal commit. Addressed rename writes
 the exact target metadata first and stores a deterministic target OperationId/revision

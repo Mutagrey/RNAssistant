@@ -83,6 +83,145 @@ namespace RNAssistant.Harness
                 current => WorkspaceConversationService.InterruptAbandonedRun(current, store));
         }
 
+        private static AgentRunResult RunWorkspaceFileScript(AppDataPaths paths, WorkspaceDescriptor workspace,
+            ConversationJournal journal, ResourceJournal resources, WorkspaceFileService files, ChatSession actor,
+            CallableToolProfile profile, Func<JObject, string> reply, bool strict = false)
+        {
+            IConversationStore chats = journal;
+            var id = Guid.NewGuid().ToString("N");
+            actor.LastRun = new ChatRunRecord { RunId = id, TurnId = id, StartedUtc = DateTime.UtcNow,
+                ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent, autoConfirmToolActions: true) };
+            var user = new ChatMessage { Role = "user", Content = "Apply the requested file operations.", RunId = id };
+            actor.Messages.Add(user);
+            chats.Commit(actor, ConversationCommit.UserInput(user));
+
+            Func<JObject, DiagnosticReply> respond = request => {
+                var content = reply(request);
+                return DiagnosticContent(strict ? "{\"response\":" + content + "}" : content);
+            };
+            AgentRunResult result = null;
+            WithDiagnosticEndpoint(Enumerable.Repeat(respond, 12), (settings, requests) => {
+                settings.AgentResponseMode = strict ? AgentResponseModes.JsonSchema : AgentResponseModes.JsonObject;
+                settings.AutoConfirmToolActions = true;
+                settings.SmartChatTitles = false;
+                settings.AutoCompressContext = false;
+                settings.ContextWindowOverrideTokens = 65536;
+                settings.MaxAgentFormatRetries = 0;
+                var payloads = new ChatBlobStore(paths);
+                var ports = new WorkspaceConversationService.WorkspacePorts(paths, chats, journal, journal,
+                    new DocumentArtifactStore(resources, resources, payloads), files, payloads,
+                    new WorkspaceWebSnapshotStore(paths, files), workspace, actor, settings, () => "fixture-key", null,
+                    toolProfile: profile, mutationOrigin: context => journal.MutationOrigin(actor, context),
+                    resourceAuthority: resources, resourceMutations: resources);
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                    result = ConversationRunCoordinator.RunAsync(new AgentRunRequest(id, id, user.Content,
+                        new AgentRunLimits(10, 10)), ports, ports.Tools, ports, timeout.Token).GetAwaiter().GetResult();
+            });
+            return result;
+        }
+
+        private static void JournalWorkspaceFileLifecycle(bool streamed, bool lostTerminal = false)
+        {
+            WithTempPaths(paths => {
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "file-lifecycle"));
+                var scope = "workspace:" + workspace.WorkspaceId;
+                var journal = new ConversationJournal(paths, scope);
+                IConversationStore chats = journal;
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var actor = store.CreateSession(chats, workspace, "File lifecycle");
+                var text = streamed ? string.Concat(Enumerable.Repeat("source line\n", WorkspaceFileService.MaximumTextBytes / 12 + 2)) : "source line\n";
+                File.WriteAllText(Path.Combine(workspace.RootPath, "source.txt"), text);
+                var original = files.CaptureFile(workspace, "source.txt", long.MaxValue, CancellationToken.None).Reference;
+                var writes = new[] { ResourceMutationToolCatalog.Copy, ResourceMutationToolCatalog.Move,
+                    ResourceMutationToolCatalog.Delete, ResourceMutationToolCatalog.Restore };
+                Func<string, string> read = target => NativeCall("core.read", new JObject {
+                    ["target"] = target, ["startLine"] = 1, ["lineCount"] = 1 });
+                var copy = NativeCall(writes[0], new JObject { ["target"] = "source.txt", ["destination"] = "copy.txt" });
+                var script = new[] { read("source.txt"), copy, read("copy.txt"),
+                    NativeCall(writes[1], new JObject { ["target"] = "copy.txt", ["destination"] = "moved.txt" }),
+                    read("moved.txt"), NativeCall(writes[2], new JObject { ["target"] = "moved.txt" }),
+                    NativeCall(writes[3], new JObject { ["target"] = "moved.txt" }) };
+                var profile = CallableToolProfile.Explicit("lifecycle", new[] { "core.read" }.Concat(writes));
+                var dispatches = 0;
+                files.FaultPoint = point => {
+                    if (point != "after-dispatch") return;
+                    dispatches++;
+                    if (lostTerminal)
+                        journal.Journal.Fault = stage => { if (stage == "before_append") throw new IOException("lost copy terminal"); };
+                };
+                var calls = 0;
+                Func<JObject, string> reply = request => {
+                    var index = calls++;
+                    if (index == 3) AssertEqual(text, File.ReadAllText(Path.Combine(workspace.RootPath, "copy.txt")),
+                        "copy is verified before moving");
+                    if (index == 5) AssertTrue(!File.Exists(Path.Combine(workspace.RootPath, "copy.txt")),
+                        "move retires the old locator before deleting");
+                    if (index == 6) AssertTrue(!File.Exists(Path.Combine(workspace.RootPath, "moved.txt")),
+                        "delete moves the file into managed trash before restoring");
+                    return index < script.Length ? script[index] : ScriptedVerifiedFinish(chats.Load(actor.Id),
+                        "Report exact file results.", "File lifecycle verified.", "The requested operations completed.", writes);
+                };
+                Func<AgentRunResult> run = () => RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, reply);
+                if (lostTerminal) AssertContains(RuntimeThrows<RunStoreException>(() => run()).ToString(), "lost copy terminal",
+                    "injected failure reached the chat journal after copy dispatch");
+                else AssertEqual(RunLifecycle.Completed, run().Summary.Lifecycle, "all workspace file operations complete");
+                journal.Journal.Fault = null;
+                journal.Rebuild();
+                var reopened = new ConversationJournal(paths, scope);
+                IConversationStore fresh = reopened;
+                var session = fresh.Load(actor.Id);
+                if (lostTerminal)
+                {
+                    var entered = session.LastRun.KernelState.InFlightTool;
+                    AssertEqual(writes[0], entered?.Call.Name, "the copied file's call is the entered operation at recovery");
+                    var origin = new ResourceMutationOrigin(scope, session.Id, entered.RunId, entered.Call.Id, entered.StepId);
+                    session = RecoverJournalRun(fresh, session, false);
+                    AssertEqual(1, dispatches, "recovery cannot re-dispatch the copy");
+                    AssertEqual(2, calls, "recovery cannot request another model response");
+                    AssertEqual(text, File.ReadAllText(Path.Combine(workspace.RootPath, "copy.txt")), "copied bytes remain intact");
+                    var terminal = reopened.ReadWindow(session.Id, long.MaxValue, 8).Select(record => record.Fact.Result)
+                        .Single(item => item.ToolCallId == entered.Call.Id);
+                    var ownerProof = new ResourceJournal(paths).CallOutcome(origin);
+                    AssertTrue(ownerProof?.Effect.Outcome == ResourceEffectOutcome.VerifiedChanged,
+                        "even an already published owner proof belongs to this exact accepted copy");
+                    AssertEqual(ToolExecutionOutcome.Unknown, terminal.ExecutionProgress.Outcome,
+                        "an abandoned terminal does not become success just because its file is visible");
+                    AssertEqual(session.Revision, RecoverJournalRun(fresh, fresh.Load(session.Id), false).Revision, "recovery is idempotent");
+                    return;
+                }
+                AssertEqual(4, dispatches, "one dispatch per successful operation, including streamed files");
+                AssertEqual(8, calls, "no recovery turn was needed");
+                var receipts = writes.Select(tool => {
+                    var terminal = session.Messages.Single(item => item.ToolName == tool &&
+                        item.Activity == null && item.AcceptedCallOrigin == null && item.ExecutionProgress != null);
+                    AssertEqual(ToolExecutionOutcome.Ok, terminal.ExecutionProgress.Outcome, tool + " retained its verified terminal");
+                    var receipt = reopened.LinkedResourceOutcome(session.Id, terminal.RunId, terminal.ToolCallId);
+                    AssertTrue(receipt != null && receipt.CommitId == terminal.AuthorityCommitId, tool + " retains the exact accepted-call receipt");
+                    AssertEqual(terminal.ToolCallId, receipt.Fact.Call.Origin.CallId, tool + " cannot use another call's effect");
+                    return receipt;
+                }).ToArray();
+                var copyRef = receipts[0].Effect.Impacts.Single().After;
+                var moveRef = receipts[1].Effect.Impacts.Single().After;
+                var restored = receipts[3].Effect.Impacts.Single().After;
+                var owner = new ResourceJournal(paths);
+                AssertTrue(!copyRef.Identity.Equals(original.Identity), "copy gets an independent file identity");
+                AssertTrue(owner.GetRevision(receipts[0].Fact.Scope, copyRef).Dependencies.Any(dep =>
+                    dep.Resource.Uri == original.Uri && dep.Resource.Revision == original.Revision), "copy retains its exact source revision dependency");
+                AssertEqual(copyRef.Identity, moveRef.Identity, "move retains file identity");
+                AssertTrue(copyRef.Revision != moveRef.Revision, "move advances the file revision with its locator");
+                AssertEqual(moveRef.Revision, receipts[2].Effect.Impacts.Single().Before.Revision, "delete records the exact preimage");
+                AssertEqual(HeadKnowledge.Unavailable, receipts[2].Fact.Authority.HeadChanges.Single().After.Knowledge, "delete publishes the tombstone");
+                AssertEqual(moveRef.Identity, restored.Identity, "restore retains file identity");
+                AssertEqual(moveRef.Revision, owner.GetRevision(receipts[3].Fact.Scope, restored).RestoredFrom.Revision,
+                    "restore keeps provenance to the deleted version");
+                AssertTrue(restored.Revision != moveRef.Revision, "restore publishes a fresh revision");
+                AssertEqual(text, File.ReadAllText(Path.Combine(workspace.RootPath, "moved.txt")), "restored bytes are exact");
+                AssertEqual(text, File.ReadAllText(Path.Combine(workspace.RootPath, "source.txt")), "the original copy source remains unchanged");
+            });
+        }
+
         private static void JournalMutationTurn(bool office, string fault, bool checkHistory = false, bool checkContext = false, bool checkFork = false)
         {
             WithTempPaths(paths => {

@@ -38,12 +38,13 @@ namespace RNAssistant.Core.Storage
         }
         public WorkspaceFileObservation ApplyTextEdits(WorkspaceDescriptor workspace, string path,
             ResourceRef expected, TextPatch patch, Action onDispatch = null,
-            CancellationToken token = default(CancellationToken), string effectOperation = ResourceMutationToolCatalog.Patch)
+            CancellationToken token = default(CancellationToken), string effectOperation = ResourceMutationToolCatalog.Patch,
+            ResourceMutationOrigin origin = null)
         {
             // One staged commit, even for many hunks. Source and result are streamed; memory follows patch size.
             var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
             using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
-                return CommitTextEdits(workspace, path, expected, stream, PlanByteEdits(stream, patch, token), onDispatch, token, effectOperation);
+                return CommitTextEdits(workspace, path, expected, stream, PlanByteEdits(stream, patch, token), onDispatch, token, effectOperation, origin);
         }
         public TextEditPlan PlanReplacement(WorkspaceDescriptor workspace, string path, ResourceRef expected,
             string query, string replacement, string mode, bool matchCase, int? count, CancellationToken token)
@@ -54,7 +55,8 @@ namespace RNAssistant.Core.Storage
         }
         public WorkspaceFileObservation ReplaceMatches(WorkspaceDescriptor workspace, string path, ResourceRef expected,
             string query, string replacement, string mode, bool matchCase, int? count,
-            Action onDispatch, CancellationToken token, bool validateOnly = false, string effectOperation = null)
+            Action onDispatch, CancellationToken token, bool validateOnly = false, string effectOperation = null,
+            ResourceMutationOrigin origin = null)
         {
             var snapshot = AcceptedStreamedTextSource(workspace, path, expected);
             using (var stream = OpenRetainedStream(snapshot.Evidence.Payload, long.MaxValue, token, null, true))
@@ -70,7 +72,7 @@ namespace RNAssistant.Core.Storage
                     edits.Add(new ByteEdit { Offset = offset, Before = before, After = EncodePatchFragment(edit.After) });
                     position = checked((int)edit.Offset + edit.Before.Length); offset += before.Length;
                 }
-                return CommitTextEdits(workspace, path, expected, stream, edits, onDispatch, token, effectOperation);
+                return CommitTextEdits(workspace, path, expected, stream, edits, onDispatch, token, effectOperation, origin);
             }
         }
         private static TextEditPlan PlanReplacement(Stream stream, string query, string replacement,
@@ -94,7 +96,8 @@ namespace RNAssistant.Core.Storage
             return text.ToString();
         }
         private WorkspaceFileObservation CommitTextEdits(WorkspaceDescriptor workspace, string path,
-            ResourceRef expected, Stream source, IReadOnlyList<ByteEdit> edits, Action onDispatch, CancellationToken token, string effectOperation)
+            ResourceRef expected, Stream source, IReadOnlyList<ByteEdit> edits, Action onDispatch, CancellationToken token,
+            string effectOperation, ResourceMutationOrigin origin)
         {
             var stagedPath = Path.Combine(Path.GetTempPath(), "rna-hunks-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
@@ -111,7 +114,8 @@ namespace RNAssistant.Core.Storage
                     }
                     CopyExactly(source, staged, source.Length - source.Position, token); staged.Flush(true);
                 }
-                var saved = CommitStagedFileCore(workspace, path, stagedPath, expected, long.MaxValue, onDispatch, token, true, effectOperation: effectOperation);
+                var saved = CommitStagedFileCore(workspace, path, stagedPath, expected, long.MaxValue, onDispatch, token, true,
+                    effectOperation: effectOperation, origin: origin);
                 // Bounded read-back may be reused as source evidence. A huge file retains only exact metadata.
                 if (saved.ByteLength <= MaximumTextBytes)
                 {

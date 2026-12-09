@@ -949,7 +949,7 @@ receipt that cannot prove success. Approved Workspace turns also exercise clean
 journal/CAS restore. Pair with `journal mutation:`, `journal runtime:` and
 `storage optimization: run checkpoints and invocation ownership`. Agent waits, other mutation owners and Windows/Office qualification remain open.
 
-`journal mutation:` runs four focused checks through the real Office/Workspace
+`journal mutation:` runs focused checks through the real Office/Workspace
 runtime and scripted HTTP: VBA/file `core.write`, unknown and lost authority ack,
 lost terminal ack, and unconnected owner refusal before dispatch. Checks retain
 exact call/start proof, one invocation, resource outcome linkage, unknown obligations,
@@ -958,6 +958,11 @@ Known empty scope locks permit backup; nonempty locks still reject it. Pair with
 `journal runtime:`, `journal resources:`, native publication/late-outcome and
 canonical closure/backup tests below. Other mutation owners, agent waits,
 full application restore and Windows/Office qualification remain open.
+
+`workspace: patch` checks the single-target limit in JSON object and JSON schema
+requests, rejection before preparation, and exact patch/replace receipts after
+rebuild. `journal mutation: Workspace file lifecycle` covers copy, move, delete
+and restore for small and streamed files, plus interrupted copy recovery.
 
 `journal resources:` runs three direct-port checks: actual Workspace file lifecycle
 (create/replace/delete/restore/move), uncertain dispatch and independent file access;

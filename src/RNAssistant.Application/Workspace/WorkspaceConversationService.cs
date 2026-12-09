@@ -1352,12 +1352,13 @@ namespace RNAssistant.Runtime
                         Schema("entryPath", true), false,
                         new WebVerifierHandler(webHost.Create(_resources, webSnapshots, workspace), session?.Id, acceptance?.WebChecks), requiresConfirmation: true, independentRead: false, executesCode: true);
                 {
-                    foreach (var entry in ResourceMutationToolCatalog.GetTools())
+                    var maximumPatchTargets = mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets;
+                    foreach (var entry in ResourceMutationToolCatalog.GetTools(maximumPatchTargets))
                     {
                         var handler = new FileHandler(files, workspace,
                             entry.Id, payloads, searchObservation, office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler, _delivered, _plans.Handler(_delivered), mutationOrigin);
                         Register(registry, entries, entry, entry.Id == ResourceMutationToolCatalog.Patch ?
-                            (IToolHandler)new ResourcePatchBatchHandler(handler, mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets) : handler);
+                            (IToolHandler)new ResourcePatchBatchHandler(handler, maximumPatchTargets) : handler);
                     }
                 }
                 if (agentCommunication != null && agentCommunication.IsEnabled(settings.MaxCollaborationAgents)) foreach (var entry in AgentCommunicationToolCatalog.GetTools())
@@ -2404,34 +2405,36 @@ namespace RNAssistant.Runtime
                         state.ArgumentsHash != TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson))
                         throw new WorkspaceFileException("preparation_invalid", "Resource preparation is missing or incompatible.");
                     var expected = state.Source?.Resource;
+                    var origin = _mutationOrigin?.Invoke(context.Execution);
                     WorkspaceFileObservation changed;
                     if (_operation == ResourceMutationToolCatalog.Delete)
                     {
-                        var deleted = _files.DeleteText(_workspace, path, expected, context.MarkDispatchPossible, _operation);
+                        var deleted = _files.DeleteText(_workspace, path, expected, context.MarkDispatchPossible, _operation, origin);
                         return Return(ToolResult.Ok("Resource moved to managed trash and verified.", JsonConvert.SerializeObject(new { path, deleted = true })),
                             ToolEffectEvidence.VerifiedChange, authorityCommit: deleted.AuthorityCommit);
                     }
                     if (_operation == ResourceMutationToolCatalog.Restore)
-                        changed = _files.RestoreDeletedText(_workspace, path, context.MarkDispatchPossible, state.RestoreSource, _operation);
+                        changed = _files.RestoreDeletedText(_workspace, path, context.MarkDispatchPossible, state.RestoreSource, _operation, origin);
                     else if (_operation == ResourceMutationToolCatalog.Copy)
-                        changed = _files.CopyText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation);
+                        changed = _files.CopyText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation, origin);
                     else if (_operation == ResourceMutationToolCatalog.Move)
                     {
-                        changed = _files.MoveText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation);
+                        changed = _files.MoveText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation, origin);
                     }
                     else if (_operation == ResourceMutationToolCatalog.Write)
                     {
-                        var origin = _mutationOrigin?.Invoke(context.Execution);
                         changed = expected == null ? _files.CreateText(_workspace, path, Value(context, "content"), context.MarkDispatchPossible, _operation, origin)
                             : _files.ReplaceText(_workspace, path, expected, Value(context, "content"), context.MarkDispatchPossible, _operation, origin);
                     }
                     else
+                    {
                         changed = _operation == ResourceMutationToolCatalog.Patch
-                            ? _files.ApplyTextEdits(_workspace, path, expected, TextPatch.FromArguments(context.Arguments).WithCoverage(TextPatch.Coverage(new[] { state.Source })), context.MarkDispatchPossible, token, effectOperation: _operation)
+                            ? _files.ApplyTextEdits(_workspace, path, expected, TextPatch.FromArguments(context.Arguments).WithCoverage(TextPatch.Coverage(new[] { state.Source })), context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin)
                             : _files.ReplaceMatches(_workspace, path, expected, Value(context, "query"), Value(context, "replacement"),
                                 Mode(context), Flag(context, "matchCase"), Count(context) ?? state.ReplacementCount ??
                                     throw new WorkspaceFileException("preparation_invalid", "Replacement count was not prepared."),
-                                context.MarkDispatchPossible, token, effectOperation: _operation);
+                                context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin);
+                    }
                     path = changed.RelativePath;
                     var didChange = expected == null || expected.Uri != changed.Reference.Uri || expected.Revision != changed.Reference.Revision;
                     return Return(ToolResult.Ok(didChange ? "Resource change verified by read-back." : "Source already matched; no change.",

@@ -72,7 +72,7 @@ namespace RNAssistant.Core.Storage
 
         private WorkspaceFileObservation CopyStreamedText(WorkspaceDescriptor workspace,
             string sourceRelativePath, ResourceRef expectedSource, string targetRelativePath,
-            Action onDispatch, string effectOperation = null)
+            Action onDispatch, string effectOperation, ResourceMutationOrigin origin)
         {
             var source = AcceptedStreamedTextSource(workspace, sourceRelativePath, expectedSource);
             var sourcePath = ResolvePath(workspace, sourceRelativePath, false, true);
@@ -89,7 +89,7 @@ namespace RNAssistant.Core.Storage
                     () => {
                         ResolvePath(workspace, sourceRelativePath, false, true);
                         VerifyLargePatchSource(sourcePath, sourceRevision);
-                    }, effectOperation);
+                    }, effectOperation, origin);
                 return new WorkspaceFileObservation { RelativePath = targetRelativePath,
                     Reference = saved.Reference, ContentSha256 = saved.ContentSha256,
                     SourceByteLength = saved.ByteLength, AuthorityCommit = saved.AuthorityCommit };
@@ -105,13 +105,13 @@ namespace RNAssistant.Core.Storage
         private WorkspaceFileObservation RestoreStreamedDeletedText(WorkspaceDescriptor workspace,
             ResourceAuthorityScopeId scope, string id, string relativePath, string path,
             string trashPath, ResourceHeadState expectedHead, ResourceRef previous,
-            ResourceRevisionMetadata retained, Action onDispatch, string effectOperation = null)
+            ResourceRevisionMetadata retained, Action onDispatch, string effectOperation, ResourceMutationOrigin origin)
         {
             long length;
             var hash = HashUtf8File(trashPath, out length);
             if (length != retained.Payload.ByteLength || hash != retained.ContentSha256)
                 throw new WorkspaceFileException("snapshot_unavailable", "The managed trash preimage changed.");
-            var attempt = _journal.Prepare(scope, "files.restore", Identity(id), null, retained.Payload);
+            var attempt = _journal.Prepare(scope, "files.restore", Identity(id), null, retained.Payload, origin: origin);
             var dispatched = false;
             try
             {

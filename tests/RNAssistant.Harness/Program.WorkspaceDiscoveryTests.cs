@@ -163,6 +163,110 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void WorkspacePatchWireMatchesNativeLimit(bool strict)
+        {
+            WithTempPaths(paths => {
+                var workspaceStore = new WorkspaceStore(paths);
+                var workspace = workspaceStore.Open(Path.Combine(paths.Root, "patch-capacity"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var scope = new ResourceAuthorityScopeId("workspace", workspace.WorkspaceId);
+                var a = Path.Combine(workspace.RootPath, "a.txt");
+                var b = Path.Combine(workspace.RootPath, "b.txt");
+                File.WriteAllText(a, "old-a");
+                File.WriteAllText(b, "untouched");
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                IConversationStore chats = journal;
+                var chat = workspaceStore.CreateSession(chats, workspace, "Oversized patch");
+                var profile = CallableToolProfile.Explicit("patch-limit", new[] { ResourceMutationToolCatalog.Patch });
+                var generation = resources.Capture(scope).Generation;
+                JObject captured = null;
+                RunWorkspaceFileScript(paths, workspace, journal, resources, files, chat, profile, request => {
+                    captured = captured ?? request;
+                    return NativeCall(ResourceMutationToolCatalog.Patch, new JObject {
+                        ["targets"] = PatchTargets(PatchSection("a.txt", EditSet(Edit("old-a", "bad"))),
+                            PatchSection("b.txt", EditSet(Edit("untouched", "bad")))) });
+                }, strict);
+                AssertTrue(captured != null, "capture the actual request containing the exposed Workspace tool");
+                JObject arguments;
+                if (strict)
+                {
+                    var schema = (JContainer)captured["response_format"]["json_schema"]["schema"];
+                    arguments = (JObject)schema.DescendantsAndSelf().OfType<JObject>().Single(option =>
+                        (string)option.SelectToken("properties.name.const") == ResourceMutationToolCatalog.Patch)
+                        .SelectToken("properties.arguments");
+                }
+                else
+                {
+                    var runtime = captured["messages"].Select(item => (string)item["content"])
+                        .Single(item => item.StartsWith(RuntimeContextPrompt.Header, StringComparison.Ordinal));
+                    const string start = "### core.patch\n```json\n";
+                    var marker = runtime.IndexOf(start, StringComparison.Ordinal);
+                    AssertTrue(marker >= 0, "core.patch is actually callable in the JSON-object request");
+                    var begin = marker + start.Length;
+                    arguments = JObject.Parse(runtime.Substring(begin, runtime.IndexOf("\n```", begin, StringComparison.Ordinal) - begin));
+                }
+                AssertEqual(1, (int)arguments.SelectToken("properties.targets.maxItems"), "wire capacity equals native Workspace capacity");
+                AssertEqual(100, (int)arguments.SelectToken("properties.targets.items.properties.edits.maxItems"),
+                    "the per-target edit capacity stays unchanged");
+                AssertTrue(!chats.Load(chat.Id).Messages.Any(item => item.AcceptedCallOrigin != null && item.ToolName == ResourceMutationToolCatalog.Patch),
+                    "a two-target legacy model reply never reaches tool preparation");
+                AssertEqual(generation, resources.Capture(scope).Generation, "oversized model reply creates no publication");
+                AssertEqual("old-a", File.ReadAllText(a), "oversized call does not write the first file");
+                AssertEqual("untouched", File.ReadAllText(b), "oversized call does not write the second file");
+                var former = ResourceMutationToolCatalog.GetTools().Single(entry => entry.Id == ResourceMutationToolCatalog.Patch);
+                var formerRevision = ToolPackSnapshot.RegistrationRevision(new ToolDescriptor(former.Id, former.Description,
+                    former.ArgumentSchemaJson, former.Exposure, former.ContractVersion), former.Policy, former.Binding);
+                var current = chat.LastContextReceipt.Arsenal.Tools.Single(entry => entry.Id == former.Id);
+                AssertTrue(current.Revision != formerRevision, "an approval for the wider schema has a different registration");
+            });
+        }
+
+        private static void WorkspacePatchAndReplaceReceipts(bool strict)
+        {
+            WithTempPaths(paths => {
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "patch-receipts"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                IConversationStore chats = journal;
+                var actor = store.CreateSession(chats, workspace, "File edits");
+                var path = Path.Combine(workspace.RootPath, "a.txt");
+                File.WriteAllText(path, "old-a\nold-b");
+                const string patch = ResourceMutationToolCatalog.Patch;
+                const string replace = ResourceMutationToolCatalog.Replace;
+                var profile = CallableToolProfile.Explicit("file-edits", new[] { "core.read", patch, replace });
+                var script = new Queue<string>(new[] {
+                    NativeCall("core.read", new JObject { ["target"] = "a.txt" }),
+                    NativeCall(patch, PatchArguments("a.txt", EditSet(Edit("old-a", "new-a"), Edit("old-b", "new-b")))),
+                    NativeCall(replace, new JObject { ["target"] = "a.txt", ["query"] = "new-b", ["replacement"] = "replaced-b" })
+                });
+                var requests = 0;
+                var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, request => {
+                    requests++;
+                    if (requests == 3) AssertEqual("new-a\nnew-b", File.ReadAllText(path), "both edits were written before replacement");
+                    return script.Count > 0 ? script.Dequeue() : ScriptedVerifiedFinish(chats.Load(actor.Id),
+                        "Report both file edits.", "Updated both lines.", "Verified patch and replacement.", patch, replace);
+                }, strict);
+                AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, "both operations complete");
+                AssertEqual("new-a\nreplaced-b", File.ReadAllText(path), "patch and replace reached the file owner");
+                AssertEqual(4, requests, "read, patch, replace, finish need no recovery turn");
+                journal.Rebuild();
+                var restored = chats.Load(actor.Id);
+                foreach (var tool in new[] { patch, replace })
+                {
+                    var terminal = restored.Messages.Single(item => item.ToolName == tool &&
+                        item.Activity == null && item.AcceptedCallOrigin == null && item.ExecutionProgress != null);
+                    var receipt = journal.LinkedResourceOutcome(restored.Id, terminal.RunId, terminal.ToolCallId);
+                    AssertTrue(receipt != null && receipt.CommitId == terminal.AuthorityCommitId,
+                        tool + " keeps its exact source publication linked to the accepted call after rebuild");
+                    AssertEqual(tool == patch ? (int?)0 : null, receipt.Fact.Call.Origin.TargetOrdinal,
+                        "only patch carries a target ordinal");
+                }
+            });
+        }
+
         private sealed class DiscoveryFixtureRead : IReadOnlyToolHandler
         {
             private readonly Action _execute;

@@ -744,25 +744,27 @@ namespace RNAssistant.Core.Storage
         }
 
         public WorkspaceFileObservation CopyText(WorkspaceDescriptor workspace, string sourceRelativePath,
-            ResourceRef expectedSource, string targetRelativePath, Action onDispatch = null, string effectOperation = null)
+            ResourceRef expectedSource, string targetRelativePath, Action onDispatch = null, string effectOperation = null,
+            ResourceMutationOrigin origin = null)
         {
             RequireWritable(workspace);
             var sourcePath = ResolvePath(workspace, sourceRelativePath, false, true);
             if (RequiresStreamedFile(sourcePath, expectedSource))
                 return CopyStreamedText(workspace, sourceRelativePath, expectedSource,
-                    targetRelativePath, onDispatch, effectOperation);
+                    targetRelativePath, onDispatch, effectOperation, origin);
             var source = ReadText(workspace, sourceRelativePath);
             if (expectedSource == null || expectedSource.Uri != source.Reference.Uri ||
                 expectedSource.Revision != source.Reference.Revision)
                 throw new WorkspaceFileException("target_conflict", "Source changed since the accepted complete read.");
             return CreateTextCore(workspace, targetRelativePath, source.Text,
-                source.Reference, "files.copy", onDispatch, effectOperation);
+                source.Reference, "files.copy", onDispatch, effectOperation, origin);
         }
 
         // An in-workspace move keeps the logical file id but advances its revision:
         // old path observations must be refreshed after the locator changes.
         public WorkspaceFileObservation MoveText(WorkspaceDescriptor workspace, string sourceRelativePath,
-            ResourceRef expectedSource, string targetRelativePath, Action onDispatch = null, string effectOperation = null)
+            ResourceRef expectedSource, string targetRelativePath, Action onDispatch = null, string effectOperation = null,
+            ResourceMutationOrigin origin = null)
         {
             RequireWritable(workspace);
             var source = ResolvePath(workspace, sourceRelativePath, false, true);
@@ -809,7 +811,7 @@ namespace RNAssistant.Core.Storage
                 if (File.Exists(target) || Directory.Exists(target) || ExistingLocatorId(target) != null ||
                     PendingMoveFileId(target) != null)
                     throw new WorkspaceFileException("target_exists", "Move never overwrites a target or its prior identity.");
-                var attempt = _journal.Prepare(scope, "files.move", Identity(id), expectedSource.Revision, revision.Payload);
+                var attempt = _journal.Prepare(scope, "files.move", Identity(id), expectedSource.Revision, revision.Payload, origin: origin);
                 var intent = new FileMoveIntent { AttemptId = attempt.AttemptId, FileId = id,
                     WorkspaceId = workspace.WorkspaceId, SourceRelativePath = sourceRelativePath,
                     TargetRelativePath = targetRelativePath, SourceAbsolutePath = source,
@@ -928,7 +930,8 @@ namespace RNAssistant.Core.Storage
         // Move the accepted whole text to workspace-local managed trash. No unlink
         // fallback is allowed if the move or read-back cannot be verified.
         public WorkspaceFileDeletion DeleteText(WorkspaceDescriptor workspace, string relativePath,
-            ResourceRef expected, Action onDispatch = null, string effectOperation = null)
+            ResourceRef expected, Action onDispatch = null, string effectOperation = null,
+            ResourceMutationOrigin origin = null)
         {
             RequireWritable(workspace);
             var path = ResolvePath(workspace, relativePath, false, true);
@@ -967,7 +970,7 @@ namespace RNAssistant.Core.Storage
                 if (!_blobs.HasVerifiedReference(revision.Payload.ToBlobReference()))
                     throw new WorkspaceFileException("snapshot_unavailable", "The retained delete preimage is unavailable.");
                 var trashDirectory = TrashDirectory(workspace, id);
-                var attempt = _journal.Prepare(scope, "files.delete", Identity(id), expected.Revision, revision.Payload);
+                var attempt = _journal.Prepare(scope, "files.delete", Identity(id), expected.Revision, revision.Payload, origin: origin);
                 var trashPath = Path.Combine(trashDirectory, attempt.AttemptId + ".utf8");
                 var dispatched = false;
                 try
@@ -1033,7 +1036,8 @@ namespace RNAssistant.Core.Storage
         // Restores only the latest verified (or explicitly reconciled) managed
         // deletion. The new head gets a fresh revision with exact provenance.
         public WorkspaceFileObservation RestoreDeletedText(WorkspaceDescriptor workspace,
-            string relativePath, Action onDispatch = null, ResourceRef expectedDeleted = null, string effectOperation = null)
+            string relativePath, Action onDispatch = null, ResourceRef expectedDeleted = null, string effectOperation = null,
+            ResourceMutationOrigin origin = null)
         {
             RequireWritable(workspace);
             var path = ResolvePath(workspace, relativePath, false, true);
@@ -1062,7 +1066,7 @@ namespace RNAssistant.Core.Storage
                 if (retained.Payload.ByteLength > MaximumTextBytes ||
                     new FileInfo(trashPath).Length > MaximumTextBytes)
                     return RestoreStreamedDeletedText(workspace, scope, id, relativePath,
-                        path, trashPath, head, previous, retained, onDispatch, effectOperation);
+                        path, trashPath, head, previous, retained, onDispatch, effectOperation, origin);
                 var bytes = ReadBounded(trashPath);
                 Decode(bytes);
                 if (Hash(bytes) != retained.ContentSha256)
@@ -1074,7 +1078,7 @@ namespace RNAssistant.Core.Storage
                         throw new WorkspaceFileException("target_conflict", "Restore target appeared before dispatch.");
                     markDispatch();
                     File.Move(trashPath, path);
-                }, path, expectedHead: head, effectOperation: effectOperation);
+                }, path, expectedHead: head, effectOperation: effectOperation, origin: origin);
             }
         }
 
