@@ -327,11 +327,11 @@ namespace RNAssistant.Core.Storage
                 var receiptBody = session.LastContextReceipt == null ? null : StoreChatJson(session.LastContextReceipt);
                 var runBody = session.LastRun?.KernelState == null ? null : StoreChatJson(session.LastRun.KernelState);
                 var run = CopyRunHeader(session.LastRun);
-                foreach (var reference in new[] { context, receiptBody, runBody, modelEvent?.Body, inputBody, resources }
+                var bodies = new[] { context, receiptBody, runBody, modelEvent?.Body, inputBody, resources }
                     .Concat(messages.SelectMany(item => new[] { item.Body, item.Reasoning, item.Analysis }.Concat(MessageReferences(item.Header))))
                     .Concat(AttachmentReferences(queueControl?.Input?.Attachments))
-                    .Concat(tools?.Terminal == null ? new PayloadRef[0] : MessageReferences(tools.Terminal.Result)).Where(item => item != null))
-                    if (!_bodies.HasVerifiedReference(reference.ToBlobReference())) throw new InvalidDataException("Chat body is unavailable before acceptance.");
+                    .Concat(tools?.Terminal == null ? new PayloadRef[0] : MessageReferences(tools.Terminal.Result));
+                VerifyCommitBodies(bodies, "Chat body is unavailable before acceptance.");
                 return Access((db, cursor) => {
                     if (!creatingFork && !(commit is ConversationRunCommit) && messages.Any(item =>
                         (item.Header.ToolCallId != null || item.Header.Activity != null) &&

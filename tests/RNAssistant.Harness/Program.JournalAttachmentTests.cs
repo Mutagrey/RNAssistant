@@ -107,7 +107,11 @@ namespace RNAssistant.Harness
                 input.Attachments.Add(JournalUpload(paths, chat, "queued.txt", "queued original"));
                 var inbox = new ConversationInboxService(journal);
                 journal.Journal.Fault = point => { if (point == "after_flush") throw new IOException("lost input receipt"); };
+                AssertEqual(input.Attachments.Single().ContentSha256, input.Attachments.Single().ExtractedTextSha256, "fixture shares the original and extracted bytes");
+                var reads = ChatBlobStore.CachedBodyDecodes + ChatBlobStore.CachedBodyHits;
                 RuntimeThrows<IOException>(() => inbox.Submit(chat, input)); journal.Journal.Fault = null;
+                AssertTrue(ChatBlobStore.CachedBodyDecodes + ChatBlobStore.CachedBodyHits - reads <= 3,
+                    "the shared attachment body is verified once during input acceptance");
                 journal.Rebuild(); chat = store.Load(chat.Id); inbox = new ConversationInboxService(journal);
                 var accepted = inbox.ReadAccepted(chat, input.OperationId).Current;
                 AssertEqual(input.Attachments.Single().ContentSha256, accepted.Attachments.Single().ContentSha256, "queued-only upload survives replay");

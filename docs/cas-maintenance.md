@@ -1,5 +1,10 @@
 # CAS health and garbage collection
 
+Chat and tool result commits verify each distinct combination of hash, byte
+length, encryption mode and protection key once during acceptance. A plain text
+upload can share bytes with its extracted text. The next commit verifies its
+references again, including retained original metadata.
+
 Publication serializes the final existence check and move with the existing
 directory write lock; encoding stays outside that lock. This also closes the
 [Unix File.Move check/rename race](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/IO/FileSystem.Unix.cs).

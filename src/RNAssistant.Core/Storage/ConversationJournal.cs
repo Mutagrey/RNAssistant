@@ -50,8 +50,7 @@ namespace RNAssistant.Core.Storage
             {
                 // Publication and hashing precede the metadata/append section.
                 var message = ToolResultPersistence.Create(callId, toolName, stepId, result, _bodies, runId);
-                foreach (var reference in ResultReferences(message).GroupBy(ReferenceKey).Select(group => group.First()))
-                    if (!_bodies.HasVerifiedReference(reference.ToBlobReference())) throw new InvalidDataException("Result body is unavailable before acceptance.");
+                VerifyCommitBodies(ResultReferences(message), "Result body is unavailable before acceptance.");
                 ResourceOutcomeLink outcomeLink = null;
                 if (resourceOutcome != null)
                 {
@@ -286,6 +285,18 @@ namespace RNAssistant.Core.Storage
                         foreach (var link in requiredOutcomes) outcomes[OutcomeKey(link)] = new ResourceJournal(_paths, _protector).ReadOutcome(link);
                     else foreach (var reference in required) VerifyReference(reference, verified);
                 }
+            }
+        }
+
+        private void VerifyCommitBodies(IEnumerable<PayloadRef> references, string error)
+        {
+            // The same bytes may serve as both the upload and extracted text.
+            // Verify each protection binding again on every commit.
+            var seen = new HashSet<(string Hash, long Length, string Encryption, string KeyId)>();
+            foreach (var reference in references)
+            {
+                if (reference == null || !seen.Add((reference.Sha256, reference.ByteLength, reference.Encryption, reference.ProtectionKeyId))) continue;
+                if (!_bodies.HasVerifiedReference(reference.ToBlobReference())) throw new InvalidDataException(error);
             }
         }
 
