@@ -153,6 +153,8 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
                 var tool = BuildVbaPackageToolForTest();
+                tool.Id = "excel.echo.vba";
+                tool.Code = tool.Components[0].Code = tool.Code.Replace("excel.echo_vba", tool.Id);
                 tool.Components.Add(new ToolPackageComponentDefinition
                 {
                     Name = "RNA_EchoService",
@@ -170,12 +172,15 @@ namespace RNAssistant.Harness
             {
                 var tool = BuildVbaPackageToolForTest();
                 tool.Id = "excel.vba_install_package_internal";
-                tool.Code = tool.Code.Replace("excel.echo_vba", tool.Id);
-
+                tool.Code = tool.Components[0].Code = tool.Code.Replace("excel.echo_vba", tool.Id);
+                AssertTrue(!executor.GetControllerTools().Any(entry => entry.Id == tool.Id) &&
+                    !OfficeToolCatalog.ForHost(adapter.HostName).Any(entry => entry.Id == tool.Id),
+                    "retired host command has no built-in registration");
+                AssertEqual("invalid_tool_id", executor.ValidateToolDefinition(tool).ErrorCode,
+                    "new custom tools require dot-separated names");
+                new ToolStore(FixturePaths.Value).SaveOne(tool);
                 var validation = executor.ValidateToolDefinition(tool);
-
-                AssertTrue(validation.Success,
-                    "retired host command id has no built-in runtime authority");
+                AssertTrue(validation.Success, "existing custom ID stays editable: " + validation.Message);
             });
         }
 
@@ -193,7 +198,8 @@ namespace RNAssistant.Harness
                     "arbitrary package macro effect remains explicit unknown");
                 AssertEqual("vba_package_effect_unknown", result.ErrorCode,
                     "typed package result does not infer verified success from macro output");
-                AssertEqual("fake-vba-result", result.Message, "String output wrapped by runtime");
+                AssertContains(result.Message, "fake-vba-result", "package output remains visible");
+                AssertContains(result.Message, "Do not automatically repeat", "uncertain package execution retains the retry warning");
                 AssertEqual("unknown", (string)JObject.Parse(result.DataJson)["effect"],
                     "package result carries typed effect evidence");
                 var run = (VbaRunMacroRequest)adapter.VbaBackendCalls.Last(
@@ -204,12 +210,21 @@ namespace RNAssistant.Harness
                 AssertEqual(string.Empty, adapter.GetVbaModuleCode("RNA_Echo"), "entry module cleaned");
                 AssertEqual(string.Empty, adapter.GetVbaModuleCode("RNA_EchoService"), "class module cleaned");
 
+                var repeat = executor.ExecuteManual(command, tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
+                AssertTrue(!repeat.Success && adapter.RanMacros.Count == 1, "unresolved package effects block automatic repetition");
+            });
+
+            WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+            {
+                var tool = BuildVbaPackageToolForTest();
+                var command = Command(tool.Id, "text", "hello", "count", 2, "ratio", 1.5);
+                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(new[] { tool }).ToList();
                 adapter.QueueVbaFailure(FakeVbaOperation.ReadModule,
                     "VBA project is unavailable.", "vba_access_error", true);
                 var blocked = executor.ExecuteManual(command, tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
                 AssertTrue(!blocked.Success, "unreadable VBA package state blocks execution");
                 AssertEqual("vba_package_probe_failed", blocked.ErrorCode, "unreadable VBA package error code");
-                AssertEqual(1, adapter.RanMacros.Count, "probe failure does not run macro");
+                AssertEqual(0, adapter.RanMacros.Count, "probe failure does not run macro");
             });
         }
 
@@ -1568,7 +1583,7 @@ namespace RNAssistant.Harness
             var entryCode =
                 "Option Explicit\n" +
                 "' <RNAssistantTool>\n" +
-                "' {\"protocolVersion\":1,\"id\":\"excel.form_tool\",\"name\":\"Form Tool\",\"description\":\"Show a code-only form.\",\"host\":\"Excel\",\"packageVersion\":\"1.0.0\",\"entryPoint\":\"ShowForm\",\"components\":[\"RNA_FormTool\",\"RNA_FormToolForm\"],\"argumentOrder\":[],\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false},\"mutatesDocument\":true,\"agentCanRun\":false,\"requiresConfirmation\":true}\n" +
+                "' {\"protocolVersion\":1,\"id\":\"excel.form.tool\",\"name\":\"Form Tool\",\"description\":\"Show a code-only form.\",\"host\":\"Excel\",\"packageVersion\":\"1.0.0\",\"entryPoint\":\"ShowForm\",\"components\":[\"RNA_FormTool\",\"RNA_FormToolForm\"],\"argumentOrder\":[],\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false},\"mutatesDocument\":true,\"agentCanRun\":false,\"requiresConfirmation\":true}\n" +
                 "' </RNAssistantTool>\n" +
                 "Public Function ShowForm() As String\n" +
                 "    RNA_FormToolForm.Show\n" +
@@ -1586,7 +1601,7 @@ namespace RNAssistant.Harness
                 "End Sub";
             var tool = new ToolCatalogEntry
             {
-                Id = "excel.form_tool",
+                Id = "excel.form.tool",
                 Host = "Excel",
                 Name = "Form Tool",
                 Description = "Show a code-only form.",

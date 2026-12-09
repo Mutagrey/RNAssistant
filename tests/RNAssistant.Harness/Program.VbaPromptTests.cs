@@ -162,7 +162,7 @@ namespace RNAssistant.Harness
                         tool.Id + " is owned by native ToolRuntime");
                     var binding = tool.Binding;
                     AssertTrue(binding != null && (ResourceMutationToolCatalog.Owns(tool.Id)
-                            ? binding.HandlerId == tool.Id + (tool.Id == ResourceMutationToolCatalog.Patch ? ".resource.v6" : ".resource.v2")
+                            ? binding.HandlerId == ResourceMutationToolCatalog.BindingFor(tool.Id).HandlerId
                             : binding.HandlerId.StartsWith("vba.public.", StringComparison.Ordinal)),
                         tool.Id + " has an exact non-legacy handler binding");
                     AssertTrue(tool.Policy != null &&
@@ -1586,7 +1586,7 @@ namespace RNAssistant.Harness
                 var session = NewSession(adapter);
 
                 var updated = executor.ExecuteManual(
-                    Command("vba.module.write", "moduleName", "Module1", "code", "Sub UpdatedCode()\nEnd Sub"),
+                    Command("core.write", "target", "VBA module: Module1", "content", "Sub UpdatedCode()\nEnd Sub"),
                     tools,
                     settings,
                     false,
@@ -1598,13 +1598,13 @@ namespace RNAssistant.Harness
 
                 var requestedName = "123 very bad-module name with spaces and punctuation !!! more than forty chars";
                 var created = executor.ExecuteManual(
-                    Command("vba.module.write", "moduleName", requestedName, "componentType", "ClassModule", "code", "Option Explicit\nPublic Value As Long"),
+                    Command("core.write", "target", "VBA module: " + requestedName, "resourceType", "ClassModule", "content", "Option Explicit\nPublic Value As Long"),
                     tools,
                     settings,
                     false,
                     false,
                     session);
-                AssertTrue(created.Success, "write creates a missing normalized module");
+                AssertTrue(created.Success, "write creates a missing normalized module: " + created.Message);
                 var createdData = JObject.Parse(created.DataJson ?? "{}");
                 var actualName = (string)createdData["moduleName"];
                 AssertEqual(true, (bool)createdData["nameNormalized"], "name normalization is reported");
@@ -1615,14 +1615,19 @@ namespace RNAssistant.Harness
                 AssertTrue(ReadVbaSource(executor, session, actualName).Complete,
                     "complete source refreshes the normalized module before another write");
 
+                var collision = executor.ExecuteManual(
+                    Command("core.write", "target", "VBA module: " + requestedName, "content", "Option Explicit"),
+                    tools, settings, false, false, session);
+                AssertTrue(!collision.Success, "a creation alias cannot overwrite the normalized module");
+                AssertContains(adapter.GetVbaModuleCode(actualName), "Public Value", "collision preserves existing code");
                 var repeated = executor.ExecuteManual(
-                    Command("vba.module.write", "moduleName", requestedName, "componentType", "StdModule", "code", "Option Explicit\nPublic Value As String"),
+                    Command("core.write", "target", "VBA module: " + actualName, "content", "Option Explicit\nPublic Value As String"),
                     tools,
                     settings,
                     false,
                     false,
                     session);
-                AssertTrue(repeated.Success, "same invalid name deterministically updates the normalized module");
+                AssertTrue(repeated.Success, "the returned canonical target updates the normalized module");
                 AssertEqual(false, (bool)JObject.Parse(repeated.DataJson ?? "{}")["created"], "repeated write is an update, not a duplicate create");
                 AssertContains(adapter.GetVbaModuleCode(actualName), "As String", "normalized module is updated in place");
                 var listed = ListVbaComponents(executor, session);
@@ -1634,7 +1639,7 @@ namespace RNAssistant.Harness
 
                 adapter.SetVbaModule("SafeName", "Sub KeepMe()\nEnd Sub", "StdModule");
                 var collisionSafe = executor.ExecuteManual(
-                    Command("vba.module.write", "moduleName", "SafeName!", "code", "Sub NewNormalized()\nEnd Sub"),
+                    Command("core.write", "target", "VBA module: SafeName!", "content", "Sub NewNormalized()\nEnd Sub"),
                     tools,
                     settings,
                     false,
@@ -1653,14 +1658,14 @@ namespace RNAssistant.Harness
                     "vba.module.write",
                     "moduleName", "ObservedModule",
                     "code", "Sub IntendedFromOldSource()\nEnd Sub");
-                var stale = executor.ExecuteManual(observedWrite, tools, settings, false, false, session);
+                var stale = ToolRunResultFactory.Create(PrepareVbaNative(executor, session, observedWrite).Record);
                 AssertEqual("stale_vba_module", stale.ErrorCode, "runtime uses a prior read snapshot without a model hash argument");
                 AssertContains(stale.DataJson, "reconcileBeforeOverwrite", "stale whole write explains reconciliation");
                 AssertContains(adapter.GetVbaModuleCode("ObservedModule"), "ExternalChange", "stale whole write preserves external code");
                 AssertContains(ReadVbaSource(executor, session, "ObservedModule").Text,
                     "ExternalChange",
                     "whole-source overwrite requires a fresh current read after stale detection");
-                AssertTrue(executor.ExecuteManual(observedWrite, tools, settings, false, false, session).Success,
+                AssertEqual(ToolExecutionOutcome.Ok, ConfirmVbaNative(PrepareVbaNative(executor, session, observedWrite)).Outcome,
                     "intentional overwrite succeeds only after the current source is visible");
                 AssertContains(adapter.GetVbaModuleCode("ObservedModule"), "IntendedFromOldSource", "intentional retry writes complete source");
             });
@@ -1677,26 +1682,26 @@ namespace RNAssistant.Harness
                 var executor = new OfficeToolExecutor(adapter, store, new SkillStore(paths));
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var writeSchema = JObject.Parse(tools.Single(item =>
-                    item.Id == "vba.module.write").ArgumentSchemaJson);
+                    item.Id == "core.write").ArgumentSchemaJson);
                 AssertTrue(writeSchema["anyOf"] == null &&
-                    writeSchema.SelectToken("properties.newModuleName") == null,
+                    writeSchema.SelectToken("properties.destination") == null,
                     "whole-source write no longer carries a rename branch");
                 var renameSchema = JObject.Parse(tools.Single(item =>
-                    item.Id == "vba.module.rename").ArgumentSchemaJson);
+                    item.Id == "resources.move").ArgumentSchemaJson);
                 AssertEqual(2, ((JObject)renameSchema["properties"]).Properties().Count(),
                     "rename exposes only source and destination names");
                 AssertEqual(2, ((JArray)renameSchema["required"]).Count,
                     "both semantic rename names are required");
                 AssertTrue(renameSchema.SelectToken("properties.mode") == null &&
-                    renameSchema.SelectToken("properties.code") == null &&
-                    renameSchema.SelectToken("properties.componentType") == null,
+                    renameSchema.SelectToken("properties.content") == null &&
+                    renameSchema.SelectToken("properties.resourceType") == null,
                     "rename cannot mix whole-source write arguments");
 
                 var renamed = executor.ExecuteManual(
                     Command(
-                        "vba.module.rename",
-                        "moduleName", "OldModule",
-                        "newModuleName", "RenamedModule"),
+                        "resources.move",
+                        "target", "VBA module: OldModule",
+                        "destination", "VBA module: RenamedModule"),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
@@ -1727,17 +1732,17 @@ namespace RNAssistant.Harness
 
                 var invalid = executor.ExecuteManual(
                     Command(
-                        "vba.module.rename",
-                        "moduleName", "RenamedModule",
-                        "newModuleName", "AnotherModule",
-                        "code", source),
+                        "resources.move",
+                        "target", "VBA module: RenamedModule",
+                        "destination", "VBA module: AnotherModule",
+                        "content", source),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
                     false,
                     NewSession(adapter));
                 AssertTrue(!invalid.Success, "rename with write-only code is rejected by schema");
-                AssertContains(invalid.Message, "unsupported property code", "invalid rename reports the conflicting branch argument");
+                AssertContains(invalid.Message, "unsupported property content", "invalid rename reports the conflicting branch argument");
                 AssertEqual(source, adapter.GetVbaModuleCode("RenamedModule"), "invalid branch leaves source identity unchanged");
             });
         }
@@ -1967,37 +1972,30 @@ namespace RNAssistant.Harness
                     Code = null
                 });
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths));
-                var command = Command("vba.module.write", "moduleName", "Module1", "code", "Sub Changed()\nEnd Sub", "mode", "updateOnly");
+                var command = Command("core.write", "target", "VBA module: Module1", "content", "Sub Changed()\nEnd Sub");
 
                 var result = executor.ExecuteManual(command, OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false);
 
                 AssertTrue(!result.Success, "write blocked");
                 AssertEqual("vba_read_invalid", result.ErrorCode, "invalid live state blocks write");
                 AssertEqual("Sub Original()\nEnd Sub", adapter.VbaModuleCode, "module unchanged");
-                AssertEqual(1, adapter.VbaBackendCalls.Count,
-                    "only backup read executed");
+                AssertTrue(adapter.VbaBackendCalls.All(call => call.Operation == FakeVbaOperation.ReadProject ||
+                    call.Operation == FakeVbaOperation.ReadModule), "invalid source permits reads only");
 
                 adapter.VbaBackendCalls.Clear();
-                var create = Command("vba.module.write", "moduleName", "NewModule", "code", "Sub NewMacro()\nEnd Sub", "mode", "createOnly");
-                var created = executor.ExecuteManual(create, OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false);
-                AssertTrue(created.Success, "missing module can be created");
+                var create = Command("core.write", "target", "VBA module: NewModule", "content", "Sub NewMacro()\nEnd Sub");
+                var created = executor.ExecuteManual(create, executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false);
+                AssertTrue(created.Success, "missing module can be created: " + created.Message);
                 AssertContains(adapter.GetVbaModuleCode("NewModule"), "NewMacro", "new module code");
 
-                var missingPatch = Command(
-                    "vba.module.patch",
-                    "moduleName", "MissingModule",
-                    "patch", new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject
-                    {
-                        ["find"] = "Option Explicit",
-                        ["text"] = "Option Explicit\nSub Added()\nEnd Sub"
-                    }));
+                var missingPatch = VbaPatchCommand("MissingModule", Edit("Option Explicit", "Option Explicit\nSub Added()\nEnd Sub"));
                 var missingPatchResult = executor.ExecuteManual(missingPatch, OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false);
-                AssertEqual("vba_module_not_found", missingPatchResult.ErrorCode, "patch cannot masquerade as module creation");
-                AssertContains(missingPatchResult.Message, "Resolve the component", "missing patch first resolves the existing edit target");
-                AssertContains(missingPatchResult.Message, "If creation is intended", "missing edit does not silently change intent to creation");
-                AssertEqual("createOnly", (string)JObject.Parse(missingPatchResult.DataJson)["creationMode"],
-                    "intentional creation preserves its existence guard");
-                AssertContains(missingPatchResult.DataJson, "creationTool", "missing patch returns machine-readable recovery guidance");
+                AssertEqual("resource_target_not_found", missingPatchResult.ErrorCode, "patch requires an existing module");
+                var refusal = JsonConvert.DeserializeObject<PatchBatchResult>(missingPatchResult.DataJson);
+                AssertTrue(!refusal.WriteStarted && refusal.Targets.Single().Status == ResourceTargetStatus.Rejected,
+                    "missing target is rejected before creation or editing");
+                AssertContains(refusal.Targets.Single().Diagnostic.Message, "core.find", "discover an existing target before editing");
             });
         }
 
@@ -2472,7 +2470,7 @@ namespace RNAssistant.Harness
                 var settings = new AppSettings { AutoConfirmToolActions = true };
                 var session = NewSession(adapter);
                 var publicCreate = executor.ExecuteManual(
-                    Command("vba.module.write", "moduleName", "UserForm2", "componentType", "MSForm", "code", "Option Explicit\n", "mode", "createOnly"),
+                    Command("core.write", "target", "VBA module: UserForm2", "resourceType", "MSForm", "content", "Option Explicit\n"),
                     tools,
                     settings,
                     false,
@@ -2484,14 +2482,7 @@ namespace RNAssistant.Harness
                     "complete UserForm code read refreshes the model snapshot");
 
                 var publicEdit = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "UserForm2",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "Option Explicit",
-                            ["text"] = "Option Explicit\nPrivate Sub UserForm_Activate()\nEnd Sub"
-                        })),
+                    VbaPatchCommand("UserForm2", Edit("Option Explicit", "Option Explicit\nPrivate Sub UserForm_Activate()\nEnd Sub")),
                     tools,
                     settings,
                     false,
@@ -2501,10 +2492,12 @@ namespace RNAssistant.Harness
                 AssertContains(adapter.GetVbaModuleCode("UserForm2"), "UserForm_Activate", "public UserForm code changed");
                 var savedForm = adapter.GetVbaModuleCode("UserForm2");
                 ReadVbaSource(executor, session, "UserForm2");
-                var deleted = executor.ExecuteManual(Command(VbaToolCatalog.DeleteModule, "moduleName", "UserForm2"),
+                var deleted = executor.ExecuteManual(Command("resources.delete", "target", "VBA module: UserForm2"),
                     tools, settings, false, false, session);
                 AssertTrue(deleted.Success, "public CodeOnly UserForm deletion succeeds: " + deleted.Message);
-                var restored = executor.ExecuteManual(Command(VbaToolCatalog.RestoreBackup, "moduleName", "UserForm2"),
+                var backup = new VbaJournalStore(FixturePaths.Value).List(session.Host, session.DocumentKey)
+                    .Where(item => item.ModuleName == "UserForm2").OrderByDescending(item => item.CreatedUtc).First();
+                var restored = executor.ExecuteManual(Command("resources.restore", "target", VbaResourceProvider.BackupSemanticTarget(backup)),
                     tools, settings, false, false, session);
                 AssertTrue(restored.Success, "deleted CodeOnly UserForm backup can be restored: " + restored.Message);
                 AssertEqual(savedForm, adapter.GetVbaModuleCode("UserForm2"), "restored form keeps exact code");
@@ -2568,7 +2561,7 @@ namespace RNAssistant.Harness
                 "skill requires final-source duplicate self-checks before VBA write tools");
             AssertContains(editing.BodyMarkdown, "PtrSafe", "skill covers Office x64 declarations");
             AssertContains(editing.BodyMarkdown, "VBE-equivalent source read-back", "skill describes normalized verification precisely");
-            AssertContains(editing.BodyMarkdown, "does not prove VBA compilation or runtime behavior", "read-back is not overstated as functional validation");
+            AssertContains(editing.BodyMarkdown, "not VBA compilation or runtime behavior", "read-back is not overstated as functional validation");
             AssertContains(editing.BodyMarkdown, "skills.vba.userform.authoring", "general VBA editing points to the focused UserForm profile");
         }
 
@@ -2660,13 +2653,7 @@ namespace RNAssistant.Harness
                 AssertTrue(initial.Complete, "initial complete source is model-visible");
 
                 var first = executor.ExecuteManual(
-                    Command("vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "\"before\"",
-                            ["text"] = "\"first\""
-                        })),
+                    VbaPatchCommand("Module1", Edit("\"before\"", "\"first\"")),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
@@ -2684,13 +2671,7 @@ namespace RNAssistant.Harness
                 var secondPending = PrepareVbaNative(
                     executor,
                     session,
-                    Command("vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "\"first\"",
-                            ["text"] = "\"second\""
-                        })));
+                    VbaPatchCommand("Module1", Edit("\"first\"", "\"second\"")));
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation,
                     secondPending.Record.Outcome,
                     "exact patch binds current live source without a model-wide refresh");
@@ -2703,10 +2684,8 @@ namespace RNAssistant.Harness
                 var blockedExecution = PrepareVbaNative(
                     executor,
                     session,
-                    Command("vba.module.write",
-                        "moduleName", "Module1",
-                        "code", adapter.VbaModuleCode.Replace("\"second\"", "\"whole\""),
-                        "mode", "updateOnly")).Record;
+                    Command(VbaToolCatalog.WriteModule, "moduleName", "Module1", "mode", "updateOnly",
+                        "code", adapter.VbaModuleCode.Replace("\"second\"", "\"whole\""))).Record;
                 var blocked = ToolRunResultFactory.Create(blockedExecution);
                 AssertEqual("vba_snapshot_refresh_required", blocked.ErrorCode,
                     "whole-module overwrite remains guarded by model-visible source authority");
@@ -2745,10 +2724,8 @@ namespace RNAssistant.Harness
                 AssertTrue(progress.CanDispatch(blockedExecution.Context.Call, out reason, out message, out delay),
                     "complete current read releases the same rejected whole-write arguments");
                 var whole = executor.ExecuteManual(
-                    Command("vba.module.write",
-                        "moduleName", "Module1",
-                        "code", adapter.VbaModuleCode.Replace("\"second\"", "\"whole\""),
-                        "mode", "updateOnly"),
+                    Command("core.write", "target", "VBA module: Module1",
+                        "content", adapter.VbaModuleCode.Replace("\"second\"", "\"whole\"")),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
@@ -2770,17 +2747,16 @@ namespace RNAssistant.Harness
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName)
                     .Concat(executor.GetControllerTools()).ToList();
                 var failed = PrepareVbaNative(executor, session,
-                    Command("vba.module.patch", "moduleName", "Module1",
-                        "patch", new JArray(new JObject {
-                            ["find"] = "\"missing\"", ["text"] = "\"after\""
-                        }))).Record;
-                AssertEqual("vba_patch_not_found", ToolRunResultFactory.Create(failed).ErrorCode,
-                    "large patch refusal is definite and causes no write");
-                AssertTrue(failed.Recovery != null && failed.Recovery.RetryPolicy == ToolRetryPolicy.Replan &&
-                    failed.Recovery.ReadScope == ToolRecoveryReadScope.RelevantLines &&
-                    !failed.Recovery.CurrentContentComplete, "large patch requires relevant lines and corrected arguments");
+                    VbaPatchCommand("Module1", Edit("\"missing\"", "\"after\""))).Record;
+                var failure = ToolRunResultFactory.Create(failed);
+                AssertEqual("context_not_found", failure.ErrorCode, "large patch refusal is definite");
+                var refusal = JsonConvert.DeserializeObject<PatchBatchResult>(failure.DataJson);
+                var rejected = refusal.Targets.Single();
+                AssertTrue(!refusal.WriteStarted && rejected.Status == ResourceTargetStatus.Rejected &&
+                    rejected.Diagnostic.NextAction == "read_target" && rejected.Diagnostic.Edit == 1,
+                    "failed edit identifies the target to inspect before replanning");
                 var lines = executor.ExecuteManual(Command(ResourceToolCatalog.ReadToolId,
-                    "target", failed.Recovery.SemanticTarget, "representation", "source",
+                    "target", rejected.Target, "representation", "source",
                     "startLine", 2, "lineCount", 3), tools, new AppSettings(), false, false, session);
                 var lineData = JObject.Parse(lines.DataJson);
                 AssertTrue(lines.Success && ((string)lineData["text"]).Contains("\"before\""),
@@ -2792,7 +2768,7 @@ namespace RNAssistant.Harness
                     (string)lineData["sourceCoverage"]["kind"] == ResourceCoverageKinds.LineRange,
                     "line selection reports requested range, actual coverage and distinct completeness");
                 var chars = executor.ExecuteManual(Command(ResourceToolCatalog.ReadToolId,
-                    "target", failed.Recovery.SemanticTarget, "representation", "source",
+                    "target", rejected.Target, "representation", "source",
                     "startChar", 0, "charCount", 32), tools, new AppSettings(), false, false, session);
                 var charData = JObject.Parse(chars.DataJson);
                 AssertTrue(chars.Success && ((string)charData["text"]).StartsWith("Option Explicit\nSub Main()") &&
@@ -2801,10 +2777,7 @@ namespace RNAssistant.Harness
                     (string)charData["coverage"]["kind"] == ResourceCoverageKinds.CharacterRange,
                     "model-facing VBA character selector returns bounded partial source evidence");
                 var corrected = PrepareVbaNative(executor, session,
-                    Command("vba.module.patch", "moduleName", "Module1",
-                        "patch", new JArray(new JObject {
-                            ["find"] = "\"before\"", ["text"] = "\"after\""
-                        })));
+                    VbaPatchCommand("Module1", Edit("\"before\"", "\"after\"")));
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, corrected.Record.Outcome,
                     "corrected patch prepares against current module");
                 AssertEqual(ToolExecutionOutcome.Ok, ConfirmVbaNative(corrected).Outcome,
@@ -3173,7 +3146,7 @@ namespace RNAssistant.Harness
                 AssertEqual(backupTarget,
                     executor.VbaBackupSemanticTarget(backup.BackupId),
                     "internal UI adapter resolves the same readable backup target");
-                var command = Command("vba.module.restore",
+                var command = Command("resources.restore",
                     "target", backupTarget);
 
                 var listedBackup = executor.ResourceGateway.List(
@@ -3196,13 +3169,13 @@ namespace RNAssistant.Harness
                     32000).Result.Text, "Restored", "backup source is read only on demand");
 
                 var missingSelector = executor.ExecuteManual(
-                    Command("vba.module.restore"),
+                    Command("resources.restore"),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
                     false,
                     session);
-                AssertEqual("invalid_arguments", missingSelector.ErrorCode, "restore requires an explicit backup or module selector");
+                AssertEqual("invalid_arguments", missingSelector.ErrorCode, "restore requires an explicit backup target");
 
                 var result = executor.ExecuteManual(command, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
 
@@ -3217,7 +3190,7 @@ namespace RNAssistant.Harness
                 var classTarget = executor.ResourceGateway.Find(
                     session, "RestoredClass", "backups").Items.Single().Target;
                 var classRestore = executor.ExecuteManual(
-                    Command("vba.module.restore", "target", classTarget),
+                    Command("resources.restore", "target", classTarget),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
