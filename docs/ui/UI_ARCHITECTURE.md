@@ -142,6 +142,12 @@ status through the existing MaterialSurface and dialog presentation adapters.
 
 ## Unified chat draft persistence — W9, In Review, 2026-11-16
 
+С 17.12.11-dev Office перед отправкой сохраняет идентификатор операции даже
+для уже записанного черновика. После перезапуска восстанавливаются адрес Steer
+и признак совпадения версии текста. Квитанция опроса завершает ту же отправку,
+что и прямой ответ. Новый ввод и его вложения сохраняются. Для старой записи
+без признака совпадения текст сохраняется.
+
 `RNAssistantChatDrafts` owns one coalesced writer per exact draft for Office, Workspace
 and plugin chat adapters. Keystrokes update the existing in-memory record immediately,
 while durable `saveChatDraft` requests debounce for 250 ms with a 1 s maximum wait and

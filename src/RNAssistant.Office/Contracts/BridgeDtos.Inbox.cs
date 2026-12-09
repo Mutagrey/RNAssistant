@@ -38,6 +38,9 @@ namespace RNAssistant.Office.Contracts
 
     public sealed class ChatInputReceipt
     {
+        public string AcceptedRunId { get; set; }
+        public string PendingId { get; set; }
+        public InputDelivery Delivery { get; set; }
         public string Id { get; set; }
         public string OperationId { get; set; }
         public long Revision { get; set; }

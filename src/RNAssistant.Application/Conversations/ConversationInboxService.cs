@@ -365,6 +365,7 @@ namespace RNAssistant.Application.Conversations
         private static ConversationInboxReceipt ReceiptView(ConversationInput input)
         {
             return new ConversationInboxReceipt { Id = input.Id, OperationId = input.OperationId,
+                AcceptedRunId = input.AcceptedRunId, PendingId = input.PendingId, Delivery = input.Delivery,
                 Revision = input.Revision, Status = input.Status };
         }
 

@@ -7,6 +7,29 @@ function chatInputEchoes(chatId) {
   state.chatInputEchoes = state.chatInputEchoes || {};
   return state.chatInputEchoes[chatId] || (state.chatInputEchoes[chatId] = []);
 }
+function officeInputFingerprint(chatId, text, ids, delivery, answers, runId, pendingId) {
+  return JSON.stringify([chatId, text, ids, delivery, answers || null, runId || null, pendingId || null]);
+}
+function acknowledgeOfficeSubmission(chatId, submission, item) {
+  if (submission.SteerPendingId && submission.SteerPendingId !== item.PendingId) return false;
+  if (!window.RNAssistantConversationInput.accepted("office", { chatId: chatId }, submission.OperationId,
+      { chatId: chatId, acceptedInput: item }, submission.SteerRunId)) return false;
+  submission.acknowledged = true;
+  delete state.inboxSubmissions[chatId];
+  if (submission.releasePending) submission.releasePending();
+  if (submission.Answers) return true;
+  var mounted = window.RNAssistantConversationPanel && RNAssistantConversationPanel.office(chatId);
+  var previousDraft = captureChatDraft(chatId);
+  var acceptedDraft = acceptOfficeDraft(chatId, submission.Text, submission.draftVersion, submission.Attachments);
+  window.RNAssistantChatDrafts.flushOffice(chatId, true).catch(function () {});
+  if (mounted) mounted.acceptDraft(previousDraft, acceptedDraft);
+  else chatComposer().acceptDraft(officeComposerTarget(chatId), previousDraft, acceptedDraft);
+  if (state.activeChatId === chatId) {
+    state.draftAttachments = acceptedDraft ? acceptedDraft.attachments.slice() : [];
+    if (!window.RNAssistantConversationPanel && typeof renderAttachmentDrafts === "function") renderAttachmentDrafts();
+  }
+  return true;
+}
 function reconcileChatInputReceipt(chatId, item, allowInsert) {
   var echoes = chatInputEchoes(chatId);
   var index = echoes.findIndex(function (echo) {
@@ -19,10 +42,14 @@ function reconcileChatInputReceipt(chatId, item, allowInsert) {
     previous = submission.receipt;
   if ((!allowInsert && !previous && !submission) || (previous && previous.Revision > item.Revision)) return false;
   var receipt = Object.assign({}, previous || submission, item);
+  delete receipt.releasePending;
   delete receipt.localStatus;
   delete receipt.receipt;
   // Retain a terminal revision only while its submit acknowledgement can still arrive.
-  if (submission) submission.receipt = receipt;
+  if (submission) {
+    if (item.Status !== "Removed" && !acknowledgeOfficeSubmission(chatId, submission, item)) return false;
+    submission.receipt = receipt;
+  }
   var rendered = submission && submission.renderedId === receipt.Id || chatId === state.activeChatId && (state.messages || []).some(function (message) {
     return (message.Id || message.id) === receipt.Id;
   });
@@ -115,8 +142,8 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
   var releasePending = window.RNAssistantConversationInput.begin("office", { chatId: chatId });
   if (!releasePending) return false;
   // Retain the identity across uncertain transport retries, including accepted-but-unacknowledged sends.
-  var fingerprint = JSON.stringify([chatId, text, attachments.map(attachmentId), delivery,
-    answers || null, steerRunId || null, steerPendingId || null]);
+  var fingerprint = officeInputFingerprint(chatId, text, attachments.map(attachmentId), delivery,
+    answers, steerRunId, steerPendingId);
   var echoes = chatInputEchoes(chatId);
   state.inboxSubmissions = state.inboxSubmissions || {};
   var pending = state.inboxSubmissions[chatId];
@@ -132,34 +159,26 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
     echoes.push(pending);
   }
   state.inboxSubmissions[chatId] = pending;
+  pending.releasePending = releasePending;
   pending.localStatus = "submitting";
   var submittedDraft = !answers && component ? component.captureDraft(false) : !answers && state.activeChatId === chatId ? captureChatDraft(chatId) : readOfficeDraft(chatId);
+  if (pending.draftVersion === undefined) pending.draftVersion = submittedDraft ? submittedDraft.version : null;
   var gate = window.RNAssistantConversationInput.create("office", { chatId: chatId },
     pending.OperationId, steerRunId);
   if (component) component.render({ forceScroll: true });
   else if (state.activeChatId === chatId) { renderSendControls(); renderChatInbox({ forceScroll: true }); }
   try {
     var inbox = await gate.submit(
-      function () { return answers ? Promise.resolve() : window.RNAssistantChatDrafts.flushOffice(chatId); },
+      function () { return answers ? Promise.resolve() : window.RNAssistantChatDrafts.flushOffice(chatId, true); },
       function () { return send("submitChatInput", { chatId: chatId, operationId: pending.OperationId,
         text: text, resourceDraftIds: attachments.map(attachmentId), delivery: delivery,
         steerRunId: steerRunId, steerPendingId: steerPendingId, answers: answers }); },
       function (response) { return response; });
+    if (pending.acknowledged) return true;
     pending.localStatus = "syncing";
     if (component && component.isCurrent()) component.error = "";
     applyChatInbox(inbox);
-    delete state.inboxSubmissions[chatId];
-    if (!answers) {
-      var mounted = window.RNAssistantConversationPanel && RNAssistantConversationPanel.office(chatId);
-      var previousDraft = captureChatDraft(chatId);
-      var acceptedDraft = acceptOfficeDraft(chatId, text, submittedDraft && submittedDraft.version, attachments);
-      if (mounted) mounted.acceptDraft(previousDraft, acceptedDraft);
-      else chatComposer().acceptDraft(officeComposerTarget(chatId), previousDraft, acceptedDraft);
-      if (state.activeChatId === chatId) {
-        state.draftAttachments = acceptedDraft ? acceptedDraft.attachments.slice() : [];
-        if (!window.RNAssistantConversationPanel && typeof renderAttachmentDrafts === "function") renderAttachmentDrafts();
-      }
-    }
+    if (!pending.acknowledged) throw new Error("Квитанция не соответствует отправленному сообщению.");
     if (!window.RNAssistantConversationPanel && state.activeChatId === chatId) {
       updateComposerInputState();
       clearSendError();
@@ -167,6 +186,7 @@ async function submitInboxMessage(text, attachments, chatId, delivery, answers, 
     }
     return true;
   } catch (error) {
+    if (pending.acknowledged) return true;
     pending.localStatus = "unconfirmed";
     if (component) component.notice(error);
     log(error.detail || error.message, "error");

@@ -129,6 +129,9 @@ namespace RNAssistant.Core.Storage
             if (officePending != null && (item.Owner != "office" || string.IsNullOrWhiteSpace(officePending.OperationId) ||
                 officePending.OperationId.Length > 128 || officePending.Text == null || officePending.Text.Length > MaxTextLength ||
                 (officePending.Delivery != "Steer" && officePending.Delivery != "Queue") ||
+                officePending.SteerRunId?.Length > 128 || officePending.SteerPendingId?.Length > 128 ||
+                (officePending.SteerRunId != null && officePending.Delivery != "Steer") ||
+                (officePending.SteerPendingId != null && string.IsNullOrWhiteSpace(officePending.SteerRunId)) ||
                 officePending.ResourceDraftIds == null || officePending.ResourceDraftIds.Count > 10 ||
                 officePending.ResourceDraftIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128)))
                 throw new InvalidDataException("Chat draft pending Office input is invalid.");
@@ -207,5 +210,8 @@ namespace RNAssistant.Core.Storage
         public string Text { get; set; }
         public List<string> ResourceDraftIds { get; set; } = new List<string>();
         public string Delivery { get; set; }
+        public string SteerRunId { get; set; }
+        public string SteerPendingId { get; set; }
+        public bool MatchesDraftVersion { get; set; }
     }
 }

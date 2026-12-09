@@ -12,6 +12,9 @@ namespace RNAssistant.Application.Conversations
 
     internal sealed class ConversationInboxReceipt
     {
+        internal string AcceptedRunId { get; set; }
+        internal string PendingId { get; set; }
+        internal InputDelivery Delivery { get; set; }
         internal string Id { get; set; }
         internal string OperationId { get; set; }
         internal long Revision { get; set; }

@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.11-dev
+
+- При потере ответа Office-чат подтверждает отправку по квитанции опроса, в том числе после восстановления черновика. Новый ввод сохраняется.
+
 ### 17.12.10-dev
 
 - Обновлены локальные DOMPurify 3.5.1, KaTeX 0.19.1, Mermaid 12.4.1 и ECharts 6.1.0, включая диаграммы Data Templates. В Mermaid встроена отдельная DOMPurify 3.4.17.

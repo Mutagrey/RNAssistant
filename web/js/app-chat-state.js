@@ -203,7 +203,9 @@ function persistentDraft(key) {
       PendingVisualAnnotation: saved ? saved.pendingVisualAnnotation || null : null,
       PendingOfficeInput: officePending && !officePending.Answers ? { OperationId: officePending.OperationId,
         Text: officePending.Text, ResourceDraftIds: officePending.Attachments.map(officeDraftAttachmentId),
-        Delivery: officePending.Delivery } : null };
+        Delivery: officePending.Delivery, SteerRunId: officePending.SteerRunId || null,
+        SteerPendingId: officePending.SteerPendingId || null,
+        MatchesDraftVersion: !!saved && saved.version === officePending.draftVersion } : null };
   }
   var pair = JSON.parse(key.slice(10)), entry = workspacePendingInputs[key], pending = entry && entry.input;
   return { Owner: "workspace", WorkspaceId: pair[0], SessionId: pair[1],
@@ -216,11 +218,11 @@ function persistentDraft(key) {
       ResourceDraftIds: pending.ResourceDraftIds || [], Mode: pending.Mode, Reasoning: pending.ReasoningEnabled,
       EditMessageId: pending.EditMessageId || null, ExpectedRevision: pending.ExpectedRevision } : null };
 }
-function persistDraft(key, immediate) {
+function persistDraft(key, immediate, pendingChanged) {
   if (!key || !draftStoreReady) return Promise.resolve();
   var entry = draftWrites[key] || (draftWrites[key] = {
     revision: 0, saved: 0, running: null, timer: null, start: null, started: false, startedAt: 0 });
-  if (immediate && !entry.running && entry.saved === entry.revision) return Promise.resolve();
+  if (immediate && !pendingChanged && !entry.running && entry.saved === entry.revision) return Promise.resolve();
   ++entry.revision;
 
   function schedule() {
@@ -262,12 +264,12 @@ function persistDraft(key, immediate) {
   }
   return entry.running;
 }
-function requirePersistedDraft(key) {
+function requirePersistedDraft(key, pendingChanged) {
   if (!draftStoreReady) return Promise.reject(draftStoreLoadError || new Error("Черновики ещё не восстановлены."));
-  return persistDraft(key, true);
+  return persistDraft(key, true, pendingChanged);
 }
 function flushWorkspaceDraft(target) { return requirePersistedDraft(workspaceDraftKey(target)); }
-function flushOfficeDraft(chatIdValue) { return requirePersistedDraft(officeDraftKey(chatIdValue)); }
+function flushOfficeDraft(chatIdValue, pendingChanged) { return requirePersistedDraft(officeDraftKey(chatIdValue), pendingChanged); }
 async function hydrateChatDrafts() {
   if (draftStoreReady) return;
   var response = await send("getChatDrafts", {});
@@ -291,9 +293,12 @@ async function hydrateChatDrafts() {
           return restoredAttachments.find(function (attachment) { return officeDraftAttachmentId(attachment) === id; }) ||
             { Id: id, unavailable: true };
         });
-        var fingerprint = JSON.stringify([item.ChatId, officePending.Text, attachmentIds, officePending.Delivery, null]);
+        var fingerprint = officeInputFingerprint(item.ChatId, officePending.Text, attachmentIds, officePending.Delivery,
+          null, officePending.SteerRunId, officePending.SteerPendingId);
         var submission = { fingerprint: fingerprint, OperationId: officePending.OperationId,
           Text: officePending.Text, Attachments: pendingAttachments, Delivery: officePending.Delivery,
+          SteerRunId: officePending.SteerRunId, SteerPendingId: officePending.SteerPendingId,
+          draftVersion: officePending.MatchesDraftVersion ? chatDraftStore()[key].version : null,
           Answers: null, localStatus: "unconfirmed" };
         state.inboxSubmissions = state.inboxSubmissions || {};
         state.inboxSubmissions[item.ChatId] = submission;

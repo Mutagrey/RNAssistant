@@ -159,17 +159,18 @@ context.renderChatSessions = () => {};
   // A push can acknowledge delivery even when the original intake response is lost.
   context.$("chatInput").value = "uncertain";
   transport = async (type, payload) => {
-    context.applyChatInbox({ chatId: "b", revision: 8, items: [{ Id: "pushed", OperationId: payload.operationId,
+    context.applyChatInbox({ chatId: "b", revision: 9, items: [{ Id: "pushed", OperationId: payload.operationId,
       Text: "uncertain", Status: "Pending", Delivery: "Steer", Revision: 1 }] });
     throw new Error("response lost after push");
   };
-  await context.submitInboxMessage("uncertain", [], "b", "Steer");
+  assert.equal(await context.submitInboxMessage("uncertain", [], "b", "Steer"), true);
+  assert.equal(context.$("chatInput").value, "", "push clears the exact draft despite a lost reply");
   const uncertainId = calls.at(-1).payload.operationId;
   context.reconcileChatInputEchoes("b", [{ Id: "pushed" }]);
   transport = async (type, payload) => ({ chatId: "b", revision: 9, items: [], acceptedInput: {
     Id: "pushed", OperationId: payload.operationId, Text: "uncertain", Status: "Applied", Revision: 2 } });
   await context.submitInboxMessage("uncertain", [], "b", "Steer");
-  assert.equal(calls.at(-1).payload.operationId, uncertainId, "retry after push/history retains the original operation identity");
+  assert.notEqual(calls.at(-1).payload.operationId, uncertainId, "a fresh send after acknowledgement gets a new identity");
   transport = () => new Promise(resolve => { resolveSend = resolve; });
   context.state.inboxEditing = "edit";
   context.state.inboxEditDraft = { id: "edit", text: "first edit", revision: 1 };
@@ -268,5 +269,42 @@ context.renderChatSessions = () => {};
   assert.equal(await context.submitInboxMessage("Продолжи", [], "same-text", "Queue"), true);
   assert.equal(queued.size, 2, "a deliberate identical send after ACK is a new input, not a transport retry");
   assert.equal(context.pendingChatInputs().length, 2, "both identical queued user messages remain visible");
+
+  // The draft can already be clean when Send assigns the operation ID.
+  Object.assign(context, { setTimeout, clearTimeout });
+  context.RNAssistantChatDrafts.flushOffice = context.flushOfficeDraft;
+  context.resetChatDrafts();
+  let saved, dispatched = 0;
+  transport = async (type, payload) => {
+    if (type === "saveChatDraft") { saved = JSON.parse(JSON.stringify(payload)); return { saved: true }; }
+    if (type === "getChatDrafts") return { drafts: [{ draft: saved }] };
+    assert.equal(type, "submitChatInput");
+    dispatched++;
+    assert.equal(saved.PendingOfficeInput.OperationId, payload.operationId);
+    assert.equal(saved.PendingOfficeInput.MatchesDraftVersion, true);
+    throw Error("lost reply");
+  };
+  context.state.activeChatId = "reload";
+  context.state.draftAttachments = [];
+  context.$("chatInput").value = "saved before sending";
+  context.captureChatDraft("reload", true);
+  await context.flushOfficeDraft("reload");
+  assert.equal(saved.PendingOfficeInput, null);
+  assert.equal(await context.submitInboxMessage(saved.Text, [], "reload", "Steer", null, "run", "approval"), false);
+  const operation = saved.PendingOfficeInput.OperationId;
+  context.resetChatDrafts();
+  context.draftStoreReady = false;
+  context.resizeChatInput = () => {};
+  await context.hydrateChatDrafts();
+  const polled = { Id: "stored", OperationId: operation, Status: "Applied", Revision: 3,
+    Delivery: "Steer", AcceptedRunId: "run", PendingId: "approval" };
+  const poll = receipt => context.applyChatInbox({ chatId: "reload", revision: 3, items: [], receipts: [receipt] });
+  poll({ ...polled, AcceptedRunId: "another-run" });
+  assert.equal(context.$("chatInput").value, "saved before sending");
+  poll(polled);
+  await context.flushOfficeDraft("reload");
+  assert.equal(saved.PendingOfficeInput, null);
+  assert.equal(saved.Text, "");
+  assert.equal(dispatched, 1, "polling after reload resolves the original operation without a second send");
   console.log("PASS chat inbox: ack/retry, distinct identical inputs, stale receipts, queue controls");
 })().catch(error => { console.error(error); process.exitCode = 1; });

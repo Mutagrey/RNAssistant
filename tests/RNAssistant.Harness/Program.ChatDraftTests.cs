@@ -27,6 +27,7 @@ namespace RNAssistant.Harness
                         ReplacingDraftId = "staged-a" },
                     PendingOfficeInput = new PendingOfficeChatInput {
                         OperationId = "operation-a", Text = "unsent secret", Delivery = "Steer",
+                        SteerRunId = "run-a", SteerPendingId = "approval-a", MatchesDraftVersion = true,
                         ResourceDraftIds = new List<string> { "staged-a" } } };
                 var workspace = new ChatInputDraft { Owner = "workspace", WorkspaceId = "project-a", SessionId = "session-a",
                     Text = "later answer", Mode = "plan", Reasoning = true,
@@ -49,7 +50,9 @@ namespace RNAssistant.Harness
                 var reopened = new ProtectedChatDraftStore(paths, codec, codec).Load();
                 AssertTrue(reopened.Count == 3 && reopened.Single(item => item.Owner == "office").ResourceDraftIds.Single() == "staged-a",
                     "Office text and staged resource identity survive reopen");
-                AssertTrue(reopened.Single(item => item.Owner == "office").PendingOfficeInput.OperationId == "operation-a",
+                var pendingOffice = reopened.Single(item => item.Owner == "office").PendingOfficeInput;
+                AssertTrue(pendingOffice.OperationId == "operation-a" && pendingOffice.SteerRunId == "run-a" &&
+                    pendingOffice.SteerPendingId == "approval-a" && pendingOffice.MatchesDraftVersion,
                     "Office uncertain-send identity survives reopen");
                 AssertEqual(3, reopened.Single(item => item.Owner == "office").NextAnnotationNumber,
                     "unsent annotation numbers do not get reused after reopening a draft");

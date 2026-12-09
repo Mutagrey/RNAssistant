@@ -34,6 +34,7 @@ namespace RNAssistant.Office
                 PauseReason = snapshot.PauseReason, Phase = snapshot.Phase, Running = snapshot.Running, ActiveRun = snapshot.ActiveRun, HasPendingWait = snapshot.HasPendingWait,
                 RunPaused = snapshot.RunPaused, WaitTarget = snapshot.WaitTarget,
                 Receipts = snapshot.Receipts.Select(item => new ChatInputReceipt { Id = item.Id,
+                    AcceptedRunId = item.AcceptedRunId, PendingId = item.PendingId, Delivery = item.Delivery,
                     OperationId = item.OperationId, Revision = item.Revision, Status = item.Status }).ToList() };
         }
 

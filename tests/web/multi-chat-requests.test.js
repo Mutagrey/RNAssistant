@@ -7,7 +7,6 @@ const vm = require("node:vm");
 
 const root = path.join(__dirname, "../..");
 const requests = [];
-const refreshedChats = [];
 const context = vm.createContext({ Promise, console });
 context.window = context;
 vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-chat-composer.js"), "utf8"), context);
@@ -51,7 +50,6 @@ vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-chat-run.js"), "utf8
 
 vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-conversation-input.js"), "utf8"), context);
 vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-chat-inbox.js"), "utf8"), context);
-context.refreshInboxChat = chatId => refreshedChats.push(chatId);
 
 (async function () {
   const first = context.submitInboxMessage("Первый", [], "chat-a", "Steer");
@@ -67,16 +65,17 @@ context.refreshInboxChat = chatId => refreshedChats.push(chatId);
 
   requests[0].resolve({ chatId: "chat-a", epoch: "a", revision: 1, items: [],
     acceptedInput: { Id: "input-a", OperationId: requests[0].payload.operationId, Text: "Первый", Revision: 3, Status: "Applied" } });
-  await first;
-  assert.deepEqual(refreshedChats, ["chat-a"], "background receipt refreshes only its own chat");
+  assert.equal(await first, true);
+  assert.equal(context.chatInputEchoes("chat-a")[0].Id, "input-a", "background receipt belongs to its own chat");
+  assert.equal(context.chatInputEchoes("chat-b")[0].localStatus, "submitting");
   assert.equal(context.state.activeChatId, "chat-b");
   assert.equal(context.RNAssistantConversationInput.isPending("office", { chatId: "chat-b" }), true,
     "the second intake remains pending");
 
   requests[1].resolve({ chatId: "chat-b", epoch: "b", revision: 1, items: [],
     acceptedInput: { Id: "input-b", OperationId: requests[1].payload.operationId, Text: "Второй", Revision: 3, Status: "Applied" } });
-  await second;
-  assert.deepEqual(refreshedChats, ["chat-a", "chat-b"]);
+  assert.equal(await second, true);
+  assert.equal(context.chatInputEchoes("chat-b")[0].Id, "input-b");
   assert.equal(context.RNAssistantConversationInput.isPending("office", { chatId: "chat-a" }), false);
   assert.equal(context.RNAssistantConversationInput.isPending("office", { chatId: "chat-b" }), false);
   console.log("PASS multi-chat: input requests and receipts stay addressed per chat");
