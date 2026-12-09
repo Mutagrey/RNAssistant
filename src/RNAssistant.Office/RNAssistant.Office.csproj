@@ -443,6 +443,7 @@
     <Compile Include="WebView\PluginWebViewHost.cs" />
     <Compile Include="WebView\BridgeRequestCancellationRegistry.cs" />
     <Compile Include="WebView\WebViewSecurityPolicy.cs" />
+    <Compile Include="WebView\WebResourceDeferrals.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

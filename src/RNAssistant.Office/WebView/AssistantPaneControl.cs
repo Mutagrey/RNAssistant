@@ -23,6 +23,7 @@ namespace RNAssistant.Office.WebView
     {
         private AssistantController _controller;
         private readonly object _resourceRequestSync = new object();
+        private readonly WebResourceDeferrals _resourceDeferrals = new WebResourceDeferrals();
         private int _resourceRequestsInFlight;
         private readonly TaskCompletionSource<bool> _resourceRequestsDrained =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -102,6 +103,7 @@ namespace RNAssistant.Office.WebView
                 var rebound = false;
                 lock (_resourceRequestSync)
                 {
+                    if (_resourcesDisposed) throw new ObjectDisposedException(nameof(AssistantPaneControl));
                     if (_resourceRequestsInFlight == 0)
                     {
                         _bridge.RebindController(controller);
@@ -326,13 +328,16 @@ namespace RNAssistant.Office.WebView
         private async void OnResourceDataRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
         {
             if (!e.Request.Uri.StartsWith("https://rnassistant.local-resource/", StringComparison.Ordinal)) return;
-            var deferral = e.GetDeferral();
+            var core = (CoreWebView2)sender;
+            Action complete = e.GetDeferral().Complete;
+            _resourceDeferrals.Add(complete, () => e.Response = core.Environment.CreateWebResourceResponse(
+                new MemoryStream(), 503, "Panel closed", "Cache-Control: no-store\r\n"));
             AssistantController controller = null;
             try
             {
                 lock (_resourceRequestSync)
                 {
-                    if (!_resourcesDisposed && !_bridge.HostSwitchPending)
+                    if (!_resourcesDisposed && ReferenceEquals(core, _rootCore) && !_bridge.HostSwitchPending)
                     {
                         controller = _controller;
                         _resourceRequestsInFlight++;
@@ -351,25 +356,22 @@ namespace RNAssistant.Office.WebView
                         response = controller.HandleResourceData(method, url, _lifetimeCancellation.Token, body);
                 }
                 else response = await Task.Run(() => controller.HandleResourceData(method, url, _lifetimeCancellation.Token));
-                if (_resourcesDisposed || !TrySetResourceResponse(e, response))
-                {
-                    response.Body.Dispose();
-                    return;
-                }
+                SetResourceResponse(core, e, response);
             }
             catch (Exception ex)
             {
-                if (!_resourcesDisposed)
-                    RuntimeLog.Error("Resource response failed.", ex);
-                if (!_resourcesDisposed)
+                if (!_resourcesDisposed && ReferenceEquals(core, _rootCore))
                 {
+                    RuntimeLog.Error("Resource response failed.", ex);
                     var response = Services.ResourceDataRouter.Failure(503, "RESOURCE_TRANSPORT_UNAVAILABLE",
                         "Не удалось передать данные через WebView2. Подробности в журнале RN Assistant.");
-                    if (!TrySetResourceResponse(e, response)) response.Body.Dispose();
+                    try { SetResourceResponse(core, e, response); }
+                    catch (Exception error) { RuntimeLog.Error("WebView2 rejected the error response.", error); }
                 }
             }
             finally
             {
+                _resourceDeferrals.Complete(complete);
                 if (controller != null)
                 {
                     lock (_resourceRequestSync)
@@ -379,38 +381,19 @@ namespace RNAssistant.Office.WebView
                             _resourceRequestsDrained.TrySetResult(true);
                     }
                 }
-                CompleteResourceDeferral(deferral);
             }
         }
 
-        private bool TrySetResourceResponse(CoreWebView2WebResourceRequestedEventArgs e, Services.ResourceStreamResponse response)
+        private void SetResourceResponse(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e, Services.ResourceStreamResponse response)
         {
-            if (response == null || response.Body == null || _resourcesDisposed || IsDisposed || !IsHandleCreated)
-                return false;
-            if (InvokeRequired)
+            var body = response.Body;
+            try
             {
-                try { return (bool)Invoke(new Func<bool>(() => TrySetResourceResponse(e, response))); }
-                catch (ObjectDisposedException) { return false; }
-                catch (InvalidOperationException) { return false; }
+                if (_resourcesDisposed || !ReferenceEquals(core, _rootCore)) return;
+                e.Response = core.Environment.CreateWebResourceResponse(body, response.StatusCode, response.Reason, response.Headers);
+                body = null;
             }
-            if (_resourcesDisposed || _webView == null || _webView.IsDisposed || _webView.CoreWebView2 == null)
-                return false;
-            e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                response.Body, response.StatusCode, response.Reason, response.Headers);
-            return true;
-        }
-
-        private void CompleteResourceDeferral(CoreWebView2Deferral deferral)
-        {
-            if (deferral == null) return;
-            if (!IsDisposed && IsHandleCreated && InvokeRequired)
-            {
-                try { Invoke(new Action(() => CompleteResourceDeferral(deferral))); return; }
-                catch (ObjectDisposedException) { }
-                catch (InvalidOperationException) { }
-            }
-            try { deferral.Complete(); }
-            catch (InvalidOperationException) { }
+            finally { body?.Dispose(); }
         }
 
         private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
@@ -718,6 +701,7 @@ namespace RNAssistant.Office.WebView
             var core = _rootCore;
             // Browser cleanup can still publish its final state.
             _rootCore = null;
+            _resourceDeferrals.RejectAll();
             DetachPowerQueryAnalyzer();
             _bridge.Browser = null;
             _externalBrowser?.Dispose(); _externalBrowser = null;

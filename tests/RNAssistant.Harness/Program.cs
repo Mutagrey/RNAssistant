@@ -1548,6 +1548,7 @@ namespace RNAssistant.Harness
                 Test("bridge: message projection omits hidden bodies", BridgeMessageProjectionOmitsHiddenBodies),
                 Test("bridge: tool completion log omits result body", BridgeToolCompletionLogOmitsResultBody),
                 Test("webview: restricts messages and navigation", WebViewSecurityRestrictsMessagesAndNavigation),
+                Test("webview: resource detach completes each deferral once", WebViewResourceDetach),
                 Test("external browser: navigation and bounds admission", ExternalBrowserAdmission),
                 Test("external browser: navigation redirects and terminal evidence", ExternalBrowserNavigationEvidence),
                 Test("local browser: network access is denied", ExternalBrowserSiteAccess),

@@ -5,6 +5,26 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
+        private static void WebViewResourceDetach()
+        {
+            var pending = new WebResourceDeferrals();
+            var completed = 0;
+            var rejected = 0;
+            System.Action first = () => { completed++; throw new System.InvalidOperationException("closed native handle"); };
+            System.Action second = () => completed++;
+            System.Action normal = () => completed++;
+            pending.Add(first, () => { rejected++; throw new System.ObjectDisposedException("view"); });
+            pending.Add(second, () => rejected++);
+            pending.Add(normal, () => rejected++);
+            pending.Complete(normal);
+            pending.RejectAll();
+            pending.RejectAll();
+            pending.Complete(first);
+            pending.Complete(second);
+            AssertEqual(2, rejected, "detach refuses only outstanding requests");
+            AssertEqual(3, completed, "native errors and late results cannot skip or repeat completion");
+        }
+
         private static void WebViewSecurityRestrictsMessagesAndNavigation()
         {
             const string trusted = "file:///C:/RNAssistant/web/index.html";

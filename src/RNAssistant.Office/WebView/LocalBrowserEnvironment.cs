@@ -26,7 +26,11 @@ namespace RNAssistant.Office.WebView
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.Document);
             EventHandler<CoreWebView2WebResourceRequestedEventArgs> handler = (sender, args) => read(args);
             core.WebResourceRequested += handler; _routes.Add(origin, read);
-            return new RouteLease(() => { core.WebResourceRequested -= handler; _routes.Remove(origin); });
+            return new RouteLease(() => {
+                _routes.Remove(origin);
+                try { core.WebResourceRequested -= handler; }
+                catch (Exception error) { Diagnostics.RuntimeLog.Error("Local WebView2 route detach failed.", error); }
+            });
         }
         internal sealed class Lease : IDisposable
         {

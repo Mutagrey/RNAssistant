@@ -29,6 +29,7 @@ namespace RNAssistant.Office.WebView
         private LocalBrowserEnvironment.Lease _environmentLease;
         private readonly object _streamSync = new object();
         private int _pending;
+        private readonly WebResourceDeferrals _deferrals = new WebResourceDeferrals();
         private bool _closed;
         private ulong _navigation;
         private int _rpcPending;
@@ -148,12 +149,15 @@ namespace RNAssistant.Office.WebView
         }
         private async void Resource(CoreWebView2WebResourceRequestedEventArgs args)
         {
-            var deferral = args.GetDeferral(); _pending++;
+            Action complete = args.GetDeferral().Complete;
+            _deferrals.Add(complete, () => RejectResource(args));
+            _pending++;
             try {
                 string path;
                 lock (_streamSync) { if (_closed || _pending > 16 || _streams.Count >= 32) throw new InvalidOperationException("Local response limit."); }
-                if (!_closed && args.Request.Method == "GET" && _resources != null && _resources.IsRoute(args.Request.Uri)) {
-                    var response = await Task.Run(() => _resources.Read(args.Request.Uri, _cancel.Token), _cancel.Token);
+                var uri = args.Request.Uri;
+                if (!_closed && args.Request.Method == "GET" && _resources != null && _resources.IsRoute(uri)) {
+                    var response = await Task.Run(() => _resources.Read(uri, _cancel.Token), _cancel.Token);
                     if (_closed) { response.Body.Dispose(); return; }
                     var stream = Track(response.Body);
                     args.Response = Core.Environment.CreateWebResourceResponse(stream, response.StatusCode, response.Reason, BrowserNetworkPolicy.Headers(response.ContentType) + response.AllowedHeaders); return;
@@ -166,8 +170,17 @@ namespace RNAssistant.Office.WebView
                 var body = Track(input);
                 args.Response = Core.Environment.CreateWebResourceResponse(body, 200, "OK", BrowserNetworkPolicy.Headers(PluginStore.Mime(path)));
             } catch (Exception) {
-                if (!_closed) args.Response = Core.Environment.CreateWebResourceResponse(new MemoryStream(), 403, "Local resource only", BrowserNetworkPolicy.Headers("text/plain"));
-            } finally { deferral.Complete(); _pending--; if (_closed && _pending == 0) _drained.TrySetResult(true); }
+                if (!_closed) RejectResource(args);
+            } finally {
+                _deferrals.Complete(complete);
+                _pending--;
+                if (_closed && _pending == 0) _drained.TrySetResult(true);
+            }
+        }
+        private void RejectResource(CoreWebView2WebResourceRequestedEventArgs args)
+        {
+            try { args.Response = Core.Environment.CreateWebResourceResponse(new MemoryStream(), 403, "Local resource only", BrowserNetworkPolicy.Headers("text/plain")); }
+            catch (Exception error) { Diagnostics.RuntimeLog.Error("Local browser response failed.", error); }
         }
         private Stream Track(Stream input)
         {
@@ -182,7 +195,11 @@ namespace RNAssistant.Office.WebView
             if (_closed) return; _closed = true; _cancel.Cancel(); _loaded.TrySetCanceled(); _navigationWait?.TrySetCanceled();
             ReleaseDialog(false, null);
             var downloadPublication = StopDownload();
-            _resources?.Dispose(); _route?.Dispose(); _pluginTransport?.Dispose(); Controller?.Close(); Control.Dispose();
+            _deferrals.RejectAll();
+            _resources?.Dispose(); _route?.Dispose(); _pluginTransport?.Dispose();
+            try { Controller?.Close(); }
+            catch (Exception error) { Diagnostics.RuntimeLog.Error("Local WebView2 controller close failed.", error); }
+            Control.Dispose();
             _providedContent?.Dispose(); _providedContent = null;
             lock (_streamSync) { foreach (var stream in _streams.ToArray()) stream.Dispose(); _streams.Clear(); } Content?.Dispose();
             if (_pending == 0) _drained.TrySetResult(true);

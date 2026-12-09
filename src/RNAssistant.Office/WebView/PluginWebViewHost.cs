@@ -44,8 +44,13 @@ namespace RNAssistant.Office.WebView
         }
         public Task<string> ExecuteAsync(PluginInstance operation, PluginCommandDefinition command, string argumentsJson, CancellationToken token, Action<string> progress)
         {
-            var run=OnUi(() => ExecuteOnUi(operation,command,argumentsJson,token,progress));
-            lock(_runs)_runs.Add(run);
+            Task<string> run;
+            lock (_runs)
+            {
+                if (_closed) throw new ObjectDisposedException(nameof(PluginWebViewHost));
+                run = OnUi(() => ExecuteOnUi(operation,command,argumentsJson,token,progress));
+                _runs.Add(run);
+            }
             run.ContinueWith(done=>{lock(_runs)_runs.Remove(done);},TaskScheduler.Default);
             return run;
         }
@@ -54,7 +59,7 @@ namespace RNAssistant.Office.WebView
             if(_closed) throw new ObjectDisposedException(nameof(PluginWebViewHost));
             CoreWebView2Controller controller=null; Transport transport=null; LocalBrowserEnvironment.Lease lease=null;
             var completion=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using(token.Register(() => _ui.Post(ignored => completion.TrySetCanceled(),null)))
+            using(token.Register(() => completion.TrySetCanceled()))
             {
                 try
                 {
@@ -108,10 +113,13 @@ namespace RNAssistant.Office.WebView
                 {
                     // Closing the controller terminates Worker execution independently
                     // of JS cooperation; native file operations drain before completion.
-                    if(transport!=null) {transport.Dispose();_transports.Remove(transport);}
-                    controller?.Close();
-                    if(transport!=null) await transport.Drained;
-                    lease?.Dispose();
+                    if (transport != null) { _transports.Remove(transport); transport.Dispose(); }
+                    try { controller?.Close(); }
+                    finally
+                    {
+                        try { if (transport != null) await transport.Drained; }
+                        finally { lease?.Dispose(); }
+                    }
                 }
             }
         }
@@ -123,9 +131,15 @@ namespace RNAssistant.Office.WebView
         }
         public void Dispose()
         {
-            if(_closed)return;_closed=true;_service.Dispose();
+            Task[] runs;
+            lock (_runs)
+            {
+                if (_closed) return;
+                _closed = true;
+                runs = _runs.ToArray();
+            }
+            _service.Dispose();
             foreach(var transport in _transports.ToArray())transport.Dispose();
-            Task[] runs;lock(_runs)runs=_runs.ToArray();
             Drained=Task.WhenAll(_transports.Select(value=>value.Drained).Concat(runs.Select(run=>run.ContinueWith(done=> { var observed=done.Exception; },TaskScheduler.Default))).Concat(new[]{_service.CloseAsync()}));
         }
         private static T Decode<T>(string json)
@@ -144,6 +158,7 @@ namespace RNAssistant.Office.WebView
             private readonly object _bodySync=new object();
             private long _bodyBytes;
             private int _pending;
+            private readonly WebResourceDeferrals _deferrals = new WebResourceDeferrals();
             private bool _closed;
             private readonly TaskCompletionSource<bool> _drained=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             public Task Drained {get{return _drained.Task;}}
@@ -155,7 +170,9 @@ namespace RNAssistant.Office.WebView
             private async void OnResource(object sender,CoreWebView2WebResourceRequestedEventArgs e)
             {
                 Uri uri;
-                var deferral=e.GetDeferral();_pending++;
+                Action complete = e.GetDeferral().Complete;
+                _deferrals.Add(complete, () => Reject(e, 403, "Plugin request refused"));
+                _pending++;
                 try
                 {
                     if(_closed || _pending>64)throw new PluginException("plugin_busy","Plugin transport is unavailable.");
@@ -168,7 +185,14 @@ namespace RNAssistant.Office.WebView
                     if(path.StartsWith(".result/download/",StringComparison.Ordinal) && e.Request.Method=="GET" && uri.Query.Length==0)
                     {
                         var download=await Task.Run(()=>_service.DownloadResult(instance,path.Substring(17)));
-                        e.Response=_core.Environment.CreateWebResourceResponse(download,200,"OK","Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=result.canonical.json\r\nCache-Control: no-store\r\n");return;
+                        try
+                        {
+                            if (_closed) return;
+                            e.Response=_core.Environment.CreateWebResourceResponse(download,200,"OK","Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=result.canonical.json\r\nCache-Control: no-store\r\n");
+                            download = null;
+                        }
+                        finally { download?.Dispose(); }
+                        return;
                     }
                     if(path.StartsWith(".result/read/",StringComparison.Ordinal) && e.Request.Method=="GET")
                     { bytes=await Task.Run(()=>_service.ReadResult(instance,path.Substring(13),Number(query,"offset"),checked((int)Number(query,"count"))));mime="application/octet-stream"; }
@@ -205,15 +229,23 @@ namespace RNAssistant.Office.WebView
                 }
                 catch(PluginException error) when(error.Code=="package_file_missing")
                 {
-                    if(!_closed)e.Response=_core.Environment.CreateWebResourceResponse(new MemoryStream(),404,"Plugin resource not found",BrowserNetworkPolicy.Headers("text/plain"));
-                    Diagnostics.RuntimeLog.Debug("Plugin resource not found: " + e.Request.Uri);
+                    if (!_closed) Reject(e, 404, "Plugin resource not found");
                 }
                 catch(Exception error)
                 {
-                    if(!_closed)e.Response=_core.Environment.CreateWebResourceResponse(new MemoryStream(),403,"Plugin request refused",BrowserNetworkPolicy.Headers("text/plain"));
+                    if (!_closed) Reject(e, 403, "Plugin request refused");
                     Diagnostics.RuntimeLog.Error("Plugin resource refused.",error);
                 }
-                finally{deferral.Complete();Finished();}
+                finally
+                {
+                    try { _deferrals.Complete(complete); }
+                    finally { Finished(); }
+                }
+            }
+            private void Reject(CoreWebView2WebResourceRequestedEventArgs request, int status, string reason)
+            {
+                try { request.Response = _core.Environment.CreateWebResourceResponse(new MemoryStream(), status, reason, BrowserNetworkPolicy.Headers("text/plain")); }
+                catch (Exception error) { Diagnostics.RuntimeLog.Error("Plugin response failed.", error); }
             }
             private Stream Body(byte[] bytes)
             {
@@ -235,7 +267,9 @@ namespace RNAssistant.Office.WebView
             private void Finished(){_pending--;if(_closed && _pending==0)_drained.TrySetResult(true);}
             public void Dispose()
             {
-                if(_closed)return;_closed=true;_route.Dispose();
+                if(_closed)return;_closed=true;
+                _deferrals.RejectAll();
+                _route.Dispose();
                 Stream[] bodies;lock(_bodySync)bodies=_bodies.ToArray();foreach(var body in bodies)body.Dispose();
                 if(_pending==0)_drained.TrySetResult(true);
             }
