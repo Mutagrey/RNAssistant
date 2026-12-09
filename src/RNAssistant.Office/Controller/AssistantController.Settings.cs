@@ -25,15 +25,16 @@ namespace RNAssistant.Office
             };
         }
 
-        public async Task<ModelCatalogResponse> GetModelCatalogAsync(AppSettings settings, bool preview, CancellationToken cancellationToken)
+        public async Task<ModelCatalogResponse> GetModelCatalogAsync(ModelCatalogPayload request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            settings = settings ?? _settingsService.Load();
-            var configUrl = LlmClient.BuildModelsConfigUrl(settings);
-            var json = await _llmClient.GetModelsConfigJsonAsync(settings, cancellationToken).ConfigureAwait(false);
+            var configUrl = request.Preview
+                ? LlmClient.BuildModelsConfigUrl(request.BaseUrl, request.ModelsConfigUrl)
+                : LlmClient.BuildModelsConfigUrl(_settingsService.Load());
+            var json = await LlmClient.GetModelsConfigJsonAsync(configUrl, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             var catalog = ModelCapabilityService.ParseCatalog(json, configUrl);
-            var storedSettings = preview ? null : _settingsService.Load();
+            var storedSettings = request.Preview ? null : _settingsService.Load();
             cancellationToken.ThrowIfCancellationRequested();
             if (storedSettings != null &&
                 string.Equals(configUrl, LlmClient.BuildModelsConfigUrl(storedSettings), StringComparison.Ordinal) &&

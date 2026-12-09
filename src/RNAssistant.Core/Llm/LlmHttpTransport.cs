@@ -19,15 +19,18 @@ namespace RNAssistant.Core.Llm
         public const int MaxErrorBodyBytes = 128 * 1024;
         public const int MaxModelsConfigBytes = 8 * 1024 * 1024;
         private const int MaxRequestBodyBytes = 96 * 1024 * 1024;
-        private static readonly HttpClient Client = CreateClient();
+        private static readonly HttpClient Client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        private static readonly HttpClient CatalogClient = new HttpClient(new HttpClientHandler { UseCookies = false })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
 
         static LlmHttpTransport()
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         }
 
-        public static async Task<HttpResponseMessage> SendAsync(
-            HttpMethod method,
+        public static async Task<HttpResponseMessage> SendCompletionAsync(
             Uri uri,
             HttpContent content,
             AppSettings settings,
@@ -35,15 +38,29 @@ namespace RNAssistant.Core.Llm
             string accept,
             CancellationToken cancellationToken)
         {
-            using (var request = new HttpRequestMessage(method, uri))
+            using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
             {
                 request.Content = content;
                 ApplyHeaders(request, settings, apiKey, accept);
-#pragma warning disable SYSLIB0014
-                ServicePointManager.FindServicePoint(uri).ConnectionLeaseTimeout = 5 * 60 * 1000;
-#pragma warning restore SYSLIB0014
-                return await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                return await SendAsync(Client, request, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        public static async Task<HttpResponseMessage> GetCatalogAsync(Uri uri, CancellationToken cancellationToken)
+        {
+            using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
+            {
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                return await SendAsync(CatalogClient, request, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+#pragma warning disable SYSLIB0014
+            ServicePointManager.FindServicePoint(request.RequestUri).ConnectionLeaseTimeout = 5 * 60 * 1000;
+#pragma warning restore SYSLIB0014
+            return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         }
 
         public static byte[] SerializeJson(JObject body)
@@ -139,11 +156,6 @@ namespace RNAssistant.Core.Llm
             return LlmFailureKind.Http;
         }
 
-        private static HttpClient CreateClient()
-        {
-            return new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        }
-
         private static void ApplyHeaders(HttpRequestMessage request, AppSettings settings, string apiKey, string accept)
         {
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
@@ -156,10 +168,6 @@ namespace RNAssistant.Core.Llm
             {
                 if (string.IsNullOrWhiteSpace(header.Key) || string.IsNullOrWhiteSpace(header.Value)) continue;
                 if (string.Equals(header.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)) continue;
-                if (request.Method == HttpMethod.Get &&
-                    string.Equals(header.Key, "Authorization", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(header.Value.TrimStart().Split((char[])null, 2)[0], "Bearer", StringComparison.OrdinalIgnoreCase))
-                    continue;
                 if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
                     if (request.Content != null) request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(header.Value);

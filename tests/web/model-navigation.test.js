@@ -23,6 +23,8 @@ function fixture() {
   const nodes = Object.fromEntries(["chatModelPicker", "chatModelMenu", "chatModelButtonLabel", "chatReasoningToggle", "modelSelect", "modelInput", "loadModelsButton", "apiKeyInput"].map(id => [id, new Node()]));
   nodes.chatModelPicker.summary = new Node();
   nodes.apiKeyInput.value = "unsaved-key";
+  nodes.baseUrlInput = { value: " https://chat.invalid " };
+  nodes.modelsConfigUrlInput = { value: " /v1/models " };
   const context = vm.createContext({ console, Promise, Date }); context.window = context;
   for (const file of ["app-conversation-state.js", "app-chat-state.js"])
     vm.runInContext(read(file), context, { filename: file });
@@ -184,8 +186,10 @@ function fixture() {
     await loading;
     cancelled.resolve({ cancelled: true });
     assert.equal(await reload, true, "the open picker reloads after cancellation without reopening");
-    assert.deepEqual(calls.map(call => call.preview), [true, false]);
-    assert.equal(JSON.stringify(calls).includes("unsaved-key"), false, "the draft key stays in the form");
+    assert.deepEqual(calls.map(call => ({ ...call })), [
+      { preview: true, baseUrl: "https://chat.invalid", modelsConfigUrl: "/v1/models" },
+      { preview: false }
+    ], "only preview URLs cross the bridge");
     assert.equal(context.state.modelCatalog.models[0].value, "saved-server-model");
     context.send = () => Promise.resolve({ models: ["another-preview"] });
     await context.loadModelCatalog(true);

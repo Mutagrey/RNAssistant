@@ -1402,7 +1402,9 @@ root section удалены. Совместимый вызов `switchTab("setti
 `app-settings.js` владеет формой, dirty/revision/save и hooks `activate`,
 `deactivate`, `canClose`. Переключение/перемещение не сбрасывает правки; фоновый
 render также не перезаписывает dirty форму. Deactivation сохраняет поля, но
-отменяет catalog preview прежним механизмом generation/cancellation. Сохранение
+отменяет catalog preview прежним механизмом generation/cancellation. Предпросмотр
+передаёт в `getModelCatalog` только признак preview и два адреса формы. Обычное
+открытие использует сохранённые адреса. Сохранение
 использует прежние contracts и подтверждённую revision; UI не считает ранний click
 успехом. При согласии закрыть dirty вкладку её форма паркуется до перезапуска
 приложения, без нового persistence/store. Save-in-flight не закрывается.

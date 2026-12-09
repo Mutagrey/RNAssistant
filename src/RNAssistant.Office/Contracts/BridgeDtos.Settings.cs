@@ -9,13 +9,16 @@ using RNAssistant.Core.Services;
 
 namespace RNAssistant.Office.Contracts
 {
-    public class ModelCatalogPayload
+    public sealed class ModelCatalogPayload
     {
-        [JsonProperty("settings")]
-        public AppSettings Settings { get; set; }
-
         [JsonProperty("preview")]
         public bool Preview { get; set; }
+
+        [JsonProperty("baseUrl")]
+        public string BaseUrl { get; set; }
+
+        [JsonProperty("modelsConfigUrl")]
+        public string ModelsConfigUrl { get; set; }
     }
 
     public sealed class SaveSettingsPayload

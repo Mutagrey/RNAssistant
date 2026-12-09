@@ -18,8 +18,12 @@ function loadModelCatalog(useFormSettings) {
   renderModelControls();
   operation.completion = (async function () {
     try {
-      var settings = useFormSettings ? readSettings() : (state.settings || {});
-      operation.request = send("getModelCatalog", { settings: settings, preview: operation.useFormSettings });
+      var request = { preview: operation.useFormSettings };
+      if (request.preview) {
+        request.baseUrl = $("baseUrlInput").value.trim();
+        request.modelsConfigUrl = $("modelsConfigUrlInput").value.trim();
+      }
+      operation.request = send("getModelCatalog", request);
       var response = await operation.request;
       if (operation.cancelled || operation.bridgeToken !== state.bridgeToken || operation.settings !== state.settings) return false;
       if (useFormSettings && typeof settingsFormRevision === "number" && operation.formRevision !== settingsFormRevision) return false;

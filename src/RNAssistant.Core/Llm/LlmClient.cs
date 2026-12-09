@@ -189,8 +189,7 @@ namespace RNAssistant.Core.Llm
                         requestCancellation.Token.ThrowIfCancellationRequested();
                         requestDiagnostics.Sending(content.Headers.ContentLength, estimatedRequestTokens,
                             ModelContextBudget.EffectiveOutputTokens(settings, estimatedRequestTokens));
-                        var response = await LlmHttpTransport.SendAsync(
-                            HttpMethod.Post,
+                        var response = await LlmHttpTransport.SendCompletionAsync(
                             requestUri,
                             content,
                             settings,
@@ -364,20 +363,16 @@ namespace RNAssistant.Core.Llm
             }
         }
 
-        public async Task<string> GetModelsConfigJsonAsync(
-            AppSettings settings,
+        public static async Task<string> GetModelsConfigJsonAsync(
+            string url,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            if (settings == null)
-            {
-                throw new ArgumentNullException("settings");
-            }
-
-            var url = BuildModelsConfigUrl(settings);
             Uri requestUri;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out requestUri))
+            if (!Uri.TryCreate(url, UriKind.Absolute, out requestUri) ||
+                (requestUri.Scheme != Uri.UriSchemeHttp && requestUri.Scheme != Uri.UriSchemeHttps) ||
+                !string.IsNullOrEmpty(requestUri.UserInfo))
             {
-                throw new InvalidOperationException("Invalid models config URL: " + url);
+                throw new InvalidOperationException("Для каталога моделей нужен HTTP(S)-адрес без логина и пароля.");
             }
 
             var timeout = TimeSpan.FromSeconds(30);
@@ -387,14 +382,7 @@ namespace RNAssistant.Core.Llm
                 timeoutSource.CancelAfter(timeout);
                 try
                 {
-                    using (var response = await LlmHttpTransport.SendAsync(
-                        HttpMethod.Get,
-                        requestUri,
-                        null,
-                        settings,
-                        null,
-                        "application/json",
-                        requestCancellation.Token).ConfigureAwait(false))
+                    using (var response = await LlmHttpTransport.GetCatalogAsync(requestUri, requestCancellation.Token).ConfigureAwait(false))
                     {
                         var responseJson = await LlmHttpTransport.ReadContentAsStringAsync(
                             response.Content,
@@ -463,9 +451,14 @@ namespace RNAssistant.Core.Llm
 
         public static string BuildModelsConfigUrl(AppSettings settings)
         {
-            if (settings != null && !string.IsNullOrWhiteSpace(settings.ModelsConfigUrl))
+            return BuildModelsConfigUrl(settings?.BaseUrl, settings?.ModelsConfigUrl);
+        }
+
+        public static string BuildModelsConfigUrl(string baseUrl, string modelsConfigUrl)
+        {
+            if (!string.IsNullOrWhiteSpace(modelsConfigUrl))
             {
-                var configured = settings.ModelsConfigUrl.Trim();
+                var configured = modelsConfigUrl.Trim();
                 Uri absolute;
                 if (Uri.TryCreate(configured, UriKind.Absolute, out absolute) &&
                     (string.Equals(absolute.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
@@ -473,13 +466,13 @@ namespace RNAssistant.Core.Llm
                 {
                     return configured;
                 }
-                var baseModelsUrl = BuildModelsConfigUrl(settings.BaseUrl);
+                var baseModelsUrl = BuildModelsConfigUrl(baseUrl);
                 if (string.IsNullOrWhiteSpace(baseModelsUrl)) return string.Empty;
                 var versionIndex = baseModelsUrl.LastIndexOf("/v1/models", StringComparison.OrdinalIgnoreCase);
                 var root = versionIndex < 0 ? baseModelsUrl.TrimEnd('/') : baseModelsUrl.Substring(0, versionIndex);
                 return root.TrimEnd('/') + "/" + configured.TrimStart('/');
             }
-            return BuildModelsConfigUrl(settings == null ? null : settings.BaseUrl);
+            return BuildModelsConfigUrl(baseUrl);
         }
 
         private static string CombineUrl(string baseUrl, string path)

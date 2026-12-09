@@ -18,18 +18,16 @@ namespace RNAssistant.Harness
             var scenarios = ModelDiagnosticScenarios.All("headers");
             var json = scenarios.Single(item => item.Id == "C4-control");
             var sse = scenarios.Single(item => item.Id == "C4");
-            const string basic = "Basic dGVzdDp0ZXN0";
-            var cases = new (string UserAgent, string Authorization, string ExpectedCatalogAuthorization)[]
-            {
-                (null, null, null),
-                ("User-Agent", "Bearer custom-token", null),
-                ("user-agent", "  bEaReR\tcustom-token", null),
-                ("USER-AGENT", basic, basic)
-            };
+            var cases = new[] { null, "User-Agent", "user-agent", "USER-AGENT" };
             var replies = new List<Func<JObject, DiagnosticReply>>();
             foreach (var item in cases)
             {
-                replies.Add(_ => DiagnosticTransportReply(json));
+                replies.Add(_ =>
+                {
+                    var reply = DiagnosticTransportReply(json);
+                    reply.SetCookie = "chat=private; Path=/";
+                    return reply;
+                });
                 replies.Add(_ => DiagnosticTransportReply(sse));
                 replies.Add(_ => new DiagnosticReply { Body = "{\"models\":[]}" });
             }
@@ -37,12 +35,12 @@ namespace RNAssistant.Harness
             WithDiagnosticEndpoint(replies, (settings, requests) =>
             {
                 var client = new LlmClient(() => "synthetic-header-key");
-                var catalogClient = new LlmClient(() => throw new InvalidOperationException("Catalog read requested the stored API key"));
                 var runner = new ModelDiagnosticRunner(client.CompleteAsync);
                 foreach (var item in cases)
                 {
                     settings.CustomHeaders = new Dictionary<string, string> { { "X-Fixture", "preserved" } };
-                    if (item.UserAgent != null) settings.CustomHeaders.Add(item.UserAgent, "must-not-send/1.0");
+                    settings.CustomHeaders.Add("X-API-Key", "private");
+                    if (item != null) settings.CustomHeaders.Add(item, "must-not-send/1.0");
                     foreach (var scenario in new[] { json, sse })
                     {
                         var result = runner.RunAsync(settings, scenario, ModelDiagnosticExecutionKind.Synthetic,
@@ -50,30 +48,50 @@ namespace RNAssistant.Harness
                         AssertEqual(ModelDiagnosticVerdict.Pass, result.Verdict, "JSON/SSE remains valid");
                         if (scenario.Streaming) AssertTrue(result.StreamingObserved, "SSE is parsed");
                     }
-                    var catalogSettings = new AppSettings
-                    {
-                        BaseUrl = item.Authorization == null ? settings.BaseUrl : "https://chat.invalid",
-                        ModelsConfigUrl = item.Authorization == null ? "/v1/models" : settings.BaseUrl + "/v1/models",
-                        CustomHeaders = new Dictionary<string, string>(settings.CustomHeaders)
-                    };
-                    if (item.Authorization != null) catalogSettings.CustomHeaders.Add("aUtHoRiZaTiOn", item.Authorization);
-                    AssertEqual("{\"models\":[]}", catalogClient.GetModelsConfigJsonAsync(catalogSettings, CancellationToken.None)
+                    var url = item == null ? LlmClient.BuildModelsConfigUrl(settings)
+                        : LlmClient.BuildModelsConfigUrl("https://chat.invalid", settings.BaseUrl + "/v1/models");
+                    AssertEqual("{\"models\":[]}", LlmClient.GetModelsConfigJsonAsync(url)
                         .GetAwaiter().GetResult(), "models config GET remains valid");
                 }
             }, request =>
             {
-                var item = cases[observed / 3];
                 var phase = observed++ % 3;
                 AssertTrue(request.Headers["User-Agent"] == null, "User-Agent absent on actual HTTP request");
-                AssertEqual("preserved", request.Headers["X-Fixture"], "ordinary custom header preserved");
-                var expectedAuthorization = phase == 2 ? item.ExpectedCatalogAuthorization : "Bearer synthetic-header-key";
-                AssertEqual(expectedAuthorization, request.Headers["Authorization"], "only chat sends Bearer, custom Basic is preserved");
+                AssertEqual(phase == 2 ? null : "preserved", request.Headers["X-Fixture"], "custom headers are chat-only");
+                AssertEqual(phase == 2 ? null : "private", request.Headers["X-API-Key"], "API header is chat-only");
+                AssertEqual(phase == 2 ? null : "Bearer synthetic-header-key", request.Headers["Authorization"], "authorization is chat-only");
+                if (phase == 2) AssertTrue(request.Headers["Cookie"] == null, "catalog does not inherit chat cookies");
                 AssertEqual(phase == 1 ? "text/event-stream" : "application/json", request.Headers["Accept"], "accept preserved");
                 AssertEqual(phase == 2 ? "GET" : "POST", request.HttpMethod, "request method preserved");
                 if (phase == 2) AssertTrue(!request.HasEntityBody, "GET has no body");
                 else AssertTrue(request.ContentType.StartsWith("application/json", StringComparison.Ordinal), "JSON body type preserved");
             });
             AssertEqual(12, observed, "default and three custom header spellings across POST JSON/SSE and GET");
+        }
+
+        private static void CatalogRedirectAndDenial()
+        {
+            WithDiagnosticEndpoint(new Func<JObject, DiagnosticReply>[]
+            {
+                _ => new DiagnosticReply { Status = 302, Location = "/catalog", SetCookie = "redirect=private; Path=/", Body = "" },
+                _ => new DiagnosticReply { Status = 401, Body = "authentication required" }
+            }, (settings, requests) =>
+            {
+                try
+                {
+                    LlmClient.GetModelsConfigJsonAsync(LlmClient.BuildModelsConfigUrl(settings)).GetAwaiter().GetResult();
+                    throw new InvalidOperationException("Rejected catalog returned success");
+                }
+                catch (LlmRequestException ex)
+                {
+                    AssertEqual(401, ex.StatusCode.Value, "the server refusal reaches the caller");
+                }
+                AssertEqual(2, requests.Count, "one redirect and no authenticated retry");
+            }, request =>
+            {
+                AssertTrue(request.Headers["Authorization"] == null && request.Headers["Cookie"] == null,
+                    "catalog redirect carries no credentials");
+            });
         }
 
         private static void ModelDiagnosticsTransportMatrix()
