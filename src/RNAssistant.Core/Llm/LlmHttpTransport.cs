@@ -156,6 +156,10 @@ namespace RNAssistant.Core.Llm
             {
                 if (string.IsNullOrWhiteSpace(header.Key) || string.IsNullOrWhiteSpace(header.Value)) continue;
                 if (string.Equals(header.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)) continue;
+                if (request.Method == HttpMethod.Get &&
+                    string.Equals(header.Key, "Authorization", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(header.Value.TrimStart().Split((char[])null, 2)[0], "Bearer", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
                     if (request.Content != null) request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(header.Value);

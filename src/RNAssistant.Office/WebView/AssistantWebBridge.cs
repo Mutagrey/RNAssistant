@@ -817,7 +817,7 @@ namespace RNAssistant.Office.WebView
                     case BridgeOperationId.GetModelCatalog:
                         var modelCatalog = Payload<ModelCatalogPayload>(payload);
                         responsePayload = await Task.Run(() => _controller.GetModelCatalogAsync(
-                            modelCatalog.Settings, modelCatalog.ApiKey, cancellationToken), cancellationToken).ConfigureAwait(false);
+                            modelCatalog.Settings, modelCatalog.Preview, cancellationToken), cancellationToken).ConfigureAwait(false);
                         break;
                     case BridgeOperationId.SaveSettings:
                         responsePayload = _controller.SaveSettings(payload.ToObject<SaveSettingsPayload>(JsonSerializer.Create(

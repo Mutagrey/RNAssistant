@@ -1,5 +1,11 @@
 # RNAssistant backlog
 
+## Проверка выбора модели в Chromium — 2026-12-09
+
+`tests/web/model-settings.test.js` останавливается на ожидании
+`#composerAddPicker > summary` до сценария предпросмотра каталога. Проверить
+привязку селекторов теста к активному Chat View.
+
 ## Legacy Web fixtures — 2026-11-20
 
 На `d6e7230d` воспроизводятся прежние падения `tool-package-actions`

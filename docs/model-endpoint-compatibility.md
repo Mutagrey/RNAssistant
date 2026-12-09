@@ -126,9 +126,12 @@ captures, not real-model or Office qualification. Defaults are unchanged.
 
 The common LLM transport sends no `User-Agent` header on JSON/SSE POST or model
 configuration GET. Saved custom `User-Agent` values are ignored case-insensitively
-without changing stored settings. Authorization, Accept and other custom headers
-retain their existing behavior. Harness `llm transport: no User-Agent` observes
-12 actual loopback HTTP requests (default and three custom spellings).
+without changing stored settings. JSON/SSE requests use the configured API key.
+Catalog GET skips the stored key and any custom Bearer authorization, including
+for an absolute catalog URL. Settings preview keeps the API key field local and
+the catalog in the draft. Other custom headers, including Basic authorization,
+still go to the catalog endpoint. Harness `llm transport: no User-Agent` checks
+these headers on 12 loopback HTTP requests.
 
 - `POST /v1/chat/completions`, or a `BaseUrl` already ending in `/chat/completions`;
 - request fields `model`, `messages`, `max_tokens`, `temperature`, `top_p`, and `stream`;

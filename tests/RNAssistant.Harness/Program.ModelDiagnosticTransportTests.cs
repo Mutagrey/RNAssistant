@@ -18,9 +18,16 @@ namespace RNAssistant.Harness
             var scenarios = ModelDiagnosticScenarios.All("headers");
             var json = scenarios.Single(item => item.Id == "C4-control");
             var sse = scenarios.Single(item => item.Id == "C4");
-            var names = new[] { null, "User-Agent", "user-agent", "USER-AGENT" };
+            const string basic = "Basic dGVzdDp0ZXN0";
+            var cases = new (string UserAgent, string Authorization, string ExpectedCatalogAuthorization)[]
+            {
+                (null, null, null),
+                ("User-Agent", "Bearer custom-token", null),
+                ("user-agent", "  bEaReR\tcustom-token", null),
+                ("USER-AGENT", basic, basic)
+            };
             var replies = new List<Func<JObject, DiagnosticReply>>();
-            foreach (var name in names)
+            foreach (var item in cases)
             {
                 replies.Add(_ => DiagnosticTransportReply(json));
                 replies.Add(_ => DiagnosticTransportReply(sse));
@@ -30,11 +37,12 @@ namespace RNAssistant.Harness
             WithDiagnosticEndpoint(replies, (settings, requests) =>
             {
                 var client = new LlmClient(() => "synthetic-header-key");
+                var catalogClient = new LlmClient(() => throw new InvalidOperationException("Catalog read requested the stored API key"));
                 var runner = new ModelDiagnosticRunner(client.CompleteAsync);
-                foreach (var name in names)
+                foreach (var item in cases)
                 {
                     settings.CustomHeaders = new Dictionary<string, string> { { "X-Fixture", "preserved" } };
-                    if (name != null) settings.CustomHeaders.Add(name, "must-not-send/1.0");
+                    if (item.UserAgent != null) settings.CustomHeaders.Add(item.UserAgent, "must-not-send/1.0");
                     foreach (var scenario in new[] { json, sse })
                     {
                         var result = runner.RunAsync(settings, scenario, ModelDiagnosticExecutionKind.Synthetic,
@@ -42,15 +50,24 @@ namespace RNAssistant.Harness
                         AssertEqual(ModelDiagnosticVerdict.Pass, result.Verdict, "JSON/SSE remains valid");
                         if (scenario.Streaming) AssertTrue(result.StreamingObserved, "SSE is parsed");
                     }
-                    AssertEqual("{\"models\":[]}", client.GetModelsConfigJsonAsync(settings, null, CancellationToken.None)
+                    var catalogSettings = new AppSettings
+                    {
+                        BaseUrl = item.Authorization == null ? settings.BaseUrl : "https://chat.invalid",
+                        ModelsConfigUrl = item.Authorization == null ? "/v1/models" : settings.BaseUrl + "/v1/models",
+                        CustomHeaders = new Dictionary<string, string>(settings.CustomHeaders)
+                    };
+                    if (item.Authorization != null) catalogSettings.CustomHeaders.Add("aUtHoRiZaTiOn", item.Authorization);
+                    AssertEqual("{\"models\":[]}", catalogClient.GetModelsConfigJsonAsync(catalogSettings, CancellationToken.None)
                         .GetAwaiter().GetResult(), "models config GET remains valid");
                 }
             }, request =>
             {
+                var item = cases[observed / 3];
                 var phase = observed++ % 3;
                 AssertTrue(request.Headers["User-Agent"] == null, "User-Agent absent on actual HTTP request");
                 AssertEqual("preserved", request.Headers["X-Fixture"], "ordinary custom header preserved");
-                AssertEqual("Bearer synthetic-header-key", request.Headers["Authorization"], "authorization preserved");
+                var expectedAuthorization = phase == 2 ? item.ExpectedCatalogAuthorization : "Bearer synthetic-header-key";
+                AssertEqual(expectedAuthorization, request.Headers["Authorization"], "only chat sends Bearer, custom Basic is preserved");
                 AssertEqual(phase == 1 ? "text/event-stream" : "application/json", request.Headers["Accept"], "accept preserved");
                 AssertEqual(phase == 2 ? "GET" : "POST", request.HttpMethod, "request method preserved");
                 if (phase == 2) AssertTrue(!request.HasEntityBody, "GET has no body");

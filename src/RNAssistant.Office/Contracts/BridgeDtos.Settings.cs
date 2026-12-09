@@ -14,8 +14,8 @@ namespace RNAssistant.Office.Contracts
         [JsonProperty("settings")]
         public AppSettings Settings { get; set; }
 
-        [JsonProperty("apiKey")]
-        public string ApiKey { get; set; }
+        [JsonProperty("preview")]
+        public bool Preview { get; set; }
     }
 
     public sealed class SaveSettingsPayload

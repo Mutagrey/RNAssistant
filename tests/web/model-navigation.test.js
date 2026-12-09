@@ -92,7 +92,8 @@ function fixture() {
     context.cancelBridgeRequest = id => { calls.push({ type: "cancel", id }); return cancellation.promise; };
     const loading = context.loadModelCatalog(false);
     assert.equal(context.loadModelCatalog(false), loading, "discovery shares one pending request");
-    assert.equal(calls[0].payload.apiKey, null, "chat picker must not use an unsaved settings-form key");
+    assert.equal(calls[0].payload.preview, false);
+    assert.equal("apiKey" in calls[0].payload, false, "chat picker omits the API key");
     const switching = context.navigateChat("selectChat", { chatId: "outlook-chat" });
     assert.equal(context.state.chatNavigationTargetId, "outlook-chat", "the pending selection has a visible loading target");
     await tick();
@@ -183,8 +184,8 @@ function fixture() {
     await loading;
     cancelled.resolve({ cancelled: true });
     assert.equal(await reload, true, "the open picker reloads after cancellation without reopening");
-    assert.equal(calls[0].apiKey, "unsaved-key");
-    assert.equal(calls[1].apiKey, null);
+    assert.deepEqual(calls.map(call => call.preview), [true, false]);
+    assert.equal(JSON.stringify(calls).includes("unsaved-key"), false, "the draft key stays in the form");
     assert.equal(context.state.modelCatalog.models[0].value, "saved-server-model");
     context.send = () => Promise.resolve({ models: ["another-preview"] });
     await context.loadModelCatalog(true);

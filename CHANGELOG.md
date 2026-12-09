@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.5-dev
+
+- При загрузке и предпросмотре списка моделей приложение пропускает Bearer-токен, включая заданный вручную в `Authorization`. Чат продолжает использовать ключ API.
+
 ### 17.12.4-dev
 
 - В Workspace модель видит фактический лимит `core.patch` в один файл и до 100 правок за вызов.

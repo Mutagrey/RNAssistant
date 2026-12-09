@@ -18,9 +18,8 @@ function loadModelCatalog(useFormSettings) {
   renderModelControls();
   operation.completion = (async function () {
     try {
-      var apiKey = useFormSettings && $("apiKeyInput") ? $("apiKeyInput").value : "";
       var settings = useFormSettings ? readSettings() : (state.settings || {});
-      operation.request = send("getModelCatalog", { settings: settings, apiKey: apiKey || null });
+      operation.request = send("getModelCatalog", { settings: settings, preview: operation.useFormSettings });
       var response = await operation.request;
       if (operation.cancelled || operation.bridgeToken !== state.bridgeToken || operation.settings !== state.settings) return false;
       if (useFormSettings && typeof settingsFormRevision === "number" && operation.formRevision !== settingsFormRevision) return false;

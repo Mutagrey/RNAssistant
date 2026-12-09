@@ -366,7 +366,6 @@ namespace RNAssistant.Core.Llm
 
         public async Task<string> GetModelsConfigJsonAsync(
             AppSettings settings,
-            string apiKeyOverride,
             CancellationToken cancellationToken = default(CancellationToken))
         {
             if (settings == null)
@@ -382,7 +381,6 @@ namespace RNAssistant.Core.Llm
             }
 
             var timeout = TimeSpan.FromSeconds(30);
-            var apiKey = apiKeyOverride ?? (_apiKeyProvider == null ? null : _apiKeyProvider());
             using (var timeoutSource = new CancellationTokenSource())
             using (var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
             {
@@ -394,7 +392,7 @@ namespace RNAssistant.Core.Llm
                         requestUri,
                         null,
                         settings,
-                        apiKey,
+                        null,
                         "application/json",
                         requestCancellation.Token).ConfigureAwait(false))
                     {
