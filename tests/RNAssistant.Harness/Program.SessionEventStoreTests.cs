@@ -70,7 +70,8 @@ namespace RNAssistant.Harness
                         "Report the observed draft outcome.", outcome == "ok" ? "Draft created." :
                             outcome == "error" ? "Draft creation failed." : "The draft cannot be inspected with available tools.",
                         results: new[] { new ConversationResultClaim("Draft creation outcome: " + outcome + ".",
-                            new[] { write.ToolCallReference.Alias }, assessment) });
+                            new[] { write.EvidenceReference.Alias }, assessment) },
+                        outcome: outcome == "ok" ? ConversationOutcome.Completed : ConversationOutcome.UnableToComplete);
                     return Task.FromResult(new LlmCompletionResult { Content = finish });
                 });
                 ChatTurnResult result;
@@ -93,6 +94,9 @@ namespace RNAssistant.Harness
                     replay.LastRun.KernelState.Summary.Lifecycle,
                     "unknown effect without inspection cannot be finished: " + replay.LastRun.KernelState.Summary.Reason + " " +
                     string.Join(" | ", replay.Messages.Where(message => message.Activity?.Kind == "diagnostic").Select(message => message.Content)));
+                if (outcome == "unknown")
+                    AssertEqual("repeated_finish_no_progress", replay.LastRun.KernelState.Summary.Reason,
+                        "the kernel rejects repeated finishes while the effect remains unresolved");
                 AssertEqual(outcome == "ok" ? "clean" :
                     outcome == "error" ? "errors" : "unknown",
                     result.RunViewState.ExecutionHealth,
@@ -256,7 +260,7 @@ namespace RNAssistant.Harness
                 AssertTrue(pending.Messages.Any(message => message.Activity == null && message.ProtocolMessage && message.Role != "assistant" &&
                     message.ToolCallId == accepted.ToolCallId && message.RunId == acceptedRunId),
                     "confirmed result uses the original accepted ID in the resumed run");
-                AssertTrue(new SkillStore(FixturePaths.Value).Load().Any(skill => skill.Id == "common.replay_test"), "actual confirmed skill persisted");
+                AssertTrue(new SkillStore(FixturePaths.Value).Load().Any(skill => skill.Id == "skills.user.replay"), "actual confirmed skill persisted");
                 AssertKernelReplay(pending);
                 var rejected = false;
                 try { service.ConfirmAsync(pendingId, PendingCommand(stale), stale,
@@ -294,7 +298,7 @@ namespace RNAssistant.Harness
                 AssertEqual(0, responses.Count, "no model request after cancellation");
                 AssertEqual(0, result.RunViewState.VerifiedWrites + result.RunViewState.UnverifiedWrites +
                     result.RunViewState.FailedCalls + result.RunViewState.UnknownEffects, "cancel before dispatch has no effect count");
-                AssertTrue(!new SkillStore(FixturePaths.Value).Load().Any(skill => skill.Id == "common.replay_test"), "cancelled confirmation never writes");
+                AssertTrue(!new SkillStore(FixturePaths.Value).Load().Any(skill => skill.Id == "skills.user.replay"), "cancelled confirmation never writes");
                 var replay = AssertKernelReplay(pending);
                 AssertEqual(acceptedCalls, AcceptedCallIdentitiesJson(replay), "cancelled confirmation keeps accepted IDs and origins");
                 AssertTrue(replay.LastRun.KernelState.Summary.PendingConfirmation == null, "cancelled pending is closed durably");
@@ -308,7 +312,7 @@ namespace RNAssistant.Harness
                 LoadSkillResponse("skills.skill.authoring"),
                 ModelProtocolWire.WriteAcceptedCall("Create the requested skill.", "Create skill",
                     new ConversationToolCall { Name = "skills.upsert", Arguments = new JObject {
-                        ["id"] = "common.replay_test", ["description"] = "Replay test", ["bodyMarkdown"] = "# Replay" } })
+                        ["id"] = "skills.user.replay", ["description"] = "Replay test", ["bodyMarkdown"] = "# Replay" } })
             });
         }
 
@@ -518,7 +522,7 @@ namespace RNAssistant.Harness
                 AssertTrue(failure != null, "confirmation store failure escapes without retry");
                 AssertEqual(afterDispatch ? 1 : 0, failure.UnpersistedSummary.ToolCounts.WriteOk,
                     "confirmation failure keeps possible effect explicitly unpersisted");
-                AssertEqual(afterDispatch, new SkillStore(paths).Load().Any(skill => skill.Id == "common.replay_test"),
+                AssertEqual(afterDispatch, new SkillStore(paths).Load().Any(skill => skill.Id == "skills.user.replay"),
                     "confirmed write executes exactly on the post-dispatch failure path");
 
                 var owned = recovery.ReloadAndReconcileInterruptedRun(pending.Host, pending.DocumentKey, pending.Id);
@@ -537,7 +541,7 @@ namespace RNAssistant.Harness
                 var recoveredRevision = recovered.Revision;
                 recovered = recovery.ReloadAndReconcileInterruptedRun(pending.Host, pending.DocumentKey, pending.Id);
                 AssertEqual(recoveredRevision, recovered.Revision, "confirmation recovery is idempotent");
-                AssertEqual(afterDispatch, new SkillStore(paths).Load().Any(skill => skill.Id == "common.replay_test"),
+                AssertEqual(afterDispatch, new SkillStore(paths).Load().Any(skill => skill.Id == "skills.user.replay"),
                     "canonical reload never replays the confirmed tool");
                 AssertKernelReplay(recovered);
             });
