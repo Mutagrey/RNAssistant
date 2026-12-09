@@ -53,6 +53,12 @@ namespace RNAssistant.Core.Tools
             if (tool == null) return null;
             var policy = EffectivePolicy(tool);
             var described = new ToolPolicySnapshot(policy.ToolId, policy.Revision, policy.Policy, _admissionRevision?.Invoke(call));
+            if (call.Name == ResourceMutationToolCatalog.Replace && tool.Handler is IReplacementSearchOwner owner)
+            {
+                try { described.HasMatchingSearch = owner.HasMatchingSearch(ParseArguments(call.ArgumentsJson)); }
+                catch (Exception error) when (error is JsonException || error is ArgumentException)
+                { /* Argument validation remains owned by normal dispatch. */ }
+            }
             if (tool.Handler is IToolContinuationOwner continuation)
             {
                 try { described.HasLiveContinuation = continuation.CanContinue(ParseArguments(call.ArgumentsJson).ToObject<Dictionary<string, object>>()); }

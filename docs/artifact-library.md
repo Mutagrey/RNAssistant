@@ -443,6 +443,10 @@ history; the user can inspect an older source without moving the working link.
 File source authority is tracked per member, so changing CSS does not stale an
 unchanged HTML file observation. Normal file writes publish only the affected
 member head; restore/import or an unscoped UI mutation may inspect all members.
+A file patch's journal terminal links the immutable input member to the
+same document, workspace and file key in its exact prepared member impact.
+It cannot use the aggregate head or a sibling file as changed-source proof.
+A verified no-op before dispatch has no new publication to link.
 
 Re-linking messages preserves existing exact runtime resource references, including
 HTML member reads and patch results. An archived or bounded activity body cannot

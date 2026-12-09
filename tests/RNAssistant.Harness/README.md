@@ -1267,6 +1267,10 @@ restore/redo, sequential model after-source and restart/run attribution.
 per-call receipts, no-op, binding sourceTarget/table and model-visible read → write.
 The selected-view checks also cover a foreign agent's unlinked new snapshot,
 recovery to the same publication and refusal of missing/nonempty unpublished views.
+For current HTML tool fixtures, read the working root and exact members from
+the executor's resource journal and refresh the view from that same owner.
+The legacy `ChatStore.DocumentArtifacts` cannot verify these publications.
+A working edit must not change the explicitly saved version list or old source bytes.
 Production Controller code is excluded from Harness; its source review is separate
 from the still-open Windows build/runtime evidence.
 `html editor:` and `html actions:` cover native stale guards, unknown publication,

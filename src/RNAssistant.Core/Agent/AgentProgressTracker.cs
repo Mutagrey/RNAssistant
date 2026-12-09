@@ -102,7 +102,8 @@ namespace RNAssistant.Core.Agent
             }
             Failure previous;
             if (!_failures.TryGetValue(key, out previous)) return true;
-            if (previous.Recovery?.RetryPolicy == ToolRetryPolicy.FreshContinuation && policy?.HasLiveContinuation == true)
+            if (previous.Recovery?.RetryPolicy == ToolRetryPolicy.FreshContinuation && policy?.HasLiveContinuation == true ||
+                previous.Recovery?.RetryPolicy == ToolRetryPolicy.MatchingSearch && policy?.HasMatchingSearch == true)
             {
                 _failures.Remove(key);
                 return true;

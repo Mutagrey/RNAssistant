@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
@@ -401,12 +402,20 @@ namespace RNAssistant.Harness
                 };
                 var tools = new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName));
                 tools.AddRange(executor.GetControllerTools());
+                var workspace = CreateHtmlToolWorkspace(executor, session);
+                var owner = HtmlFixtureOwner(executor);
+                var logical = HtmlWorkspaceIdentity.LogicalId(session.ActiveHtmlArtifactId);
+                Func<string, string> target = path => "HTML file: " + path + " in " + workspace;
+                Func<int> revisions = () => owner.SnapshotHistory(ConversationMetadata.From(session), logical).Count();
                 foreach (var source in new[] { new[] { "index.html", "one\ntwo\nthree\nfour" }, new[] { "app.js", "alpha\nconst beta = 1;\nalpha beta;" } })
-                    AssertTrue(executor.ExecuteManual(Command("core.write", "target", "HTML file: " + source[0], "content", source[1]),
-                        tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session).Success, "publish source through the document owner");
-
+                {
+                    var written = executor.ExecuteManual(Command("core.write", "target", target(source[0]), "content", source[1]),
+                        tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
+                    AssertTrue(written.Success, "publish source through the document owner: " + written.Message);
+                }
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
                 var gateway = new ResourceGatewayService(new IResourceProvider[] { new ChatArtifactResourceProvider(
-                    payloads: executor.Payloads, documentArtifacts: new ChatStore(FixturePaths.Value).DocumentArtifacts) });
+                    payloads: executor.Payloads, documentArtifacts: owner) });
                 var files = gateway.List(
                     session,
                     ChatArtifactResourceProvider.ProviderName,
@@ -429,26 +438,29 @@ namespace RNAssistant.Harness
                 AssertEqual("app.js", searchResult.Matches[0].Title, "HTML search identifies the exact source resource");
                 AssertContains(searchResult.Matches[0].Snippet, "beta", "HTML search returns a bounded snippet");
 
-                var patch = Command("core.patch", "targets", PatchTargets(PatchSection("HTML file: app.js", EditSet(
+                var patch = Command("core.patch", "targets", PatchTargets(PatchSection(target("app.js"), EditSet(
                     Edit("const beta = 1;", "const beta = 2;"), Edit("alpha beta;", "alpha beta;\nwindow.ready = true;")))));
-                var artifactCount = session.Artifacts.Count;
+                var artifactCount = revisions();
                 var patchResult = executor.ExecuteManual(patch, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
-                AssertTrue(patchResult.Success, "HTML structured patch succeeds");
+                AssertTrue(patchResult.Success, "HTML structured patch succeeds: " + patchResult.Message);
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
                 AssertContains(session.HtmlWorkspace.Files.Single(item => item.Path == "app.js").Content, "beta = 2", "HTML patch replaces exact source");
                 AssertContains(session.HtmlWorkspace.Files.Single(item => item.Path == "app.js").Content, "window.ready", "HTML patch inserts source");
-                AssertEqual(artifactCount + 1, session.Artifacts.Count, "HTML patch creates one artifact revision");
+                AssertEqual(artifactCount + 1, revisions(), "HTML patch creates one artifact revision");
 
-                var failedPatch = Command("core.patch", "targets", PatchTargets(PatchSection("HTML file: app.js", EditSet(Edit("alpha", "omega")))));
+                var failedPatch = Command("core.patch", "targets", PatchTargets(PatchSection(target("app.js"), EditSet(Edit("alpha", "omega")))));
                 var beforeFailure = session.HtmlWorkspace.Files.Single(item => item.Path == "app.js").Content;
-                artifactCount = session.Artifacts.Count;
+                artifactCount = revisions();
                 var failedResult = executor.ExecuteManual(failedPatch, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(!failedResult.Success, "ambiguous HTML patch fails");
                 AssertEqual("ambiguous_context", (string)JObject.Parse(failedResult.DataJson)["targets"][0]["diagnostic"]["code"], "ambiguous HTML patch has stable code");
-                AssertEqual(beforeFailure, session.HtmlWorkspace.Files.Single(item => item.Path == "app.js").Content, "failed HTML patch is atomic");
-                AssertEqual(artifactCount, session.Artifacts.Count, "failed HTML patch creates no revision");
+                var exact = executor.ResourceGateway.ResolveIntentTarget(session, target("app.js"), true).Reference;
+                AssertEqual(beforeFailure, executor.ResourceGateway.ReadWhole(session, exact, ResourceRepresentations.Source).Result.Text,
+                    "failed HTML patch is atomic at the document head");
+                AssertEqual(artifactCount, revisions(), "failed HTML patch creates no revision");
 
                 var strictCreate = new ToolInvocation { ToolId = "core.write" };
-                strictCreate.Arguments["target"] = "HTML file: index.html";
+                strictCreate.Arguments["target"] = target("index.html");
                 strictCreate.Arguments["content"] = "overwrite";
                 strictCreate.Arguments["mode"] = "createOnly";
                 var strictCreateResult = executor.ExecuteManual(strictCreate, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);

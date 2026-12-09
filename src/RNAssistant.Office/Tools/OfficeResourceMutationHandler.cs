@@ -39,7 +39,7 @@ namespace RNAssistant.Office.Tools
         }
     }
 
-    internal sealed class OfficeResourceMutationHandler : IPreparableToolHandler, IPlanSourceToolHandler
+    internal sealed class OfficeResourceMutationHandler : IPreparableToolHandler, IReplacementSearchOwner, IPlanSourceToolHandler
     {
         private readonly string _id;
         private readonly ResourceGatewayService _gateway;
@@ -56,6 +56,8 @@ namespace RNAssistant.Office.Tools
             VbaToolExecutor vba, HostRuntime host, HtmlWorkspaceToolService html, AuthoredFileService files,
             MarkdownDocumentService markdown, ResourceSearchObservation search, PromptSettingsService prompts = null, SkillAuthoringService skills = null)
         { _id = id; _gateway = gateway; _session = session; _vba = vba; _host = host; _html = html; _files = files; _markdown = markdown; _search = search; _prompts = prompts; _skills = skills; }
+
+        public bool HasMatchingSearch(JObject arguments) => _search.MatchesReplacement(arguments);
 
         public async Task<ToolPreparationResult> PrepareAsync(ToolHandlerContext context, CancellationToken token)
         {
@@ -76,6 +78,10 @@ namespace RNAssistant.Office.Tools
                         prepared.OwnerState = result.PreparedStateJson;
                         return new ToolPreparationResult(result.Result, JsonConvert.SerializeObject(prepared), patchTarget: result.PatchTarget);
                     }
+                    var requested = _id == ResourceMutationToolCatalog.Replace ? Count(context) : null;
+                    var searchPin = requested.HasValue ? _search.Require(target, Value(context.Arguments, "query"),
+                        Mode(context), Flag(context, "matchCase"), requested.Value,
+                        context.Execution.RunId + ":" + context.Execution.StepId) : null;
                     ResourceIntentTarget selected = null;
                     try { selected = ResolveTarget(target); }
                     catch (ResourceRequestException ex) when (_id == ResourceMutationToolCatalog.Write &&
@@ -90,7 +96,6 @@ namespace RNAssistant.Office.Tools
                     RequireHtmlTarget(selected);
                     var filePatch = _id == ResourceMutationToolCatalog.Patch && selected?.Descriptor.Kind == ChatArtifactKinds.File;
                     var source = selected == null || filePatch ? null : Read(selected.Reference, token);
-                    TextEditPlan replacementPlan = null;
                     prepared.Source = filePatch ? selected.Reference : source?.Resource.Reference;
                     prepared.SourceHash = source == null ? null : TextPatternEngine.Sha256(source.Text);
                     prepared.OwnerSourceHash = source == null ? null : VbaTextCanonicalizer.LiveCodeSha256(source.Text);
@@ -100,26 +105,21 @@ namespace RNAssistant.Office.Tools
                     {
                         if (_id == ResourceMutationToolCatalog.Replace)
                         {
+                            if (searchPin != null && (searchPin.Uri != prepared.Source.Uri || searchPin.Revision != prepared.Source.Revision))
+                                throw _search.SourceChanged();
                             if (source.SourceComplete == false)
                                 throw new InvalidDataException("The exact editable source is incomplete; narrow the target before replacing.");
-                            var requested = Count(context);
-                            if (requested.HasValue)
-                            {
-                                var pin = _search.Require(target, Value(context.Arguments, "query"), Mode(context), Flag(context, "matchCase"), requested.Value, context.Execution.RunId + ":" + context.Execution.StepId);
-                                if (pin.Uri != prepared.Source.Uri || pin.Revision != prepared.Source.Revision)
-                                    throw new ResourceRequestException("Source changed after search; repeat core.search.", "target_conflict", false);
-                            }
-                            replacementPlan = TextEditPlan.Replace(source.Text, Value(context.Arguments, "query"),
-                                Value(context.Arguments, "replacement"), Mode(context), Flag(context, "matchCase"), requested, token);
-                            prepared.ReplacementCount = replacementPlan.Edits.Count;
                         }
-                        else if (_id != ResourceMutationToolCatalog.Restore) RequireObservation(context, source, _id == ResourceMutationToolCatalog.Write);
+                        else if (_id != ResourceMutationToolCatalog.Restore && _id != ResourceMutationToolCatalog.Patch)
+                            RequireObservation(context, source, _id == ResourceMutationToolCatalog.Write);
                     }
+                    var editPlan = source == null ? null : BuildEditPlan(prepared.Source, context, source.Text, requested, token);
+                    if (_id == ResourceMutationToolCatalog.Replace) prepared.ReplacementCount = editPlan.Edits.Count;
                     Route(prepared, selected, context.Arguments);
                     if (_id == ResourceMutationToolCatalog.Copy || _id == ResourceMutationToolCatalog.Move)
                         RequireAbsent(Value(context.Arguments, "destination"));
                     var owner = Owner(prepared);
-                    var args = Arguments(prepared, context, source?.Text, token);
+                    var args = Arguments(prepared, context, source?.Text, editPlan);
                     if (selected?.Descriptor.Kind == ChatHtmlResourceCatalog.FileKind)
                         prepared.HtmlSourceHead = _html.PrepareSourceMutation(_session, selected, source.Text, _id == ResourceMutationToolCatalog.Delete ? source.Text : Value(args, "content"));
                     var preparable = owner as IPreparableToolHandler;
@@ -147,15 +147,15 @@ namespace RNAssistant.Office.Tools
                             prepared.SourceHash = filePlan.SourceHash;
                         }
                     }
-                    var replacementPreview = replacementPlan == null ? null :
-                        JsonConvert.SerializeObject(PatchBatchResult.PreparedReplacement(prepared.Target, replacementPlan.Edits));
+                    var replacementPreview = prepared.ReplacementCount.HasValue
+                        ? JsonConvert.SerializeObject(PatchBatchResult.PreparedReplacement(prepared.Target, editPlan.Edits)) : null;
                     return new ToolPreparationResult(Result.Ok(prepared.ReplacementCount.HasValue
                         ? "Prepared " + prepared.ReplacementCount.Value + " exact replacements for confirmation."
                         : "Resource operation prepared.", replacementPreview), JsonConvert.SerializeObject(prepared),
                         patchTarget: filePlan ?? (_id == ResourceMutationToolCatalog.Patch ? new PatchTargetPlan {
                             Source = prepared.Source, SourceHash = prepared.SourceHash, SourceGuard = prepared.HtmlSourceHead,
                             EffectIdentity = PatchEffectIdentity(selected, prepared.Source),
-                            Preview = PatchPreview.From(SourcePatch(source.Text, prepared.Source, context, token).Edits) } : null));
+                            Preview = PatchPreview.From(editPlan.Edits) } : null));
                 }
             }
             catch (Exception ex) when (ex is ResourceRequestException || ex is InvalidDataException || ex is TextPatternException)
@@ -180,32 +180,24 @@ namespace RNAssistant.Office.Tools
                         return await PlanOwner().ExecuteAsync(new ToolHandlerContext(context.Execution, context.Arguments,
                             prepared.OwnerState, context.MarkDispatchPossible, result => context.Complete(result)), token).ConfigureAwait(false);
                     ResourceReadResult source = null;
+                    ResourceIntentTarget selected = null;
                     if (prepared.Source != null)
                     {
-                        var selected = ResolveTarget(prepared.Target);
+                        selected = ResolveTarget(prepared.Target);
                         RequireHtmlTarget(selected);
                         if (prepared.Operation == AuthoredFileToolCatalog.PatchToolId)
                         {
                             if (selected.Reference.Uri != prepared.Source.Uri || selected.Reference.Revision != prepared.Source.Revision)
                                 throw new ResourceRequestException("Resource changed after preparation; read it again.", "target_conflict", false);
                             return await Owner(prepared).ExecuteAsync(OwnerContext(context, prepared,
-                                Arguments(prepared, context, null, token)), token).ConfigureAwait(false);
+                                Arguments(prepared, context, null, null)), token).ConfigureAwait(false);
                         }
                         source = Read(selected.Reference, token);
                         if (TextPatternEngine.Sha256(source.Text) != prepared.SourceHash)
                             throw new ResourceRequestException("Resource changed after preparation; read it again.", "target_conflict", false);
-                        if (selected?.Descriptor.Kind == ChatHtmlResourceCatalog.FileKind)
-                        {
-                            // Sibling edits advance the aggregate snapshot, but not this member's head.
-                            // Pin the existing member authority, including ABA/republication generation.
-                            var current = _html.PrepareSourceMutation(_session, selected, source.Text,
-                                _id == ResourceMutationToolCatalog.Delete ? source.Text : Value(Arguments(prepared, context, source.Text, token), "content"));
-                            if (prepared.HtmlSourceHead == null || !current.SameAuthority(prepared.HtmlSourceHead) ||
-                                current.AuthorityGeneration != prepared.HtmlSourceHead.AuthorityGeneration)
-                                throw new ResourceRequestException("HTML file changed after preparation; read this target again.", "target_conflict", false);
-                        }
-                        else if (prepared.HtmlSourceHead != null || source.Resource.Reference.Uri != prepared.Source.Uri ||
-                            source.Resource.Reference.Revision != prepared.Source.Revision)
+                        if (selected.Descriptor.Kind != ChatHtmlResourceCatalog.FileKind &&
+                            (prepared.HtmlSourceHead != null || source.Resource.Reference.Uri != prepared.Source.Uri ||
+                                source.Resource.Reference.Revision != prepared.Source.Revision))
                             throw new ResourceRequestException("Resource changed after preparation; read it again.", "target_conflict", false);
                     }
                     else
@@ -214,17 +206,33 @@ namespace RNAssistant.Office.Tools
                     }
                     if (_id == ResourceMutationToolCatalog.Copy || _id == ResourceMutationToolCatalog.Move)
                         RequireAbsent(Value(context.Arguments, "destination"));
+                    if (_id == ResourceMutationToolCatalog.Replace && !prepared.ReplacementCount.HasValue)
+                        throw new InvalidDataException("Replacement has no prepared match count.");
+                    var plan = BuildEditPlan(prepared.Source, context, source?.Text, prepared.ReplacementCount, token);
+                    var args = Arguments(prepared, context, source?.Text, plan);
+                    if (selected?.Descriptor.Kind == ChatHtmlResourceCatalog.FileKind)
+                    {
+                        // Sibling edits advance the aggregate snapshot, but not this member's head.
+                        // Pin the existing member authority, including ABA/republication generation.
+                        var current = _html.PrepareSourceMutation(_session, selected, source.Text,
+                            _id == ResourceMutationToolCatalog.Delete ? source.Text : Value(args, "content"));
+                        if (prepared.HtmlSourceHead == null || !current.SameAuthority(prepared.HtmlSourceHead) ||
+                            current.AuthorityGeneration != prepared.HtmlSourceHead.AuthorityGeneration)
+                            throw new ResourceRequestException("HTML file changed after preparation; read this target again.", "target_conflict", false);
+                    }
                     if (_id == ResourceMutationToolCatalog.Patch && prepared.Operation != ExcelPowerQuerySourceToolHandler.Operation &&
-                        SourcePatch(source.Text, prepared.Source, context, token).Text == source.Text)
+                        plan.Text == source.Text)
                         return new ToolHandlerResult(Result.Ok("Source already matches the prepared patch."), ToolEffectEvidence.VerifiedNoChange);
-                    return await Owner(prepared).ExecuteAsync(OwnerContext(context, prepared,
-                        Arguments(prepared, context, source?.Text, token)), token).ConfigureAwait(false);
+                    return await Owner(prepared).ExecuteAsync(OwnerContext(context, prepared, args), token).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is ResourceRequestException || ex is InvalidDataException || ex is TextPatternException)
             {
-                var recovery = context.MayHaveDispatched ? null : Recovery(context, ex);
-                return new ToolHandlerResult(context.MayHaveDispatched ? Result.Unknown(ex.Message) : Error(ex),
+                var failure = !context.MayHaveDispatched && ex is ResourceRequestException conflict &&
+                    conflict.ErrorCode == "target_conflict" && _id == ResourceMutationToolCatalog.Replace && Count(context).HasValue
+                    ? _search.SourceChanged() : ex;
+                var recovery = context.MayHaveDispatched ? null : Recovery(context, failure);
+                return new ToolHandlerResult(context.MayHaveDispatched ? Result.Unknown(ex.Message) : Error(failure),
                     context.MayHaveDispatched ? ToolEffectEvidence.Unknown : ToolEffectEvidence.None,
                     recovery: recovery, resourceEvidence: RefreshSource(recovery, token));
             }
@@ -293,8 +301,7 @@ namespace RNAssistant.Office.Tools
         {
             var accepted = _session.Messages.FirstOrDefault(m => m.AcceptedCallOrigin != null && m.ToolCallId == context.Execution.Call.Id);
             if (accepted == null) return; // Manual editor has its explicit owner guard.
-            var delivered = accepted.ResourceEvidence ?? new List<ResourceEvidence>();
-            var evidence = delivered.Where(e => (e.Resource.Uri == source.Resource.Reference.Uri && e.Resource.Revision == source.Resource.Reference.Revision) || CurrentHtmlEvidence(e, source.Resource.Reference, source.Text)).ToArray();
+            var evidence = CurrentEvidence(accepted.ResourceEvidence, source.Resource.Reference, source.Text);
             if (complete)
             {
                 if (evidence.Any(e => e.Complete && e.Coverage.Kind == ResourceCoverageKinds.Whole)) return;
@@ -303,17 +310,15 @@ namespace RNAssistant.Office.Tools
                     if (e.Coverage.Start <= covered && e.Coverage.End.HasValue) covered = Math.Max(covered, e.Coverage.End.Value);
                 if (covered == source.Text.Length && evidence.Any(e => e.Complete && e.Coverage.End == covered)) return;
             }
-            else if (_id == ResourceMutationToolCatalog.Patch)
-            {
-                bool staleExcerpt;
-                var excerpts = CurrentVbaExcerptRanges(accepted, source.Text, source.Resource.Reference, out staleExcerpt);
-                if (evidence.Length > 0 || excerpts.Count > 0)
-                { SourcePatch(source.Text, source.Resource.Reference, context); return; }
-                if (staleExcerpt || delivered.Any(e => e.Resource.Uri == source.Resource.Reference.Uri))
-                    throw new ResourceRequestException("Source changed after the delivered read; read the relevant current lines before patching.", "source_changed", false);
-            }
             else if (evidence.Length > 0) return;
             throw new ResourceRequestException(complete ? "core.write requires complete current source in model context; read it first." : "Read the current source before changing it.", "source_observation_required", false);
+        }
+
+        private ResourceEvidence[] CurrentEvidence(IEnumerable<ResourceEvidence> delivered, ResourceRef current, string source)
+        {
+            return (delivered ?? Enumerable.Empty<ResourceEvidence>()).Where(e =>
+                (e.Resource.Uri == current.Uri && e.Resource.Revision == current.Revision) ||
+                CurrentHtmlEvidence(e, current, source)).ToArray();
         }
 
         private bool CurrentHtmlEvidence(ResourceEvidence evidence, ResourceRef current, string source)
@@ -531,7 +536,18 @@ namespace RNAssistant.Office.Tools
                 string.Equals(value, "MSForm", StringComparison.OrdinalIgnoreCase);
         }
 
-        private IDictionary<string, object> Arguments(ResourceMutationPrepared prepared, ToolHandlerContext context, string before, CancellationToken token)
+        // Preview, candidate and owner arguments reuse this plan within a phase.
+        // On confirmation, rebuild from the guarded live source instead of storing a second plan.
+        private TextEditPlan BuildEditPlan(ResourceRef reference, ToolHandlerContext context, string source, int? count, CancellationToken token)
+        {
+            if (_id == ResourceMutationToolCatalog.Patch)
+                return SourcePatch(source, reference, context, token);
+            if (_id != ResourceMutationToolCatalog.Replace) return null;
+            return TextEditPlan.Replace(source, Value(context.Arguments, "query"), Value(context.Arguments, "replacement"),
+                Mode(context), Flag(context, "matchCase"), count, token);
+        }
+
+        private IDictionary<string, object> Arguments(ResourceMutationPrepared prepared, ToolHandlerContext context, string before, TextEditPlan plan)
         {
             var args = new Dictionary<string, object>(prepared.RoutingArguments);
             if (prepared.Operation == AuthoredFileToolCatalog.PatchToolId)
@@ -540,14 +556,8 @@ namespace RNAssistant.Office.Tools
                 return args;
             }
             string content = null;
-            TextEditPlan plan = null;
             if (_id == ResourceMutationToolCatalog.Write) content = Value(context.Arguments, "content");
             else if (_id == ResourceMutationToolCatalog.Copy && prepared.Operation == VbaToolCatalog.WriteModule) content = before;
-            else if (_id == ResourceMutationToolCatalog.Patch)
-                plan = SourcePatch(before, prepared.Source, context, token);
-            else if (_id == ResourceMutationToolCatalog.Replace)
-                plan = TextEditPlan.Replace(before, Value(context.Arguments, "query"), Value(context.Arguments, "replacement"), Mode(context), Flag(context, "matchCase"),
-                    Count(context) ?? prepared.ReplacementCount ?? throw new InvalidDataException("Replacement has no prepared match count."), token);
             if (plan != null) { content = plan.Text; if (!PromptToolCatalog.Owns(prepared.Operation) && !SkillAuthoringCatalog.Owns(prepared.Operation)) args["resolvedTextEdits"] = plan.Edits; }
             if (content != null)
             {
@@ -558,8 +568,7 @@ namespace RNAssistant.Office.Tools
             }
             return args;
         }
-        private TextEditPlan SourcePatch(string source, ResourceRef reference, ToolHandlerContext context,
-            CancellationToken token = default(CancellationToken))
+        private TextEditPlan SourcePatch(string source, ResourceRef reference, ToolHandlerContext context, CancellationToken token)
         {
             ResourceAddress address;
             var vba = reference != null && ResourceUri.TryParse(reference.Uri, out address) && address.Provider == "vba";
@@ -567,10 +576,18 @@ namespace RNAssistant.Office.Tools
             var accepted = _session.Messages.FirstOrDefault(m => m.AcceptedCallOrigin != null && m.ToolCallId == context.Execution.Call.Id);
             if (accepted != null)
             {
-                var ranges = TextPatch.Coverage((accepted.ResourceEvidence ?? new List<ResourceEvidence>()).Where(e =>
-                    (e.Resource.Uri == reference.Uri && e.Resource.Revision == reference.Revision) || CurrentHtmlEvidence(e, reference, source)));
-                bool staleExcerpt;
-                if (ranges != null && vba) ranges = ranges.Concat(CurrentVbaExcerptRanges(accepted, source, reference, out staleExcerpt)).ToArray();
+                var delivered = accepted.ResourceEvidence ?? new List<ResourceEvidence>();
+                var current = CurrentEvidence(delivered, reference, source);
+                var ranges = TextPatch.Coverage(current);
+                var staleExcerpt = false;
+                if (ranges != null && vba)
+                    ranges = ranges.Concat(CurrentVbaExcerptRanges(accepted, source, reference, out staleExcerpt)).ToArray();
+                if (current.Length == 0 && ranges.Count == 0)
+                {
+                    if (staleExcerpt || delivered.Any(e => e.Resource.Uri == reference.Uri))
+                        throw new ResourceRequestException("Source changed after the delivered read; read the relevant current lines before patching.", "source_changed", false);
+                    throw new ResourceRequestException("Read the current source before changing it.", "source_observation_required", false);
+                }
                 patch = patch.WithCoverage(ranges);
             }
             return TextEditPlan.Patch(source, patch, token,
@@ -600,7 +617,9 @@ namespace RNAssistant.Office.Tools
         private ToolRecoveryContract Recovery(ToolHandlerContext context, Exception error)
         {
             var code = (error as ResourceRequestException)?.ErrorCode;
-            if (code == "source_observation_required" || code == "observation_required" || code == "target_conflict" || code == "source_changed" || code == "replacement_search_required")
+            if (code == ResourceSearchObservation.RequiredCode)
+                return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.MatchingSearch);
+            if (code == "source_observation_required" || code == "observation_required" || code == "target_conflict" || code == "source_changed")
             {
                 try
                 {

@@ -10,6 +10,7 @@ namespace RNAssistant.Core.Tools
     public sealed class ToolPolicySnapshot
     {
         [JsonIgnore] internal bool HasLiveContinuation { get; set; }
+        [JsonIgnore] internal bool HasMatchingSearch { get; set; }
         public string ToolId { get; private set; }
         public string Revision { get; private set; }
         public bool MayHaveSideEffects { get; private set; }

@@ -2278,7 +2278,7 @@ namespace RNAssistant.Runtime
             public ResourceRef RestoreSource { get; set; }
         }
 
-        internal sealed class FileHandler : IPlanSourceToolHandler, IPreparableToolHandler
+        internal sealed class FileHandler : IPlanSourceToolHandler, IPreparableToolHandler, IReplacementSearchOwner
         {
             private readonly WorkspaceFileService _files;
             private readonly WorkspaceDescriptor _workspace;
@@ -2289,24 +2289,36 @@ namespace RNAssistant.Runtime
             private readonly IToolHandler _office;
             private readonly PlanResourceToolHandler _plan;
             private readonly Func<ToolExecutionContext, ResourceMutationOrigin> _mutationOrigin;
-            private bool IsOffice(ToolHandlerContext context) { return Value(context, "target").Contains(": "); }
+            private static bool IsOffice(string target) => target.Contains(": ");
             public FileHandler(WorkspaceFileService files, WorkspaceDescriptor workspace,
                 string operation, ChatBlobStore payloads,
                 ResourceSearchObservation search, IToolHandler office = null, IReadOnlyDictionary<string, ResourceEvidence> delivered = null, PlanResourceToolHandler plan = null,
                 Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin = null)
             { _mutationOrigin = mutationOrigin; _plan = plan; _office = (office as ResourcePatchBatchHandler)?.TargetHandler ?? office; _files = files; _workspace = workspace; _delivered = delivered ?? throw new ArgumentNullException(nameof(delivered)); _operation = operation; _payloads = payloads; _search = search; }
 
+            public bool HasMatchingSearch(JObject arguments)
+            {
+                if (arguments["target"]?.Type != JTokenType.String) return false;
+                if (IsOffice((string)arguments["target"]))
+                    return _office is IReplacementSearchOwner owner && owner.HasMatchingSearch(arguments);
+                return _search.MatchesReplacement(arguments);
+            }
+
             public Task<ToolPreparationResult> PrepareAsync(ToolHandlerContext context, CancellationToken token)
             {
                 if (PlanSourceDocument.IsTarget(Value(context, "target")) && _plan != null) return _plan.PrepareAsync(context, token);
-                if (_mutationOrigin != null && IsOffice(context))
+                if (_mutationOrigin != null && IsOffice(Value(context, "target")))
                     return Task.FromResult(new ToolPreparationResult(ToolResult.Error("Journal mutation owner is not connected for this target.")));
                 if (_workspace.ReadOnly) return Task.FromResult(new ToolPreparationResult(ToolResult.Error("This workspace is read-only; only Plan source edits are available.")));
-                if (IsOffice(context) && _office is IPreparableToolHandler preparable) return preparable.PrepareAsync(context, token);
+                if (IsOffice(Value(context, "target")) && _office is IPreparableToolHandler preparable) return preparable.PrepareAsync(context, token);
                 try
                 {
                     token.ThrowIfCancellationRequested();
                     var path = Value(context, "target");
+                    var requested = _operation == ResourceMutationToolCatalog.Replace ? Count(context) : null;
+                    var searchPin = requested.HasValue ? _search.Require(path, Value(context, "query"),
+                        Mode(context), Flag(context, "matchCase"), requested.Value,
+                        context.Execution.RunId + ":" + context.Execution.StepId) : null;
                     ResourceEvidence source = null;
                     if (_operation == ResourceMutationToolCatalog.Restore && context.Arguments.TryGetValue("version", out var version) && version != null)
                         throw new WorkspaceFileException("unsupported_version", "Workspace restore selects the latest managed deletion.");
@@ -2319,13 +2331,8 @@ namespace RNAssistant.Runtime
                         {
                             if (_operation == ResourceMutationToolCatalog.Replace)
                             {
-                                var requested = Count(context);
-                                if (requested.HasValue)
-                                {
-                                    var exact = _search.Require(path, Value(context, "query"), Mode(context), Flag(context, "matchCase"), requested.Value, context.Execution.RunId + ":" + context.Execution.StepId);
-                                    if (exact.Uri != current.Reference.Uri || exact.Revision != current.Reference.Revision)
-                                        throw new WorkspaceFileException("target_conflict", "Source changed after search.");
-                                }
+                                if (searchPin != null && (searchPin.Uri != current.Reference.Uri || searchPin.Revision != current.Reference.Revision))
+                                    throw _search.SourceChanged();
                                 source = current.Evidence;
                             }
                             else
@@ -2350,7 +2357,7 @@ namespace RNAssistant.Runtime
                     if (_operation == ResourceMutationToolCatalog.Replace)
                     {
                         replacementPlan = _files.PlanReplacement(_workspace, path, source.Resource,
-                            Value(context, "query"), Value(context, "replacement"), Mode(context), Flag(context, "matchCase"), Count(context), token);
+                            Value(context, "query"), Value(context, "replacement"), Mode(context), Flag(context, "matchCase"), requested, token);
                         replacementCount = replacementPlan.Edits.Count;
                     }
                     var confirmationData = replacementPlan == null ? null :
@@ -2366,8 +2373,9 @@ namespace RNAssistant.Runtime
                 }
                 catch (Exception error) when (error is IOException || error is ResourceRequestException || error is TextPatternException)
                 {
-                    var recovery = Recovery(context, error);
-                    return Task.FromResult(new ToolPreparationResult(Failure(error), recovery: recovery, patchDiagnostic: PatchDiagnostic.From(error),
+                    var failure = PreparationFailure(context, error);
+                    var recovery = Recovery(context, failure);
+                    return Task.FromResult(new ToolPreparationResult(Failure(failure), recovery: recovery, patchDiagnostic: PatchDiagnostic.From(failure),
                         resourceEvidence: RefreshSource(recovery, token)));
                 }
             }
@@ -2386,7 +2394,7 @@ namespace RNAssistant.Runtime
             {
                 if (PlanSourceDocument.IsTarget(Value(context, "target")) && _plan != null) return _plan.ExecuteAsync(context, token);
                 if (_workspace.ReadOnly) return Task.FromResult(new ToolHandlerResult(ToolResult.Error("This workspace is read-only."), ToolEffectEvidence.None));
-                if (IsOffice(context) && _office != null) return _office.ExecuteAsync(context, token);
+                if (IsOffice(Value(context, "target")) && _office != null) return _office.ExecuteAsync(context, token);
                 try
                 {
                     token.ThrowIfCancellationRequested();
@@ -2434,8 +2442,9 @@ namespace RNAssistant.Runtime
                 catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ResourceRequestException || error is TextPatternException)
                 {
                     var unknown = context.MayHaveDispatched || error is WorkspaceFileException file && file.Code == "effect_unknown";
-                    var recovery = unknown ? null : Recovery(context, error);
-                    return Return(unknown ? ToolResult.Unknown(error.Message) : Failure(error), unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.None,
+                    var failure = unknown ? error : PreparationFailure(context, error);
+                    var recovery = unknown ? null : Recovery(context, failure);
+                    return Return(unknown ? ToolResult.Unknown(error.Message) : Failure(failure), unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.None,
                         RefreshSource(recovery, token).FirstOrDefault(), recovery: recovery);
                 }
             }
@@ -2445,11 +2454,20 @@ namespace RNAssistant.Runtime
             private static bool Flag(ToolHandlerContext context, string name) { object value; return context.Arguments.TryGetValue(name, out value) && value != null && Convert.ToBoolean(value); }
             private static int? Count(ToolHandlerContext context)
             { object value; return context.Arguments.TryGetValue("expectedMatches", out value) && value != null ? (int?)Convert.ToInt32(value) : null; }
+            private Exception PreparationFailure(ToolHandlerContext context, Exception error)
+            {
+                if (error is WorkspaceFileException conflict && conflict.Code == "target_conflict" &&
+                    _operation == ResourceMutationToolCatalog.Replace && Count(context).HasValue)
+                    return _search.SourceChanged();
+                return error;
+            }
             private ToolRecoveryContract Recovery(ToolHandlerContext context, Exception error)
             {
                 var code = error is WorkspaceFileException file ? file.Code : error is ResourceRequestException resource ? resource.ErrorCode :
                     error is TextPatternException pattern ? pattern.ErrorCode : null;
-                if (code == "source_observation_required" || code == "observation_required" || code == "target_conflict" || code == "replacement_search_required")
+                if (code == ResourceSearchObservation.RequiredCode)
+                    return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.MatchingSearch);
+                if (code == "source_observation_required" || code == "observation_required" || code == "target_conflict")
                 {
                     try
                     {

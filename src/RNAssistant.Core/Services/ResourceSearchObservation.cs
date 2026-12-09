@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
 
 namespace RNAssistant.Core.Services
@@ -8,6 +9,7 @@ namespace RNAssistant.Core.Services
     // It authorizes only the identical replacement query, never a whole-source overwrite.
     public sealed class ResourceSearchObservation
     {
+        public const string RequiredCode = "replacement_search_required";
         private string _target, _query, _mode, _step;
         private bool _matchCase;
         private int _count;
@@ -26,16 +28,49 @@ namespace RNAssistant.Core.Services
         }
         public ResourceRef Require(string target, string query, string mode, bool matchCase, int count, string step = null)
         {
-            string mismatch = _reference == null ? _unavailable :
+            var mismatch = Mismatch(target, query, mode, matchCase);
+            if (mismatch != null) throw SearchRequired(mismatch);
+            if (_count != count)
+                throw new ResourceRequestException("expectedMatches differs from the last completed search totalMatches=" +
+                    _count + ". Check the count before requesting replacement.", RequiredCode, false);
+            if (_step != null && _step == step)
+                throw new ResourceRequestException("Wait for this search result and request replacement in the next model response.",
+                    RequiredCode, false);
+            return _reference.Copy();
+        }
+
+        // This only reopens a rejected call. Require still checks the step and
+        // the mutation owner checks the pinned source before preparing a write.
+        public bool MatchesReplacement(JObject arguments)
+        {
+            return _reference != null && JToken.DeepEquals(arguments["expectedMatches"], new JValue(_count)) &&
+                arguments["target"]?.Type == JTokenType.String && arguments["query"]?.Type == JTokenType.String &&
+                (arguments["mode"] == null || arguments["mode"].Type == JTokenType.String) &&
+                (arguments["matchCase"] == null || arguments["matchCase"].Type == JTokenType.Boolean) &&
+                Mismatch((string)arguments["target"], (string)arguments["query"], (string)arguments["mode"],
+                    (bool?)arguments["matchCase"] ?? false) == null;
+        }
+
+        public ResourceRequestException SourceChanged()
+        {
+            _reference = null;
+            _unavailable = "Source changed after search.";
+            return SearchRequired(_unavailable);
+        }
+
+        private static ResourceRequestException SearchRequired(string reason)
+        {
+            return new ResourceRequestException(reason + " Complete core.search on this target with identical query/mode/matchCase, then use its exact totalMatches in the next response.",
+                RequiredCode, false);
+        }
+
+        private string Mismatch(string target, string query, string mode, bool matchCase)
+        {
+            return _reference == null ? _unavailable :
                 _target != target ? "target differs from the last completed search." :
                 _query != query ? "query differs from the last completed search." :
                 _mode != (mode ?? "literal") ? "mode differs from the last completed search (" + _mode + ")." :
-                _matchCase != matchCase ? "matchCase differs from the last completed search (" + _matchCase.ToString().ToLowerInvariant() + ")." :
-                _count != count ? "expectedMatches differs from the last completed search totalMatches=" + _count + "." :
-                _step != null && _step == step ? "Search and replacement are in the same model response; wait for the search result first." : null;
-            if (mismatch != null)
-                throw new ResourceRequestException(mismatch + " Complete core.search on this target with identical query/mode/matchCase, then use its exact totalMatches in the next response.", "replacement_search_required", false);
-            return _reference.Copy();
+                _matchCase != matchCase ? "matchCase differs from the last completed search (" + _matchCase.ToString().ToLowerInvariant() + ")." : null;
         }
     }
 }

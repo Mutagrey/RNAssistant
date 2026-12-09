@@ -25,7 +25,8 @@ namespace RNAssistant.Core.Tools
         RefreshRequired,
         RetryLater,
         ChangeRequired,
-        FreshContinuation
+        FreshContinuation,
+        MatchingSearch
     }
 
     [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
@@ -34,6 +35,11 @@ namespace RNAssistant.Core.Tools
         None,
         Whole,
         RelevantLines
+    }
+
+    public interface IReplacementSearchOwner
+    {
+        bool HasMatchingSearch(Newtonsoft.Json.Linq.JObject arguments);
     }
 
     public interface IToolContinuationOwner

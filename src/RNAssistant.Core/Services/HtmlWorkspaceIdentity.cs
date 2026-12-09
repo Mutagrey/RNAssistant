@@ -27,11 +27,14 @@ namespace RNAssistant.Core.Services
         }
 
         public static ResourceIdentity MemberIdentity(ChatSession session, string logicalId, string memberKey)
+        { return MemberIdentity(session?.DocumentAuthorityId, logicalId, memberKey); }
+
+        internal static ResourceIdentity MemberIdentity(string documentAuthorityId, string logicalId, string memberKey)
         {
             if (string.IsNullOrWhiteSpace(memberKey) || memberKey.Length != 64)
                 throw new InvalidOperationException("An exact HTML member identity is required.");
-            Identity(session, logicalId);
-            return new ResourceIdentity(ResourceUri.Create("state", "document", session.DocumentAuthorityId,
+            Identity(documentAuthorityId, logicalId);
+            return new ResourceIdentity(ResourceUri.Create("state", "document", documentAuthorityId,
                 logicalId, "member", memberKey));
         }
 

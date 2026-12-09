@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
@@ -70,6 +71,7 @@ namespace RNAssistant.Harness
 
         private static void NativeToolsPatchPublicationFailure()
         {
+            foreach (var mixed in new[] { false, true })
             foreach (var failAfter in new[] { "resource.revision", "resource.authority" }) WithNativeToolFixture(fixture => {
                 fixture.Adapter.SetVbaModule("UncertainPatch", "Sub Main()\nDebug.Print \"before\"\nEnd Sub", "StdModule");
                 var injected = false;
@@ -87,15 +89,28 @@ namespace RNAssistant.Harness
                     };
                 };
                 var target = "VBA module: UncertainPatch";
-                var result = RunNativeToolScript(fixture, new[] {
-                    NativeCall("core.read", new JObject { ["target"] = target }),
-                    NativeCall(ResourceMutationToolCatalog.Patch, PatchArguments(target, EditSet(Edit("before", "after"))))
-                }, () => NativeUnverifiedFinish(fixture, ResourceMutationToolCatalog.Patch, false));
+                var patch = PatchArguments(target, EditSet(Edit("before", "after")));
+                var calls = new List<string>();
+                if (mixed)
+                {
+                    fixture.Adapter.SetVbaModule("Already", "Sub Main()\nEnd Sub", "StdModule");
+                    const string unchanged = "VBA module: Already";
+                    calls.Add(NativeCall("core.read", new JObject { ["target"] = unchanged }));
+                    ((JArray)patch["targets"]).AddFirst(JObject.FromObject(PatchSection(unchanged, EditSet(Edit("Main", "Main")))));
+                }
+                calls.Add(NativeCall("core.read", new JObject { ["target"] = target }));
+                calls.Add(NativeCall(ResourceMutationToolCatalog.Patch, patch));
+                var result = RunNativeToolScript(fixture, calls, () => NativeUnverifiedFinish(fixture, ResourceMutationToolCatalog.Patch, false));
                 AssertTrue(injected, "fault occurs after the requested canonical publication boundary");
                 AssertEqual(1, fixture.Adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "uncertain patch is dispatched only once");
                 AssertContains(fixture.Adapter.GetVbaModuleCode("UncertainPatch"), "after", "the fault follows a real source change");
                 var terminal = NativeTerminal(fixture, ResourceMutationToolCatalog.Patch);
                 AssertEqual(ToolExecutionOutcome.Unknown, terminal.ExecutionProgress.Outcome, "publication acknowledgement loss retains honest Unknown");
+                if (mixed)
+                {
+                    AssertEqual(ResourceTargetStatus.Unchanged, terminal.ResourceEffect.Targets[0].Status, "the earlier no-op remains verified");
+                    AssertEqual(ResourceTargetStatus.Unknown, terminal.ResourceEffect.Targets[1].Status, "lost acknowledgement stays on the written target");
+                }
                 AssertEqual(0, result.RunViewState.VerifiedWrites, "the retained report cannot become verified success");
                 AssertTrue(!terminal.ExecutionProgress.OpaqueActionCompleted, "a failed managed publication is not a normal opaque return");
                 AssertEqual(failAfter == "resource.authority", terminal.AuthorityCommitId != null,

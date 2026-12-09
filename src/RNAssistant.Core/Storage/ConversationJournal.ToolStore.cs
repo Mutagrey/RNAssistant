@@ -66,16 +66,13 @@ namespace RNAssistant.Core.Storage
                         : new[] { resources.CallOutcome(origin) }.Where(item => item != null).ToArray();
                 }
                 var effect = execution.ResourceEffect;
-                if (!MatchesResourceOutcomes(context.Call.Name, effect, outcomes) && outcomes.Count == 1 && IsUnconfirmedPatch(context, execution))
-                {
-                    // An owner can lose its publication acknowledgement after a
-                    // write. Keep the handler's Unknown report, but retain only
-                    // canonical effect proof (if it exists), never its synthetic
-                    // diagnostic impact as a successful owner receipt.
-                    effect = outcomes[0].Effect;
-                }
+                var verifiedNoWrite = !execution.MayHaveDispatched &&
+                    execution.Evidence.Effect == ToolEffectEvidence.VerifiedNoChange;
+                if (context.Call.Name == ResourceMutationToolCatalog.Patch && execution.Outcome == ToolExecutionOutcome.Unknown &&
+                    execution.MayHaveDispatched && effect?.Targets != null && outcomes.Count > 0)
+                    effect = LinkUnconfirmedPatch(effect, outcomes);
                 if (execution.AuthorityCommitId != null && !outcomes.Any(item => item.CommitId == execution.AuthorityCommitId) ||
-                    effect != null && !MatchesResourceOutcomes(context.Call.Name, effect, outcomes))
+                    effect != null && !MatchesResourceOutcomes(context.Call.Name, effect, outcomes, verifiedNoWrite))
                     throw new InvalidDataException("Execution refers to a foreign or unavailable resource outcome.");
                 var authorityCommitId = execution.AuthorityCommitId ?? (outcomes.Count == 1 ? outcomes[0].CommitId : null);
                 var materialized = new ToolResultMaterialization(ToolResultPersistence.Terminal(execution),
@@ -95,67 +92,57 @@ namespace RNAssistant.Core.Storage
         { return value == null ? null : TextPatternEngine.Sha256(value); }
 
         private static bool MatchesResourceOutcomes(string tool, ResourceEffect effect,
-            IReadOnlyList<ResourceJournalReceipt> receipts)
+            IReadOnlyList<ResourceJournalReceipt> receipts, bool verifiedNoWrite = false)
         {
-            if (receipts.Count == 1) return MatchesResourceOutcome(tool, effect, receipts[0]);
-            if (receipts.Count == 0)
-            {
-                if (tool != ResourceMutationToolCatalog.Patch || effect?.Operation != tool || effect.Targets == null) return false;
-                if (effect.Outcome == ResourceEffectOutcome.UnknownAfterDispatch)
-                    return effect.Targets.All(item => item.Status == ResourceTargetStatus.Unknown && item.WriteStarted && item.After == null);
-                return effect.Outcome == ResourceEffectOutcome.FailedNoEffect &&
-                    effect.Targets.All(item => !item.WriteStarted && (item.Status == ResourceTargetStatus.Rejected || item.Status == ResourceTargetStatus.NotStarted));
-            }
-            if (tool != ResourceMutationToolCatalog.Patch || effect?.Operation != tool || effect.Targets == null ||
-                effect.Targets.Count < 2 || receipts.Count > effect.Targets.Count || receipts.Any(item => item?.Fact.Call?.Origin.TargetOrdinal == null))
+            if (tool != ResourceMutationToolCatalog.Patch || effect?.Targets == null)
+                return receipts.Count == 1 && SameRunValue(effect, receipts[0].Effect);
+            var targets = effect.Targets;
+            if (effect.Operation != tool || effect.Verification != null || targets.Count == 0 ||
+                targets.Any(target => target?.Source?.IsExact != true || string.IsNullOrWhiteSpace(target.Target)))
                 return false;
-            var expectedOutcome = effect.Targets.Any(item => item.Status == ResourceTargetStatus.Unknown) ? ResourceEffectOutcome.UnknownAfterDispatch :
-                effect.Targets.All(item => item.Status == ResourceTargetStatus.Changed || item.Status == ResourceTargetStatus.Unchanged) ?
-                    effect.Targets.Any(item => item.Status == ResourceTargetStatus.Changed) ? ResourceEffectOutcome.VerifiedChanged : ResourceEffectOutcome.VerifiedNoChange :
-                effect.Targets.Any(item => item.Status == ResourceTargetStatus.Changed) ? ResourceEffectOutcome.VerifiedChanged : ResourceEffectOutcome.FailedNoEffect;
-            if (effect.Outcome != expectedOutcome) return false;
-            var byOrdinal = new Dictionary<int, ResourceJournalReceipt>();
+
+            // Ordinals belong to the accepted patch, including targets that never wrote.
+            var linked = new HashSet<int>();
             foreach (var receipt in receipts)
             {
-                var ordinal = receipt.Fact.Call.Origin.TargetOrdinal.Value;
-                if (ordinal < 0 || ordinal >= effect.Targets.Count || byOrdinal.ContainsKey(ordinal)) return false;
-                if (!MatchesTargetOutcome(effect.Targets[ordinal], receipt)) return false;
-                if (receipt.Effect?.Impacts != null && receipt.Effect.Impacts.Any(impact => !effect.Impacts.Any(item => SameRunValue(item, impact)))) return false;
-                byOrdinal.Add(ordinal, receipt);
+                var ordinal = receipt?.Fact.Call?.Origin?.TargetOrdinal;
+                if (!ordinal.HasValue || ordinal.Value < 0 || ordinal.Value >= targets.Count || !linked.Add(ordinal.Value) ||
+                    !MatchesTargetOutcome(targets[ordinal.Value], receipt)) return false;
             }
-            for (var index = 0; index < effect.Targets.Count; index++)
-            {
-                var target = effect.Targets[index];
-                var requiresReceipt = target.Status == ResourceTargetStatus.Changed || target.Status == ResourceTargetStatus.Unchanged;
-                if (requiresReceipt && !byOrdinal.ContainsKey(index)) return false;
-                if (target.Status == ResourceTargetStatus.Unknown && !byOrdinal.ContainsKey(index) && !target.WriteStarted) return false;
-            }
-            return true;
+            for (var index = 0; index < targets.Count; index++)
+                if (!linked.Contains(index) && !ValidUnpublishedTarget(targets[index])) return false;
+
+            var impacts = targets.Where(target => target.Effect != null).SelectMany(target => target.Effect.Impacts).ToArray();
+            if (!SameRunValue(effect.Impacts, impacts)) return false;
+            if (targets.Any(target => target.Status == ResourceTargetStatus.Unknown))
+                return effect.Outcome == ResourceEffectOutcome.UnknownAfterDispatch;
+            if (targets.Any(target => target.Status == ResourceTargetStatus.Changed))
+                return effect.Outcome == ResourceEffectOutcome.VerifiedChanged;
+            if (targets.All(target => target.Status == ResourceTargetStatus.Unchanged))
+                return effect.Outcome == ResourceEffectOutcome.VerifiedNoChange && (receipts.Count > 0 || verifiedNoWrite);
+            return effect.Outcome == ResourceEffectOutcome.FailedNoEffect;
         }
 
-        // Patch aggregates retain one exact owner receipt per dispatched target.
-        private static bool MatchesResourceOutcome(string tool, ResourceEffect effect, ResourceJournalReceipt receipt)
+        private static bool ValidUnpublishedTarget(ResourceTargetEffect target)
         {
-            var owner = receipt?.Effect;
-            if (SameRunValue(effect, owner)) return true;
-            if (tool != ResourceMutationToolCatalog.Patch || effect?.Operation != tool || effect.Targets?.Count != 1 ||
-                effect.Verification != null) return false;
-            var target = effect.Targets[0];
-            if (target?.Source?.IsExact != true || string.IsNullOrWhiteSpace(target.Target) ||
-                !SameRunValue(target.Effect, owner) || !SameRunValue(effect.Impacts, owner?.Impacts ?? new ResourceImpact[0])) return false;
-            if (!MatchesTargetOutcome(target, receipt)) return false;
-            return target.Status == ResourceTargetStatus.Changed && effect.Outcome == ResourceEffectOutcome.VerifiedChanged ||
-                target.Status == ResourceTargetStatus.Unchanged && effect.Outcome == ResourceEffectOutcome.VerifiedNoChange ||
-                target.Status == ResourceTargetStatus.Unknown && effect.Outcome == ResourceEffectOutcome.UnknownAfterDispatch ||
-                (target.Status == ResourceTargetStatus.Rejected || target.Status == ResourceTargetStatus.NotStarted) &&
-                    effect.Outcome == ResourceEffectOutcome.FailedNoEffect;
+            switch (target.Status)
+            {
+                case ResourceTargetStatus.Unchanged:
+                    return !target.WriteStarted && target.Effect == null && SameRunValue(target.Source, target.After);
+                case ResourceTargetStatus.Unknown:
+                    return target.WriteStarted && target.After == null &&
+                        (target.Effect == null || target.Effect.Outcome == ResourceEffectOutcome.UnknownAfterDispatch);
+                case ResourceTargetStatus.Rejected:
+                case ResourceTargetStatus.NotStarted:
+                    return !target.WriteStarted && target.After == null && target.Effect == null;
+                default: return false;
+            }
         }
 
         private static bool MatchesTargetOutcome(ResourceTargetEffect target, ResourceJournalReceipt receipt)
         {
-            if (target?.Source?.IsExact != true || string.IsNullOrWhiteSpace(target.Target) ||
-                !SameRunValue(target.Effect, receipt?.Effect)) return false;
             var owner = receipt.Effect;
+            if (owner == null || !SameRunValue(target.Effect, owner)) return false;
             switch (target.Status)
             {
                 case ResourceTargetStatus.Changed:
@@ -178,27 +165,53 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        private static bool PatchAfterIsPublished(ResourceTargetEffect target, ResourceJournalReceipt receipt)
+        internal static bool PatchAfterIsPublished(ResourceTargetEffect target, ResourceJournalReceipt receipt)
         {
             if (target.After?.IsExact != true) return false;
             var owner = receipt.Effect;
-            if ((target.After.Identity.Equals(target.Source.Identity) || target.After.Identity.Equals(receipt.Fact.Attempt.Target)) &&
-                owner.Impacts.Any(impact => SameRunValue(impact.After, target.After))) return true;
+            var attempt = receipt.Fact.Attempt;
+            var published = owner.Impacts.Any(impact => impact.Relation == ResourceImpactRelation.Exact &&
+                impact.Identity.Equals(target.After.Identity) && SameRunValue(impact.After, target.After));
             var source = ResourceUri.Parse(target.Source.Uri);
+            // HTML edits start from an immutable aggregate member, but the
+            // mutation receipt resolves the affected logical file's head.
+            // Bind those identities through the original exact member key,
+            // not merely any after-state in the same workspace receipt.
+            if (source.Provider == ChatResourceUri.ProviderName && source.Segments.Count >= 3 &&
+                HtmlWorkspaceIdentity.LogicalId(source.Segments[2]) is string logical)
+            {
+                if (!published || source.Segments.Count != 8 || source.Segments[6] != "file" || source.Segments[7].Length != 64 ||
+                    !ChatResourceUri.TryParseArtifactRevision(target.Source, out var document, out _, out _) ||
+                    !HtmlWorkspaceIdentity.Identity(document, logical).Equals(attempt.Target)) return false;
+                var member = HtmlWorkspaceIdentity.MemberIdentity(document, logical, source.Segments[7]);
+                return member.Equals(target.After.Identity) && attempt.IntendedImpacts.Any(impact =>
+                    impact.Relation == ResourceImpactRelation.Exact && member.Equals(impact.Identity));
+            }
+            if (published && (target.After.Identity.Equals(target.Source.Identity) || target.After.Identity.Equals(attempt.Target)))
+                return true;
             return source.Provider == "catalog" && target.After.Uri == target.Source.Uri && owner.Impacts.Any(impact =>
                 impact.Identity.Uri == ResourceUri.Create("catalog", source.Segments[0]) && impact.After?.Revision == target.After.Revision);
         }
 
-        private static bool IsUnconfirmedPatch(ToolExecutionContext context, ToolExecutionRecord execution)
+        // A lost acknowledgement can leave a durable publication behind. Keep
+        // the target Unknown and link the actual owner effect at its ordinal.
+        private static ResourceEffect LinkUnconfirmedPatch(ResourceEffect effect, IReadOnlyList<ResourceJournalReceipt> receipts)
         {
-            var effect = execution.ResourceEffect;
-            if (context.Call.Name != ResourceMutationToolCatalog.Patch || execution.Outcome != ToolExecutionOutcome.Unknown ||
-                execution.AuthorityCommitId != null || !execution.MayHaveDispatched || effect?.Operation != context.Call.Name ||
-                effect.Outcome != ResourceEffectOutcome.UnknownAfterDispatch || effect.Targets?.Count != 1) return false;
-            var target = effect.Targets[0];
-            if (target?.Status != ResourceTargetStatus.Unknown || !target.WriteStarted || target.After != null) return false;
-            var accepted = ResourcePatch.Parse(context.Call.ArgumentsJson);
-            return accepted.Count == 1 && accepted[0].Target == target.Target;
+            var targets = effect.Targets.ToArray();
+            foreach (var receipt in receipts)
+            {
+                var ordinal = receipt.Fact.Call?.Origin?.TargetOrdinal;
+                if (!ordinal.HasValue || ordinal.Value < 0 || ordinal.Value >= targets.Length) continue;
+                var target = targets[ordinal.Value];
+                if (target?.Status != ResourceTargetStatus.Unknown) continue;
+                targets[ordinal.Value] = new ResourceTargetEffect {
+                    Target = target.Target, Source = target.Source, Status = target.Status,
+                    WriteStarted = target.WriteStarted, After = target.After, Effect = receipt.Effect
+                };
+            }
+            return new ResourceEffect(effect.EffectId, effect.Operation, effect.Outcome,
+                targets.Where(target => target?.Effect != null).SelectMany(target => target.Effect.Impacts),
+                effect.Verification, targets);
         }
 
         private ToolCall AcceptedRuntimeCall(SqliteConnection db, ConversationChatCommit fact, Dictionary<string, ContextCallKey> keys)
@@ -298,13 +311,21 @@ namespace RNAssistant.Core.Storage
                 if (tools.Terminal.Result.ResourceEffect?.Targets != null)
                 {
                     var aggregate = tools.Terminal.Result.ResourceEffect;
-                    var partialVerified = tools.ToolName == ResourceMutationToolCatalog.Patch &&
-                        aggregate.Targets.Any(item => item.Status == ResourceTargetStatus.Changed) &&
-                        aggregate.Targets.Any(item => item.Status == ResourceTargetStatus.Rejected || item.Status == ResourceTargetStatus.NotStarted) &&
-                        aggregate.Targets.All(item => item.Status != ResourceTargetStatus.Unknown);
-                    if (!MatchesResourceOutcomes(tools.ToolName, aggregate, terminalOutcomes) ||
+                    if (tools.ToolName == ResourceMutationToolCatalog.Patch)
+                    {
+                        var call = AcceptedRuntimeCall(db, fact, keys);
+                        var accepted = JsonConvert.DeserializeObject<ResourcePatchRequest>(call.ArgumentsJson);
+                        if (!accepted.Targets.Select(item => item.Target).SequenceEqual(aggregate.Targets.Select(item => item.Target)))
+                            throw new InvalidDataException("Patch target order differs from the accepted call.");
+                    }
+                    // ValidateOutcome already checked aggregates with linked publications.
+                    var partial = aggregate.Targets.Any(item => item.Status == ResourceTargetStatus.Rejected ||
+                        item.Status == ResourceTargetStatus.NotStarted);
+                    var changedOutcome = partial ? ToolExecutionOutcome.Error : ToolExecutionOutcome.Ok;
+                    if (terminalOutcomes.Length == 0 && !MatchesResourceOutcomes(tools.ToolName, aggregate, terminalOutcomes,
+                            tools.NoEffect && progress.Outcome == ToolExecutionOutcome.Ok) ||
                         aggregate.Outcome == ResourceEffectOutcome.UnknownAfterDispatch && progress.Outcome != ToolExecutionOutcome.Unknown ||
-                        aggregate.Outcome == ResourceEffectOutcome.VerifiedChanged && progress.Outcome != ToolExecutionOutcome.Ok && !partialVerified ||
+                        aggregate.Outcome == ResourceEffectOutcome.VerifiedChanged && progress.Outcome != changedOutcome ||
                         aggregate.Outcome == ResourceEffectOutcome.VerifiedNoChange && progress.Outcome != ToolExecutionOutcome.Ok ||
                         aggregate.Outcome == ResourceEffectOutcome.FailedNoEffect && progress.Outcome != ToolExecutionOutcome.Error &&
                             progress.Outcome != ToolExecutionOutcome.NotDispatched)

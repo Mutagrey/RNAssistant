@@ -84,11 +84,14 @@ namespace RNAssistant.Harness
         }
 
         private static ChatTurnResult RunNativeToolScript(NativeToolFixture fixture,
-            IEnumerable<string> responses, Func<string> finish)
+            IEnumerable<string> responses, Func<string> finish, Action<int, IEnumerable<ChatMessage>> onRequest = null)
         {
             var script = new Queue<string>(responses);
             LlmCompletionDelegate completion = (settings, messages, options, stream, token) =>
-                Task.FromResult(new LlmCompletionResult { Content = script.Count == 0 ? finish() : script.Dequeue() ?? finish() });
+            {
+                onRequest?.Invoke(script.Count, messages);
+                return Task.FromResult(new LlmCompletionResult { Content = script.Count == 0 ? finish() : script.Dequeue() ?? finish() });
+            };
             var service = new ConversationRunService(fixture.Adapter, fixture.Executor, fixture.Router, fixture.Router,
                 (settings, messages, options, stream, token) => FixtureCompletion(completion, settings, messages, options, stream, token));
             var catalog = OfficeToolCatalog.ForHost(fixture.Adapter.HostName).Concat(fixture.Executor.GetControllerTools()).ToArray();
@@ -229,6 +232,38 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void NativeToolsVbaReplacementSearchRecovery()
+        {
+            WithNativeToolFixture(fixture => {
+                fixture.Adapter.SetVbaModule("RecoveryModule", "Sub Main()\nDebug.Print \"before\"\nEnd Sub", "StdModule");
+                var target = "VBA module: RecoveryModule";
+                var replace = NativeCall("core.replace", new JObject { ["target"] = target, ["query"] = "before",
+                    ["replacement"] = "after", ["matchCase"] = true, ["expectedMatches"] = 1 });
+                var result = RunNativeToolScript(fixture, new[] {
+                    replace,
+                    NativeCall("core.read", new JObject { ["target"] = target, ["representation"] = "source" }),
+                    replace,
+                    NativeCall("core.search", new JObject { ["target"] = target, ["query"] = "Print", ["matchCase"] = true }),
+                    replace,
+                    NativeCall("core.search", new JObject { ["target"] = target, ["query"] = "before", ["matchCase"] = true }),
+                    replace
+                }, () => ScriptedVerifiedFinish(fixture.Session, "The exact search snapshot was replaced.", "Source replaced.",
+                    "Replace the observed source text.", "core.replace"));
+                var results = fixture.Session.Messages.Where(item => item.ToolName == "core.replace" && item.Activity == null &&
+                    item.AcceptedCallOrigin == null && item.ExecutionProgress != null).ToArray();
+                AssertEqual("Error,NotDispatched,NotDispatched,Ok",
+                    string.Join(",", results.Select(item => item.ExecutionProgress.Outcome)),
+                    "only the matching completed search reopens the same rejected request");
+                AssertEqual(ToolExecutionOutcome.Ok, NativeTerminal(fixture, "core.read").ExecutionProgress.Outcome,
+                    "an actual successful read cannot stand in for search");
+                AssertTrue(!results[0].ResourceEvidence.Any(), "a missing search receipt does not attach a source read");
+                AssertContains(results[0].Content, "replacement_search_required", "replacement failure names the missing receipt");
+                AssertEqual(1, fixture.Adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "only one authorized mutation");
+                AssertEqual(1, result.RunViewState.VerifiedWrites, "native write remains independently verified");
+                AssertContains(fixture.Adapter.GetVbaModuleCode("RecoveryModule"), "after", "replacement reached its pinned source");
+            });
+        }
+
         private static void NativeToolsSinglePatch()
         {
             WithNativeToolFixture(fixture => {
@@ -284,6 +319,40 @@ namespace RNAssistant.Harness
                 AssertEqual(revision, restored.Revision, "multi-owner receipts rebuild without replay");
                 AssertEqual(2, fixture.Journal.LinkedResourceOutcomes(fixture.Session.Id, terminal.RunId, terminal.ToolCallId).Count,
                     "rebuild retains every linked owner receipt");
+            });
+        }
+
+        private static void NativeToolsMixedNoOpPatchKeepsExactReceipt()
+        {
+            WithNativeToolFixture(fixture => {
+                fixture.Adapter.SetVbaModule("NativeAlready", "Sub Main()\nDebug.Print \"kept\"\nEnd Sub", "StdModule");
+                fixture.Adapter.SetVbaModule("NativeChange", "Sub Main()\nDebug.Print \"before\"\nEnd Sub", "StdModule");
+                const string unchanged = "VBA module: NativeAlready";
+                const string changed = "VBA module: NativeChange";
+                var result = RunNativeToolScript(fixture, new[] {
+                    NativeCall("core.read", new JObject { ["target"] = unchanged }),
+                    NativeCall("core.read", new JObject { ["target"] = changed }),
+                    NativeCall("core.patch", new JObject { ["targets"] = PatchTargets(
+                        PatchSection(unchanged, EditSet(Edit("kept", "kept"))),
+                        PatchSection(changed, EditSet(Edit("before", "after")))) })
+                }, () => ScriptedVerifiedFinish(fixture.Session, "One source changed; the other already matched.",
+                    "Patched only the source that needed a change.", "Verified both requested source states.", "core.patch"));
+                AssertEqual(1, fixture.Adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "only the changed source reaches write dispatch");
+                AssertContains(fixture.Adapter.GetVbaModuleCode("NativeAlready"), "kept", "the already-correct source is unchanged");
+                AssertContains(fixture.Adapter.GetVbaModuleCode("NativeChange"), "after", "the intended source is changed");
+                var terminal = NativeTerminal(fixture, "core.patch");
+                var targets = terminal.ResourceEffect.Targets;
+                AssertEqual(ResourceTargetStatus.Unchanged, targets[0].Status, "the first target is a verified no-op");
+                AssertTrue(!targets[0].WriteStarted && targets[0].Effect == null, "no-op has no resource write or owner outcome");
+                AssertEqual(ResourceTargetStatus.Changed, targets[1].Status, "the second target is a verified write");
+                var receipt = fixture.Journal.LinkedResourceOutcomes(fixture.Session.Id, terminal.RunId, terminal.ToolCallId).Single();
+                AssertEqual(1, receipt.Fact.Call.Origin.TargetOrdinal.Value, "the only publication belongs to target ordinal one");
+                AssertEqual(1, result.RunViewState.VerifiedWrites, "aggregate counts the verified write once");
+                fixture.Journal.Rebuild();
+                var reopened = ((IConversationStore)fixture.Router).Load(fixture.Session.Id);
+                AssertEqual(RunLifecycle.Completed, reopened.LastRun.KernelState.Summary.Lifecycle, "journal replay accepts this mixed aggregate");
+                AssertEqual(receipt.Position.Hash, fixture.Journal.LinkedResourceOutcomes(reopened.Id, terminal.RunId, terminal.ToolCallId).Single().Position.Hash,
+                    "replay preserves the exact sole mutation receipt");
             });
         }
 

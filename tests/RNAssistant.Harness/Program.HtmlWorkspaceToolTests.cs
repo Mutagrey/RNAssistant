@@ -7,6 +7,7 @@ using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
@@ -17,6 +18,14 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
+        // A live tool publishes through the executor's journal. ChatStore's
+        // legacy artifact store cannot project that journal's exact head.
+        private static DocumentArtifactStore HtmlFixtureOwner(OfficeToolExecutor executor)
+        {
+            return new DocumentArtifactStore(executor.ResourceAuthority.Store,
+                executor.ResourceAuthority.Revisions, executor.ResourceAuthority.Payloads);
+        }
+
         private static string CreateHtmlToolWorkspace(OfficeToolExecutor executor, ChatSession session)
         {
             var created = executor.ExecuteManual(Command("html.workspace.create", "title", "Tool fixture"),
@@ -24,10 +33,9 @@ namespace RNAssistant.Harness
             AssertTrue(created.Success, "explicit HTML fixture created: " + created.Message);
             var store = new ChatStore(FixturePaths.Value);
             var artifact = session.Artifacts.Last(item => item.Kind == ChatArtifactKinds.HtmlWorkspace);
-            var owner = new DocumentArtifactStore(executor.ResourceAuthority.Store,
-                executor.ResourceAuthority.Revisions, executor.ResourceAuthority.Payloads);
+            var owner = HtmlFixtureOwner(executor);
             var target = HtmlWorkspaceTargets.Workspace(owner, session, artifact);
-            new ArtifactWorkingSetService(owner, new ResourceMutationJournal(FixturePaths.Value))
+            new ArtifactWorkingSetService(owner, executor.ResourceMutations)
                 .Change(session, LinkRequest(session, ChatResourceUri.CreateArtifactRevision(session, artifact).Uri, false), store.Save);
             return target;
         }
@@ -36,7 +44,7 @@ namespace RNAssistant.Harness
             RNAssistant.Office.Runtime.NativeToolRuntimeAdapter runtime, string toolId, JObject arguments)
         {
             var result = ExecuteHtmlNative(runtime, toolId, arguments);
-            HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(FixturePaths.Value).DocumentArtifacts);
+            HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
             return result;
         }
 
@@ -276,6 +284,12 @@ namespace RNAssistant.Harness
                 var session = NewSession(adapter);
                 var workspace = CreateHtmlToolWorkspace(executor, session);
                 var tools = executor.GetControllerTools().ToList();
+                var owner = HtmlFixtureOwner(executor);
+                var metadata = ConversationMetadata.From(session);
+                var logical = HtmlWorkspaceIdentity.LogicalId(session.ActiveHtmlArtifactId);
+                var target = "HTML file: app.js in " + workspace;
+                Func<ResourceRef> head = () => owner.CurrentHtmlSnapshot(metadata, logical);
+                Func<ResourceRef, string> read = exact => executor.ResourceGateway.ReadWhole(session, exact, ResourceRepresentations.Source).Result.Text;
                 Func<string, string, RNAssistant.Office.Contracts.ToolRunResult> write = (path, content) => executor.ExecuteManual(
                     Command("core.write", "target", "HTML file: " + path + " in " + workspace, "content", content), tools,
                     new AppSettings { AutoConfirmToolActions = true }, false, false, session);
@@ -283,16 +297,23 @@ namespace RNAssistant.Harness
                 {
                     var pending = PrepareVbaNative(executor, session, Command("core.patch", "targets", PatchTargets(PatchSection("HTML file: " + path + " in " + workspace, body))));
                     var result = pending.Record.Outcome == ToolExecutionOutcome.AwaitingConfirmation ? ConfirmVbaNative(pending) : pending.Record;
-                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(FixturePaths.Value).DocumentArtifacts);
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
                     return result;
                 };
                 var source = "const first = 1;\nconst second = 2;\r\nconst third = 3;";
                 AssertTrue(write("app.js", source).Success, "mixed-newline HTML member is created through core.write");
-                HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(FixturePaths.Value).DocumentArtifacts);
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
                 var revision = session.ActiveHtmlArtifactId;
+                var before = head();
+                var original = executor.ResourceGateway.ResolveIntentTarget(session, target, true).Reference;
+                AssertEqual(source, read(original), "original bytes are visible through the exact owner");
+                var checkpoint = SaveHtmlCheckpoint(owner, session, "original-source");
+                AssertEqual(before.Uri, checkpoint.ContentReference.Uri, "the saved version pins the original root");
+                var versionState = owner.HtmlVersionState(metadata, logical).StateRevision;
                 var failed = patch("app.js", MergeEdits(LineHunk("const first = 1;", "const first = 4;"), LineHunk("const missing = 9;", "const missing = 10;")));
                 AssertEqual(ToolExecutionOutcome.Error, failed.Outcome, "missing second hunk refuses the whole file");
                 AssertTrue(!failed.MayHaveDispatched && session.ActiveHtmlArtifactId == revision, "failed preparation cannot publish the earlier hunk");
+                AssertEqual(before.Uri, head().Uri, "a refused hunk never advances the document head");
                 var diagnostic = JsonConvert.DeserializeObject<PatchBatchResult>(failed.Result.DataJson).Targets.Single().Diagnostic;
                 AssertEqual("context_not_found", diagnostic.Code, "stable common diagnostic code");
                 AssertEqual(2, diagnostic.Edit.Value, "the failed hunk is identified inside its target");
@@ -300,12 +321,23 @@ namespace RNAssistant.Harness
                 AssertTrue(!failed.Result.DataJson.Contains(source), "failure does not inject the whole source into the result");
                 var corrected = patch("app.js", MergeEdits(LineHunk("const first = 1;", "const first = 4;"), LineHunk("const second = 2;", "const second = 20;")));
                 AssertEqual(ToolExecutionOutcome.Ok, corrected.Outcome, "corrected original-snapshot hunks apply");
-                AssertEqual(source.Replace("first = 1", "first = 4").Replace("second = 2", "second = 20"),
-                    session.HtmlWorkspace.Files.Single(file => file.Path == "app.js").Content, "mixed EOLs and EOF remain exact");
+                var expected = source.Replace("first = 1", "first = 4").Replace("second = 2", "second = 20");
+                var current = executor.ResourceGateway.ResolveIntentTarget(session, target, true).Reference;
+                AssertTrue(head().Uri != before.Uri, "a verified edit advances the working root");
+                AssertEqual(expected, read(current), "mixed EOLs and EOF remain exact in the new publication");
+                var file = HtmlWorkspaceEditorResourceService.Metadata(session).Files.Single(item => item.Path == "app.js");
+                AssertEqual(current.Uri, file.Source.Uri, "selected view exposes the new exact member");
+                AssertEqual(expected, session.HtmlWorkspace.Files.Single(item => item.Path == "app.js").Content,
+                    "the existing refresh projects the new publication");
+                AssertEqual(source, read(original), "old exact member still reads the original bytes");
+                AssertEqual(versionState, owner.HtmlVersionState(metadata, logical).StateRevision,
+                    "working edits never implicitly save or retarget checkpoints");
                 var sameRevision = session.ActiveHtmlArtifactId;
+                var unchangedHead = head();
                 var unchanged = patch("app.js", LineHunk("const first = 4;", "const first = 4;"));
                 AssertEqual(ResourceTargetStatus.Unchanged, unchanged.ResourceEffect.Targets.Single().Status, "no-op is explicit");
-                AssertEqual(sameRevision, session.ActiveHtmlArtifactId, "no-op creates no workspace revision");
+                AssertEqual(sameRevision, session.ActiveHtmlArtifactId, "no-op preserves the selected view");
+                AssertEqual(unchangedHead.Uri, head().Uri, "no-op creates no workspace revision");
                 AssertTrue(write("duplicate.js", "// a\r\n// b\n// a\r// b").Success, "repeated-line source");
                 var ambiguous = patch("duplicate.js", EditSet(Edit("// a", "// c")));
                 var audit = Environment.GetEnvironmentVariable("RNA_PATCH_RESULT_AUDIT");
@@ -348,7 +380,7 @@ namespace RNAssistant.Harness
                     var second = write("html_batch_app", "app.js", "window.ready = true;");
                     AssertEqual(ToolExecutionOutcome.Ok, first.Outcome, "first same-step HTML write succeeds: " + first.Message);
                     AssertEqual(ToolExecutionOutcome.Ok, second.Outcome, "second same-step HTML write is not treated as a replay");
-                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(FixturePaths.Value).DocumentArtifacts);
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                     AssertEqual(2, session.HtmlWorkspace.Files.Count, "both files are retained in one workspace");
                     AssertTrue(session.HtmlWorkspace.Files.Any(item => item.Path == "styles.css" && item.Content.Contains("#123456")),
                         "CSS content is present");
@@ -400,7 +432,7 @@ namespace RNAssistant.Harness
                                     call, runtime.Describe(call), "html_guard_run", "html_guard_turn",
                                     step, DateTime.UtcNow, false, 4), CancellationToken.None)
                                 .GetAwaiter().GetResult();
-                            HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(FixturePaths.Value).DocumentArtifacts);
+                            HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                             return result;
                         };
 

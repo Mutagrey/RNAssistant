@@ -78,12 +78,12 @@ reclassify the previous effect or prove the contents of the document. Missing,
 foreign, superseded or unconfirmed terminals do not release a genuine Unknown;
 exact/version-pinned targets keep their existing guards. Rebuild never dispatches.
 
-A one-target `core.patch` keeps its typed target aggregate only when its nested
-effect, status, after-state and impacts agree with the exact owner receipt and
-accepted target. Lost publication acknowledgement remains Unknown; a canonical
-receipt is retained only if publication actually occurred. Diagnostic impacts do
-not become authority proof. Later UI/model result projection receives the same
-canonical effect and receipt as the terminal.
+`core.patch` retains targets in accepted order. The journal checks each publication
+against its target ordinal, owner effect, status, after-state and impacts. A target
+verified unchanged before dispatch keeps its exact source as the after-state and
+needs no publication. Lost acknowledgement leaves the affected target Unknown,
+including when a durable receipt exists. Rebuild checks the same evidence. See
+[text mutations](text-mutations.md) for Office and Workspace batch limits.
 
 Current-chat `chat.rename` validates the accepted title, self target and changed/
 no-op status against metadata in that same terminal commit. Addressed rename writes
@@ -91,10 +91,6 @@ the exact target metadata first and stores a deterministic target OperationId/re
 in the source terminal; the journal validates that target commit before acceptance.
 A stale, busy, unavailable or substituted target is rejected before mutation. Neither
 self nor addressed rename fabricates a document resource receipt.
-Native `core.patch` exposes one resource per call and refuses a larger package
-before preparation or dispatch. Multiple edits within that resource are supported.
-Multiple resource receipts per accepted call remain explicit follow-up work in
-[BACKLOG](stabilization/BACKLOG.md#native-mutation-receipt-completeness--2026-11-16).
 
 Focused integration cases use the actual router, resource journal and Office tool
 executor with a fake Office backend. They cover Excel sequential writes and

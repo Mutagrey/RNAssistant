@@ -555,6 +555,9 @@ namespace RNAssistant.Harness
                 AssertEqual(ToolExecutionOutcome.Error, unseen.Outcome, "repeated line outside the observed window is not authority");
                 var patch = prepare(Command("core.patch", "targets", PatchTargets(PatchSection("VBA module: Module1", EditSet(Edit("Debug.Print 1", "Debug.Print 2"))))), evidence);
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, patch.Record.Outcome, "current retained excerpt authorizes its exact hunk: " + patch.Record.Result?.Message);
+                var preview = Newtonsoft.Json.JsonConvert.DeserializeObject<PatchBatchResult>(patch.Record.ConfirmationDataJson).Targets.Single().Preview.Single();
+                AssertEqual("Debug.Print 1", preview.Before, "confirmation shows the exact observed old text");
+                AssertEqual("Debug.Print 2", preview.After, "confirmation shows the exact candidate sent to the owner");
                 AssertEqual(ToolExecutionOutcome.Ok, ConfirmVbaNative(patch).Outcome, "exact observed VBA hunk applies");
                 ReadVbaSource(executor, session, "Module1");
                 var deliveredExcerpt = executor.ResourceGateway.ReadLines(session, new ResourceRef(module.Reference.Uri), "source", 2, 1).Result;
@@ -565,7 +568,14 @@ namespace RNAssistant.Harness
                     "an older whole-source observation cannot veto a current delivered excerpt");
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, prepare(refreshedPatch, evidence.Concat(staleExcerpt)).Record.Outcome,
                     "an older excerpt cannot veto a current delivered excerpt");
+                var pendingPatch = prepare(refreshedPatch, staleExcerpt);
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pendingPatch.Record.Outcome, "a current excerpt prepares a confirmable patch");
+                var writes = adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule);
                 adapter.VbaModuleCode += "\n' outside the excerpt changed";
+                var confirmedAfterChange = ConfirmVbaNative(pendingPatch);
+                AssertTrue(confirmedAfterChange.Outcome == ToolExecutionOutcome.Error && !confirmedAfterChange.MayHaveDispatched,
+                    "an approved preview does not authorize applying to a new source revision");
+                AssertEqual(writes, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "revision drift never reaches VBA mutation");
                 var staleExcerptPatch = prepare(Command("core.patch", "targets", PatchTargets(PatchSection("VBA module: Module1", EditSet(Edit("Debug.Print 2", "Debug.Print 3"))))), staleExcerpt).Record;
                 AssertTrue(staleExcerptPatch.Outcome == ToolExecutionOutcome.Error && !staleExcerptPatch.MayHaveDispatched, "equal excerpt bytes cannot bypass changed module authority");
                 AssertContains(staleExcerptPatch.Result.DataJson, "source_changed", "stale excerpt has an authority conflict");
@@ -985,13 +995,51 @@ namespace RNAssistant.Harness
                 var comparison = new WorkspaceToolChangesProjection(files, blobs).Read(history, "r", recorded.Context.Call.Id).Items.Single();
                 AssertEqual("before", comparison.Before, "step diff retains its original source");
                 AssertEqual("after", comparison.After, "step diff never reads a later live file");
+                var strict = new JObject { ["target"] = "a.txt", ["query"] = "repeat", ["replacement"] = "replaced",
+                    ["matchCase"] = true, ["expectedMatches"] = 1 };
+                var missing = prepare("core.replace", strict);
+                AssertEqual(ToolExecutionOutcome.Error, missing.Outcome, "no completed target search exists yet");
+                AssertContains(missing.Result.DataJson, "replacement_search_required", "Workspace rejects with the real missing prerequisite");
+                AssertEqual(0, missing.ResourceEvidence.Count, "Workspace does not read the file as search recovery");
+                var tracker = new AgentProgressTracker();
+                tracker.Observe(missing.Context.Call, ToolExecutionProgress.Capture(missing), missing.Result.Message,
+                    missing.ResourceEvidence, missing.ResourceEffect);
+                string reason, message; int delay;
+                AssertTrue(!tracker.CanDispatch(missing.Context.Call, out reason, out message, out delay,
+                    runtime.Describe(missing.Context.Call)), "unchanged search admission does not reopen a failed identical call");
+
                 var request = new ResourceTextSearchRequest { Target = "a.txt", Query = "repeat", MatchCase = true };
                 var provider = new WorkspaceFileResourceProvider(files, workspace);
                 var page = new ResourceTextSearch().Search(request, provider.SearchSources(request, CancellationToken.None), CancellationToken.None);
-                search.Record(request, page, "same-step");
-                RuntimeThrows<ResourceRequestException>(() => search.Require("a.txt", "repeat", "literal", true, 1, "same-step"));
-                observed["a.txt"] = apply("core.replace", new JObject { ["target"] = "a.txt", ["query"] = "repeat", ["replacement"] = "replaced", ["matchCase"] = true, ["expectedMatches"] = 1 }).ResourceEvidence.Single();
-                AssertTrue(prepare("core.replace", new JObject { ["target"] = "a.txt", ["query"] = "repeat", ["replacement"] = "bad", ["matchCase"] = true, ["expectedMatches"] = 1 }).Outcome == ToolExecutionOutcome.Error, "old search receipt cannot authorize changed source");
+                search.Record(request, page, "r:same-step");
+                var sameCall = missing.Context.Call;
+                var sameStep = runtime.ExecuteAsync(new ToolExecutionContext(sameCall, runtime.Describe(sameCall),
+                    "r", "t", "same-step", DateTime.UtcNow, false, 1), CancellationToken.None).GetAwaiter().GetResult();
+                AssertEqual(ToolExecutionOutcome.Error, sameStep.Outcome, "search and replacement require separate responses");
+                tracker.Observe(sameCall, ToolExecutionProgress.Capture(sameStep), sameStep.Result.Message,
+                    sameStep.ResourceEvidence, sameStep.ResourceEffect);
+                AssertTrue(tracker.CanDispatch(missing.Context.Call, out reason, out message, out delay,
+                    runtime.Describe(missing.Context.Call)), "the next response can use the already completed matching search");
+                var waiting = prepare("core.replace", strict);
+                observed["a.txt"] = apply("core.replace", strict).ResourceEvidence.Single();
+                var drift = confirm(waiting);
+                AssertTrue(!drift.MayHaveDispatched && drift.Recovery.RetryPolicy == ToolRetryPolicy.MatchingSearch &&
+                    drift.ResourceEvidence.Count == 0, "revision drift during confirmation requires a fresh search");
+                search.Record(request, page, "older-source");
+                var stale = prepare("core.replace", strict);
+                AssertEqual(ToolExecutionOutcome.Error, stale.Outcome, "old search receipt cannot authorize changed source");
+                AssertContains(stale.Result.DataJson, "replacement_search_required", "version drift calls for new search, not just a read");
+                AssertEqual(0, stale.ResourceEvidence.Count, "old search receipt does not trigger a recovery read");
+                AssertTrue(!stale.MayHaveDispatched, "no replacement runs on the stale revision");
+                tracker.Observe(stale.Context.Call, ToolExecutionProgress.Capture(stale), stale.Result.Message,
+                    stale.ResourceEvidence, stale.ResourceEffect);
+                AssertTrue(!tracker.CanDispatch(stale.Context.Call, out reason, out message, out delay,
+                    runtime.Describe(stale.Context.Call)), "the stale search itself cannot reopen the rejected call");
+                var otherSearch = new ResourceTextSearchRequest { Target = "a.txt", Query = "first", MatchCase = true };
+                search.Record(otherSearch, new ResourceTextSearch().Search(otherSearch,
+                    provider.SearchSources(otherSearch, CancellationToken.None), CancellationToken.None), "unrelated-step");
+                AssertTrue(!tracker.CanDispatch(stale.Context.Call, out reason, out message, out delay,
+                    runtime.Describe(stale.Context.Call)), "losing a stale receipt to an unrelated search does not reopen the rejected call");
                 var inlineReplace = prepare("core.replace", new JObject { ["target"] = "a.txt", ["query"] = "replaced", ["replacement"] = "inline", ["matchCase"] = true });
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, inlineReplace.Outcome, "inline preflight still requires approval");
                 var inlinePreview = Newtonsoft.Json.JsonConvert.DeserializeObject<PatchBatchResult>(inlineReplace.ConfirmationDataJson).Targets.Single();
