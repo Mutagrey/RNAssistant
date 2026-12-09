@@ -654,6 +654,16 @@ not create this inspection gate: their broad document/subtree impacts invalidate
 potentially affected resources, not a finite read-back contract. They may finish
 honestly with unknown health, including when those impacts name cached resources.
 
+For `excel.sheet.add` and `excel.sheet.rename`, the Office owner checks worksheet
+names once under the document gate after dispatch, including a backend failure
+when cancellation permits. A failed dispatch with a possible effect or a divergent
+read-back retains `Unknown`. The diagnostic includes the observed presence of the
+requested names or the inspection failure. The workbook root is a cache invalidation
+scope. Its identity cannot be read as a worksheet list. The tool policy therefore
+requires manual verification of an uncertain change. Once only manual checks
+remain, the kernel accepts a qualified `partial` or `unable_to_complete` report.
+The repeat guard stays active.
+
 Since 2026-11-03, the macro handler explicitly records a normal backend return as
 `InvocationCompleted`. Runtime still records `Unknown` effect/outcome; kernel
 progress persists `OpaqueActionCompleted` separately. The user approved new

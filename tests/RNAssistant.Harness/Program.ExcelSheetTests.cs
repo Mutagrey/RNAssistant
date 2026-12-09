@@ -179,6 +179,12 @@ namespace RNAssistant.Harness
                         "add-then-throw is unknown");
                     AssertEqual(ToolEffectEvidence.Unknown, unknown.Evidence.Effect,
                         "post-dispatch failure preserves unknown effect");
+                    AssertTrue(ToolExecutionProgress.Capture(unknown).ManualVerificationRequired,
+                        "the synthetic workbook root cannot satisfy an exact read");
+                    AssertContains(unknown.Result.Message, "scripted failure", "dispatch error remains visible");
+                    AssertContains(unknown.Result.Message, "is present", "the owner reports the observed name");
+                    AssertEqual(2, adapter.ExcelBackendCalls.Count(op => op == FakeOfficeAdapter.ExcelSheetReadOperation),
+                        "one preflight and one inspection after dispatch");
                     AssertTrue(adapter.HasSheet("MaybeAdded"),
                         "unknown does not imply that creation failed");
                 });
@@ -210,6 +216,32 @@ namespace RNAssistant.Harness
                     AssertEqual("excel_sheet_verification_failed",
                         (string)JObject.Parse(unknown.Result.DataJson)["code"],
                         "divergent read-back keeps the precise code");
+                    AssertEqual(2, reads, "divergent read-back is never retried");
+                    AssertContains(unknown.Result.Message, "is absent", "the first observation survives divergence");
+                });
+
+            WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"),
+                delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+                {
+                    var runtime = ExcelSheetRuntime(executor, adapter);
+                    adapter.AddExcelSheetForTest("Original");
+                    adapter.ExcelSheetThrowAfterMutation = true;
+                    var reads = 0;
+                    adapter.ExcelSheetReadTransform = snapshot =>
+                    {
+                        if (++reads == 2) throw new InvalidOperationException("inspection unavailable");
+                        return snapshot;
+                    };
+                    var call = new ToolCall("rename-throw", ExcelSheetToolIds.RenameSheet,
+                        new JObject { ["sheet"] = "Original", ["newName"] = "Changed" }.ToString());
+                    var unknown = ExecuteNativeConfirmed(runtime, call, runtime.Describe(call));
+                    AssertEqual(ToolExecutionOutcome.Unknown, unknown.Outcome, "failed inspection retains uncertainty");
+                    AssertTrue(ToolExecutionProgress.Capture(unknown).ManualVerificationRequired, "rename permits a manual report");
+                    AssertContains(unknown.Result.Message, "scripted failure", "original rename failure survives inspection");
+                    AssertContains(unknown.Result.Message, "inspection unavailable", "read failure is visible");
+                    AssertEqual(2, reads, "failed inspection is not repeated");
+                    AssertEqual(1, adapter.ExcelBackendCalls.Count(op => op == FakeOfficeAdapter.ExcelSheetRenameOperation),
+                        "rename dispatches once");
                 });
         }
 

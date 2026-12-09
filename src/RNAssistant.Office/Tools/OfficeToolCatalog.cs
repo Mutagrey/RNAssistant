@@ -420,7 +420,8 @@ namespace RNAssistant.Office.Tools
                     independentLocalRead && !mutatesDocument &&
                         !requiresConfirmation,
                     new[] { "agent" },
-                    riskLevel),
+                    riskLevel,
+                    manualVerificationAfterUnknown: ExcelSheetToolIds.Owns(id)),
                 Binding = binding ?? throw new ArgumentNullException(nameof(binding))
             };
         }

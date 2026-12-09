@@ -2923,14 +2923,11 @@ namespace RNAssistant.Harness
                 responses.Enqueue(LoadToolSchemaResponse("excel.sheet.add"));
                 responses.Enqueue(ModelProtocolWire.WriteAcceptedCall("Create the requested sheet.", "Добавляю лист.",
                     new ConversationToolCall { Name = "excel.sheet.add", Arguments = new JObject { ["name"] = "Report" } }));
-                if (initialHealth == "unknown")
-                    responses.Enqueue(ModelProtocolWire.WriteAcceptedCall("Inspect the uncertain sheet write.",
-                        "Проверяю лист.", new ConversationToolCall { Name = ResourceToolCatalog.ReadToolId,
-                            Arguments = new JObject { ["target"] = "Excel range: Report!A1", ["representation"] = "text" } }));
                 responses.Enqueue(LoadSkillResponse("skills.skill.authoring"));
                 responses.Enqueue(ModelProtocolWire.WriteAcceptedCall("Save the requested skill.", "Сохраняю skill.",
                     new ConversationToolCall { Name = "skills.upsert", Arguments = new JObject {
-                        ["id"] = "common.test", ["description"] = "Test", ["bodyMarkdown"] = "# Test" } }));
+                        ["id"] = "skills.user.test", ["description"] = "Test", ["bodyMarkdown"] = "# Test" } }));
+                responses.Enqueue(null);
                 responses.Enqueue(null);
                 responses.Enqueue(ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
                     "Answer the new request directly.", "Обычный новый ответ.",
@@ -2947,12 +2944,11 @@ namespace RNAssistant.Harness
                             item.ExecutionProgress?.Outcome == (initialHealth == "unknown" ? ToolExecutionOutcome.Unknown : ToolExecutionOutcome.Error));
                         var skill = session.Messages.Last(item => item.ToolName == "skills.upsert" &&
                             item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Ok);
-                        var sheetEvidence = new List<string> { sheet.EvidenceReference.Alias };
-                        if (initialHealth == "unknown")
-                            sheetEvidence.Add(session.Messages.Last(item => item.ToolName == ResourceToolCatalog.ReadToolId &&
-                                item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Ok).EvidenceReference.Alias);
+                        var sheetEvidence = new[] { sheet.EvidenceReference.Alias };
                         scriptedResponse = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                            "Report both observed outcomes.", "Проверка листа недоступна; skill сохранён.",
+                            "Report both observed outcomes.", initialHealth == "unknown"
+                                ? "Проверьте создание листа Report вручную. Навык сохранён."
+                                : "Создание листа отклонено. Навык сохранён.",
                             results: new[] {
                                 new ConversationResultClaim("Sheet creation was not verified.", sheetEvidence,
                                     initialHealth == "unknown" ? ConversationAssessment.Unverified : ConversationAssessment.NotSatisfied),
@@ -2962,7 +2958,7 @@ namespace RNAssistant.Harness
                     }
                     return Task.FromResult(new LlmCompletionResult { Content = scriptedResponse });
                 });
-                var settingsForRun = new AppSettings { AutoConfirmToolActions = false };
+                var settingsForRun = new AppSettings { AutoConfirmToolActions = false, ContextWindowOverrideTokens = 65536 };
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var first = service.ExecuteAsync(ChatModes.Agent, "Создай лист и skill.", session, NewContext(adapter),
                     settingsForRun, tools, null, (pendingSession, command, result) => "pending").GetAwaiter().GetResult();
@@ -2970,7 +2966,7 @@ namespace RNAssistant.Harness
                 first = service.ConfirmAsync("pending", PendingCommand(session), session,
                     new ConversationRunInput(settingsForRun, NewContext(adapter), tools), null,
                     (pendingSession, command, result) => "pending").GetAwaiter().GetResult();
-                AssertTrue(first.WaitingForConfirmation, "real loop stops at confirmation");
+                AssertTrue(first.WaitingForConfirmation, "real loop stops at confirmation: " + first.AssistantText);
                 AssertEqual(initialHealth, first.RunViewState.ExecutionHealth, "pending cannot erase earlier execution evidence");
                 AssertEqual(0, first.RunViewState.VerifiedWrites + first.RunViewState.UnverifiedWrites, "pending mutation is not a successful write");
                 var acceptedRunId = session.LastRun.RunId;
@@ -2980,7 +2976,10 @@ namespace RNAssistant.Harness
                 AssertEqual(acceptedRunId, session.LastRun.RunId, "confirmation retains the exact accepted run");
                 AssertRunViewState(final, session, initialHealth, 1,
                     initialHealth == "errors" ? 1 : 0, initialHealth == "unknown" ? 1 : 0);
-                AssertEqual(RunViewLifecycles.Completed, final.RunViewState.Lifecycle, "completed lifecycle does not erase errors or unknown");
+                AssertEqual(RunViewLifecycles.Completed, final.RunViewState.Lifecycle, "completed lifecycle does not erase errors or unknown: " + final.AssistantText);
+                AssertEqual("partial", final.RunViewState.ModelOutcome, "the independent success permits only a partial report");
+                AssertEqual(1, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelSheetAddOperation),
+                    "confirmation and finish never repeat the sheet mutation");
                 var previousFinal = session.Messages.Last();
                 var next = service.ExecuteAsync(ChatModes.Agent, "Ответь без действий.", session, NewContext(adapter),
                     settingsForRun, tools, null).GetAwaiter().GetResult();

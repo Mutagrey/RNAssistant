@@ -25,31 +25,16 @@ namespace RNAssistant.Office.Domains.Excel
             if (markDispatchPossible == null)
                 throw new ArgumentNullException(nameof(markDispatchPossible));
             var name = request.Name ?? string.Empty;
-            var dispatched = false;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var before = ReadSnapshot();
                 var nameError = ValidateName(before.SheetNames, name, null);
                 if (nameError != null) return nameError;
-                _backend.Add(new ExcelAddSheetApplyRequest
-                {
-                    Name = name,
-                    ExpectedSheetNames = before.SheetNames.ToArray()
-                }, delegate
-                {
-                    dispatched = true;
-                    markDispatchPossible();
-                });
-                cancellationToken.ThrowIfCancellationRequested();
-                var after = ReadSnapshot();
                 var expected = before.SheetNames.Concat(new[] { name }).ToArray();
-                if (!SameNamesIgnoringOrder(expected, after.SheetNames) ||
-                    !after.SheetNames.Any(item => string.Equals(item, name, StringComparison.Ordinal)))
-                    return Unknown(
-                        "Excel sheet may have been added, but exact read-back diverged.",
-                        "excel_sheet_verification_failed");
-                return DomainOutcome.Verified("Added sheet: " + name, null, DomainEffect.VerifiedChange);
+                var change = new ExcelAddSheetApplyRequest { Name = name, ExpectedSheetNames = before.SheetNames.ToArray() };
+                return ApplyAndVerify(mark => _backend.Add(change, mark), markDispatchPossible, cancellationToken,
+                    null, name, names => SameNamesIgnoringOrder(expected, names), "Added sheet: " + name);
             }
             catch (OperationCanceledException)
             {
@@ -57,15 +42,11 @@ namespace RNAssistant.Office.Domains.Excel
             }
             catch (ExcelSheetBackendException ex)
             {
-                return dispatched
-                    ? Unknown(ex.Message, "excel_sheet_effect_unknown", ex.DetailsJson)
-                    : Failure(ex.Message, ex.ErrorCode, ex.Retryable, ex.DetailsJson);
+                return Failure(ex.Message, ex.ErrorCode, ex.Retryable, ex.DetailsJson);
             }
             catch (Exception ex)
             {
-                return dispatched
-                    ? Unknown(ex.Message, "excel_sheet_effect_unknown")
-                    : Failure(ex.Message, "office_tool_error", true);
+                return Failure(ex.Message, "office_tool_error", true);
             }
         }
 
@@ -79,7 +60,6 @@ namespace RNAssistant.Office.Domains.Excel
                 throw new ArgumentNullException(nameof(markDispatchPossible));
             if (string.IsNullOrWhiteSpace(request.NewName))
                 return Failure("newName is required.", "invalid_arguments", false);
-            var dispatched = false;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -99,29 +79,18 @@ namespace RNAssistant.Office.Domains.Excel
                         null,
                         DomainEffect.VerifiedNoChange);
 
-                _backend.Rename(new ExcelRenameSheetApplyRequest
+                var change = new ExcelRenameSheetApplyRequest
                 {
                     Sheet = source,
                     NewName = request.NewName,
                     ExpectedSheetNames = before.SheetNames.ToArray()
-                }, delegate
-                {
-                    dispatched = true;
-                    markDispatchPossible();
-                });
-                cancellationToken.ThrowIfCancellationRequested();
-                var after = ReadSnapshot();
+                };
                 var expected = before.SheetNames.Select(item =>
                     string.Equals(item, source, StringComparison.OrdinalIgnoreCase)
                         ? request.NewName : item).ToArray();
-                if (!SameSequence(expected, after.SheetNames))
-                    return Unknown(
-                        "Excel sheet may have been renamed, but exact read-back diverged.",
-                        "excel_sheet_verification_failed");
-                return DomainOutcome.Verified(
-                    "Renamed sheet " + source + " to " + request.NewName,
-                    null,
-                    DomainEffect.VerifiedChange);
+                return ApplyAndVerify(mark => _backend.Rename(change, mark), markDispatchPossible, cancellationToken,
+                    source, request.NewName, names => SameSequence(expected, names),
+                    "Renamed sheet " + source + " to " + request.NewName);
             }
             catch (OperationCanceledException)
             {
@@ -129,16 +98,59 @@ namespace RNAssistant.Office.Domains.Excel
             }
             catch (ExcelSheetBackendException ex)
             {
-                return dispatched
-                    ? Unknown(ex.Message, "excel_sheet_effect_unknown", ex.DetailsJson)
-                    : Failure(ex.Message, ex.ErrorCode, ex.Retryable, ex.DetailsJson);
+                return Failure(ex.Message, ex.ErrorCode, ex.Retryable, ex.DetailsJson);
             }
             catch (Exception ex)
             {
-                return dispatched
-                    ? Unknown(ex.Message, "excel_sheet_effect_unknown")
-                    : Failure(ex.Message, "office_tool_error", true);
+                return Failure(ex.Message, "office_tool_error", true);
             }
+        }
+
+        private DomainOutcome ApplyAndVerify(Action<Action> apply, Action markDispatchPossible,
+            CancellationToken cancellationToken, string source, string target,
+            Func<IReadOnlyList<string>, bool> matches, string success)
+        {
+            var dispatched = false;
+            Exception failure = null;
+            try
+            {
+                apply(() =>
+                {
+                    markDispatchPossible();
+                    dispatched = true;
+                });
+            }
+            catch (Exception ex) when (dispatched && !(ex is OperationCanceledException))
+            {
+                failure = ex;
+            }
+
+            // A failed dispatch can still change the workbook. Observe the names once under the same gate.
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var names = ReadSnapshot().SheetNames;
+                if (failure == null && matches(names))
+                    return DomainOutcome.Verified(success, null, DomainEffect.VerifiedChange);
+
+                var observation = NameObservation(names, target);
+                if (source != null) observation += " " + NameObservation(names, source);
+                return Unknown((failure?.Message ?? "Worksheet names diverged after the change.") + " " + observation,
+                    failure == null ? "excel_sheet_verification_failed" : "excel_sheet_effect_unknown",
+                    (failure as ExcelSheetBackendException)?.DetailsJson);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                var cause = failure == null ? string.Empty : failure.Message + " ";
+                return Unknown(cause + "Could not inspect worksheet names: " + ex.Message,
+                    "excel_sheet_effect_unknown", ((failure ?? ex) as ExcelSheetBackendException)?.DetailsJson);
+            }
+        }
+
+        private static string NameObservation(IReadOnlyList<string> names, string name)
+        {
+            return "Exact worksheet name " + JsonConvert.SerializeObject(name) +
+                (names.Contains(name, StringComparer.Ordinal) ? " is present." : " is absent.");
         }
 
         private ExcelSheetCollectionSnapshot ReadSnapshot()
@@ -227,7 +239,7 @@ namespace RNAssistant.Office.Domains.Excel
         private static DomainOutcome Unknown(
             string message, string code, string detailsJson = null)
         {
-            return DomainOutcome.Unknown(message,
+            return DomainOutcome.Unknown(message + " Verify the worksheet change manually. Do not repeat it automatically.",
                 ErrorData(code, false, detailsJson).ToString(Formatting.None), code);
         }
 
