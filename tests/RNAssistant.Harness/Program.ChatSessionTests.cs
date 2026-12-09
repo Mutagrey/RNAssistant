@@ -11,6 +11,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Llm;
+using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
@@ -1866,17 +1867,8 @@ namespace RNAssistant.Harness
                 service.SetActiveSession(second);
 
                 AssertTrue(store.Delete(adapter.HostName, adapter.DocumentKey, removedId), "deleted addressed chat");
-                var threw = false;
-                try
-                {
-                    service.LoadAddressedSession(removedId);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    threw = ex.Message.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0;
-                }
-
-                AssertTrue(threw, "missing addressed chat rejected");
+                var missing = RuntimeThrows<ChatSessionNotFoundException>(() => service.LoadAddressedSession(removedId));
+                AssertEqual(removedId, missing.ChatId, "missing addressed chat rejected");
                 AssertEqual(activeId, service.GetActiveSession().Id, "active chat preserved");
             });
         }
@@ -2418,9 +2410,9 @@ namespace RNAssistant.Harness
                     message.Activity.ExecutionStatus == "executing"),
                     "activity from another run is not rewritten");
                 AssertTrue(recovered.Messages.Any(message =>
-                    message.Activity != null && message.Activity.Kind == "diagnostic" &&
-                    message.Activity.ExecutionStatus == "interrupted_unknown"),
-                    "restart diagnostic stored");
+                    message.RunId == "old-run" && message.Role == "assistant" &&
+                    message.Content?.Contains("Результат выполнявшегося действия неизвестен") == true),
+                    "restart diagnostic stored before the first kernel checkpoint");
                 AssertTrue(recovered.Messages.Any(message =>
                     message.ToolCallId == "call-without-result" && message.ExcludeFromModelContext),
                     "dangling native tool call excluded from replay");
@@ -2452,13 +2444,10 @@ namespace RNAssistant.Harness
                 using (var service = new WorkspaceConversationService(paths))
                 {
                     var project = service.CreateSession(workspace, "Workspace recovery");
-                    project.LastRun = new ChatRunRecord {
-                        RunId = "workspace-terminal", Status = "running",
-                        KernelState = new AgentRunState(new RunSummary("workspace-terminal", "workspace-terminal",
-                            RunLifecycle.Completed, new ToolCounts(), 1, 0, "done", null, null),
-                            new AgentRunLimits(4, 4))
-                    };
-                    chats.Save(project);
+                    StartRecoveryRun(service.ConversationStore, project, "workspace-terminal");
+                    var terminal = CheckpointState("workspace-terminal", RunLifecycle.Completed, 1, 0);
+                    PersistRecoveryEvent(service.ConversationStore, project,
+                        new AgentRunEvent(AgentRunEventKind.SummaryChanged, terminal.Summary));
                     var savedProject = service.PrepareResume(workspace, project.Id);
                     AssertEqual(RunLifecycle.Completed, savedProject.LastRun.KernelState.Summary.Lifecycle,
                         "Workspace recovery keeps the same terminal kernel outcome");
@@ -2489,11 +2478,7 @@ namespace RNAssistant.Harness
                 using (var service = new WorkspaceConversationService(paths))
                 {
                     var project = service.CreateSession(workspace, "Running workspace recovery");
-                    project.LastRun = new ChatRunRecord { RunId = "workspace-running", Status = "running",
-                        KernelState = new AgentRunState(new RunSummary("workspace-running", "workspace-running",
-                            RunLifecycle.Running, new ToolCounts(), 1, 0, "", null, null),
-                            new AgentRunLimits(4, 4)) };
-                    chats.Save(project);
+                    StartRecoveryRun(service.ConversationStore, project, "workspace-running");
                     var recoveredProject = service.PrepareResume(workspace, project.Id);
                     AssertEqual(RunLifecycle.Failed, recoveredProject.LastRun.KernelState.Summary.Lifecycle,
                         "Workspace applies the same interrupted kernel transition");
@@ -2501,101 +2486,122 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void StartRecoveryRun(IConversationStore store, ChatSession chat, string runId)
+        {
+            var initial = CheckpointState(runId, RunLifecycle.Running, 0, 0);
+            chat.LastRun = new ChatRunRecord
+            {
+                RunId = runId, TurnId = initial.Summary.TurnId, StartedUtc = DateTime.UtcNow,
+                ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent), KernelState = initial
+            };
+            PersistRecoveryEvent(store, chat, new AgentRunEvent(AgentRunEventKind.Started, initial.Summary, limits: initial.Limits));
+        }
+
+        private static void PersistRecoveryEvent(IConversationStore store, ChatSession chat, AgentRunEvent fact,
+            IReadOnlyList<ChatMessage> appended = null, ChatMessage activity = null, bool resultProjection = false)
+        {
+            appended = appended ?? new ChatMessage[0];
+            if (!resultProjection) ConversationRunProjection.Apply(chat.LastRun, fact);
+            chat.Messages.AddRange(appended);
+            new ConversationRunCommit(chat, fact, appended, activity, resultProjection).Persist(store.CommitRun, chat);
+        }
+
         private static void InterruptedRunPreservesCompletedExchanges()
         {
-            foreach (var role in new[] { ToolResultRoles.User, ToolResultRoles.Developer, ToolResultRoles.Tool })
             foreach (var batch in new[] { false, true })
             foreach (var inFlight in new[] { false, true })
-            WithTempPaths(paths =>
-            {
-                var adapter = new FakeOfficeAdapter();
-                var store = new ChatStore(paths);
-                var session = store.Create(adapter.HostName, adapter.DocumentKey, adapter.DocumentTitle, "Mixed recovery");
-                const string runId = "mixed-run";
-                var summary = new RunSummary(runId, runId, RunLifecycle.Running,
-                    new ToolCounts(readOk: 1), 2, 1, "", null, null);
-                session.LastRun = new ChatRunRecord { RunId = runId, RuntimeId = "old-runtime", Status = "running",
-                    StartedUtc = DateTime.UtcNow, KernelState = new AgentRunState(summary, new AgentRunLimits(10, 10),
-                        inFlight ? PersistenceContext(runId, "unfinished") : null) };
-                Func<string, ChatMessage> call = id => ConversationRunProjection.CreateToolCallMessage(
-                    new AgentToolCall { Id = id, Name = "excel.inspect" }, "Read",
-                    "Inspect the current document.", null, role, FixtureCallOrigin("step-" + id));
-                var completed = call("completed");
-                var unfinished = call("unfinished");
-                var result = AgentJsonProtocol.CreateToolResultMessage(
-                    new ToolInvocation { ToolCallId = "completed", ToolId = "excel.inspect" },
-                    RuntimeToolResult.Ok("READ_BODY_SENTINEL", "{\"text\":\"READ_BODY_SENTINEL\"}"), role);
-                session.Messages.Add(new ChatMessage { Role = "user", Content = "Read and continue" });
-                session.Messages.AddRange(batch ? new[] { completed, unfinished, result } : new[] { completed, result, unfinished });
-                foreach (var message in session.Messages) message.RunId = runId;
-                store.Save(session);
-
-                var service = new ChatSessionService(adapter, ConversationStore(new ChatStore(paths)));
-                service.ReconcileInterruptedRuns("new-runtime");
-                var recovered = new ChatStore(paths).Load(session.Id);
-                var replay = ContextCompactionRuntime.BuildActiveWindow(recovered);
-                AssertEqual(2, replay.Count(item => item.ToolCallId == "completed"), "completed pair survives mixed recovery: " + role);
-                AssertTrue(replay.Any(item => item.Content == result.Content), "completed result bytes are retained");
-                AssertTrue(!replay.Any(item => item.ToolCallId == "unfinished"), "unfinished call never reaches the model");
-                AssertEqual(3, recovered.Messages.Count(item => item.ProtocolMessage), "recovery deletes no accepted facts");
-                AssertEqual(1, recovered.LastRun.KernelState.Summary.ToolCounts.ReadOk, "completed outcome is not erased");
-                var count = recovered.Messages.Count;
-                service.ReconcileInterruptedRuns("another-runtime");
-                AssertEqual(count, new ChatStore(paths).Load(session.Id).Messages.Count, "recovery is idempotent");
-            });
+                CheckInterruptedExchanges(inFlight ? RecoveryBoundary.Entered : RecoveryBoundary.Accepted, batch);
         }
 
         private static void InterruptedRunAtSavedBoundaryPreservesProtocol()
         {
-            WithTempPaths(delegate(AppDataPaths paths)
+            CheckInterruptedExchanges(RecoveryBoundary.Completed, false);
+        }
+
+        private enum RecoveryBoundary { Completed, Accepted, Entered }
+
+        private static void CheckInterruptedExchanges(RecoveryBoundary boundary, bool batch)
+        {
+            foreach (var office in new[] { true, false })
+            WithJournalInput(office, (paths, journal, chat, scope) =>
             {
-                var adapter = new FakeOfficeAdapter();
-                var store = new ChatStore(paths);
-                var session = store.Create(adapter.HostName, adapter.DocumentKey, adapter.DocumentTitle, "Interrupted safely");
-                session.LastRun = new ChatRunRecord
-                {
-                    RunId = "safe-run",
-                    RuntimeId = "old-runtime",
-                    Status = "running",
-                    Phase = "tool_result",
-                    StartedUtc = DateTime.UtcNow
-                };
-                var call = new AgentToolCall
-                {
-                    Id = "safe-call", Name = "excel.inspect"
-                };
-                var callMessage = ConversationRunProjection.CreateToolCallMessage(call, string.Empty,
-                    "Inspect the current document.", null,
-                    ToolResultRoles.User, FixtureCallOrigin("safe-step"));
-                callMessage.RunId = "safe-run";
-                session.Messages.Add(callMessage);
-                var resultMessage = AgentJsonProtocol.CreateToolResultMessage(
-                    new ToolInvocation { ToolCallId = call.Id, ToolId = call.Name },
-                    RuntimeToolResult.Ok("Read"), ToolResultRoles.User);
-                resultMessage.RunId = "safe-run";
-                session.Messages.Add(resultMessage);
-                store.Save(session);
+                const string run = "recovery";
+                IConversationStore store = journal;
+                var blobs = new ChatBlobStore(paths);
+                var input = new ChatMessage { Role = "user", RunId = run, Content = "Read and continue" };
+                chat.Messages.Add(input);
+                store.Commit(chat, ConversationCommit.UserInput(input));
+                StartRecoveryRun(store, chat, run);
 
-                var registry = new ConversationRunOwner(ConversationLeaseService.ForOffice(paths));
-                var service = new ChatSessionService(adapter, ConversationStore(store))
+                void Accept(string step, int iteration, int completedReads, params ToolCall[] calls)
                 {
-                    RunOwnershipProvider = registry.IsConversationReserved,
-                    RunRecoveryLeaseProvider = value => registry.Start(value.Id, "recovery", value)
-                };
-                service.ReconcileInterruptedRuns("new-runtime");
+                    var summary = CheckpointState(run, RunLifecycle.Running, iteration, completedReads,
+                        counts: new ToolCounts(readOk: completedReads)).Summary;
+                    var fact = new AgentRunEvent(AgentRunEventKind.ResponseAccepted, summary, step,
+                        response: new AgentResponse("execute", "Read the requested source.", "", calls),
+                        sourceModelAttemptId: "attempt-" + step);
+                    PersistRecoveryEvent(store, chat, fact, ConversationRunProjection.CreateAcceptedResponse(fact, null, blobs));
+                }
 
-                var recovered = store.Load(session.Id);
-                AssertTrue(recovered.Messages.Where(message => message.ProtocolMessage)
-                    .All(message => !message.ExcludeFromModelContext),
-                    "completed tool exchange remains replayable");
-                var savedResult = recovered.Messages.Single(message => message.ToolCallId == call.Id &&
-                    message.Role == ToolResultRoles.User);
-                AssertEqual(1, savedResult.ToolResultProtocolVersion, "saved boundary retains the Tool Result v1 marker");
-                AssertEqual(resultMessage.Content, savedResult.Content, "recovery preserves the completed result envelope");
-                AssertTrue(recovered.Messages.Any(message =>
-                    message.Activity != null && message.Activity.Kind == "diagnostic" &&
-                    message.Activity.ExecutionStatus == "interrupted"),
-                    "safe persisted boundary is not reported as unknown effect");
+                ToolExecutionContext Enter(ToolCall call, string step, out ChatMessage activity)
+                {
+                    var policy = new ToolPolicySnapshot(call.Name, "read-v1",
+                        new ToolPolicy(ToolEffect.Read, ToolVerification.None, false, true, new[] { ChatModes.Agent }));
+                    var context = new ToolExecutionContext(call, policy, run, chat.LastRun.TurnId, step, DateTime.UtcNow, false, 10);
+                    activity = new ChatMessage
+                    {
+                        Role = "assistant", Content = "Reading", RunId = run, ExcludeFromModelContext = true,
+                        Activity = new ChatActivity { Kind = "tool", RunId = run, ToolCallId = call.Id, ToolId = call.Name, StepId = step }
+                    };
+                    PersistRecoveryEvent(store, chat, new AgentRunEvent(AgentRunEventKind.ToolStarted,
+                        chat.LastRun.KernelState.Summary, toolContext: context), new[] { activity }, activity);
+                    return context;
+                }
+
+                var first = new ToolCall("completed", "core.read", "{\"target\":\"source.txt\"}");
+                var next = new ToolCall("unfinished", "core.read", "{\"target\":\"other.txt\"}");
+                Accept("first", 1, 0, batch ? new[] { first, next } : new[] { first });
+                var firstContext = Enter(first, "first", out var firstActivity);
+                var payload = RuntimeToolResult.Ok("Read finished", "{\"text\":\"READ_BODY_SENTINEL\"}");
+                var execution = new ToolExecutionRecord(firstContext, ToolExecutionOutcome.Ok, DateTime.UtcNow, "Read finished", result: payload);
+                var completed = CheckpointState(run, RunLifecycle.Running, 1, 1, counts: new ToolCounts(readOk: 1));
+                var terminal = new AgentRunEvent(AgentRunEventKind.ToolCompleted, completed.Summary, execution: execution);
+                firstActivity.Activity.Status = "completed";
+                firstActivity.Activity.ExecutionStatus = "completed";
+                PersistRecoveryEvent(store, chat, terminal, activity: firstActivity);
+                var result = ToolResultPersistence.Create(first.Id, first.Name, firstContext.StepId,
+                    new ToolResultMaterialization(payload) { ExecutionProgress = ToolExecutionProgress.Capture(execution) }, blobs, run);
+                var expected = ToolResultPersistence.ReadContent(result, blobs);
+                PersistRecoveryEvent(store, chat, terminal, new[] { result }, firstActivity, resultProjection: true);
+
+                var unfinished = boundary != RecoveryBoundary.Completed;
+                var inFlight = boundary == RecoveryBoundary.Entered;
+                if (unfinished && !batch) Accept("second", 2, 1, next);
+                if (inFlight) Enter(next, batch ? "first" : "second", out _);
+
+                var recovered = RecoverJournalRun(store, store.Load(chat.Id), office);
+                journal.Rebuild();
+                var saved = store.Load(chat.Id);
+                AssertEqual(RunLifecycle.Failed, saved.LastRun.KernelState.Summary.Lifecycle, "abandoned run closed");
+                AssertEqual(1, saved.LastRun.KernelState.Summary.ToolCounts.ReadOk, "completed outcome retained");
+                AssertEqual(inFlight ? 1 : 0, saved.LastRun.KernelState.Summary.ToolCounts.ReadError, "only entered reads interrupted");
+                AssertEqual(unfinished ? 3 : 2, saved.Messages.Count(item => item.ProtocolMessage), "accepted facts retained");
+                var replay = ContextCompactionRuntime.BuildActiveWindow(saved);
+                AssertEqual(2, replay.Count(item => item.ToolCallId == first.Id), "completed pair survives recovery");
+                var retained = replay.Single(item => item.ToolCallId == first.Id && ToolProtocolMessages.IsResult(item));
+                AssertEqual(ToolResultWire.CurrentVersion, retained.ToolResultProtocolVersion, "result protocol retained");
+                AssertEqual(expected, ToolResultPersistence.ReadContent(retained, blobs), "completed result bytes retained");
+                AssertTrue(!replay.Any(item => item.ToolCallId == next.Id), "unfinished call excluded from model context");
+                var wire = ModelReferenceProjection.Project(replay.Select(item => ToolProtocolMessages.IsResult(item)
+                    ? ToolResultPersistence.Hydrate(item, blobs) : AcceptedCallPayloadService.Hydrate(item, blobs)).ToArray());
+                var content = string.Join("\n", wire.Select(item => item.Content));
+                AssertContains(content, "READ_BODY_SENTINEL", "next request includes completed evidence");
+                AssertTrue(!content.Contains("other.txt"), "next request omits the unfinished sibling");
+                if (batch) AssertContains(content, "completed_operation", "partial batch projects its completed receipt");
+                if (office)
+                    AssertTrue(saved.Messages.Any(item => item.Activity?.Kind == "diagnostic" &&
+                        item.Activity.ExecutionStatus == "interrupted"), "interrupted reads have no unknown write effect");
+                AssertEqual(recovered.Revision, RecoverJournalRun(store, saved, office).Revision, "rebuild and repeated recovery are idempotent");
             });
         }
     }
