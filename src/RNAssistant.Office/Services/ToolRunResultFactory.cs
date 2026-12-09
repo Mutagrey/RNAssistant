@@ -53,8 +53,6 @@ namespace RNAssistant.Office.Services
                 result = ToolRunResult.Error(record.Message, data, code ??
                     (record.Outcome == ToolExecutionOutcome.NotDispatched
                         ? "tool_not_dispatched"
-                        : record.Context.IsConfirmed && !record.MayHaveDispatched
-                        ? "pending_tool_catalog_changed"
                         : "tool_execution_failed"), retryable ?? false);
             }
             result.ToolStepsConsumed = record.ToolStepsConsumed;

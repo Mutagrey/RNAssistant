@@ -1,3 +1,4 @@
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
@@ -52,6 +53,15 @@ namespace RNAssistant.Core.Tools
                 if (root["code"] != null &&
                     root["code"].Type == JTokenType.String)
                     code = (string)root["code"];
+                else if (root["type"]?.Type == JTokenType.String && (string)root["type"] == "rnassistant.patch")
+                {
+                    var batch = root.ToObject<PatchBatchResult>();
+                    var rejected = batch.Targets?.FirstOrDefault(target => target?.Status == ResourceTargetStatus.Rejected);
+                    var diagnostic = batch.Diagnostic ?? rejected?.Diagnostic;
+                    code = diagnostic?.Code;
+                    if (code == "owner_error" && !string.IsNullOrWhiteSpace(diagnostic.OwnerCode))
+                        code = diagnostic.OwnerCode;
+                }
                 if (root["retryable"] != null &&
                     root["retryable"].Type == JTokenType.Boolean)
                     retryable = (bool)root["retryable"];

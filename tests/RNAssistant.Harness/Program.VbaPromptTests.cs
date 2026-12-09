@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Llm;
+using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
@@ -453,6 +454,11 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static ToolInvocation VbaPatchCommand(string module, params TextEditIntent[] edits)
+        {
+            return Command("core.patch", "targets", PatchTargets(PatchSection("VBA module: " + module, EditSet(edits))));
+        }
+
         private static void VbaApplyPatchBacksUpModule()
         {
             WithTempPaths(delegate(AppDataPaths paths)
@@ -462,14 +468,7 @@ namespace RNAssistant.Harness
                 var backupStore = new VbaJournalStore(paths);
                 var executor = new OfficeToolExecutor(adapter, backupStore, new SkillStore(paths));
                 var session = NewSession(adapter);
-                var command = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", new JArray(new JObject
-                    {
-                        ["find"] = "\"old\"",
-                        ["text"] = "\"new\""
-                    }));
+                var command = VbaPatchCommand("Module1", Edit("Debug.Print \"old\"", "Debug.Print \"new\""));
 
                 var pending = PrepareVbaNative(executor, session, command);
                 var blocked = ToolRunResultFactory.Create(pending.Record);
@@ -479,8 +478,10 @@ namespace RNAssistant.Harness
                     "public VBA no longer writes compatibility command guards");
                 AssertTrue(!string.IsNullOrWhiteSpace(pending.Record.PreparedStateJson),
                     "runtime persists typed preparation before confirmation");
-                AssertContains(blocked.DataJson, "operations", "confirmation includes the validated patch preview");
-                AssertEqual(2, adapter.TotalBackendCallCount, "confirmation preflight reads and validates without a public read call");
+                var preview = JsonConvert.DeserializeObject<PatchBatchResult>(blocked.DataJson).Targets.Single().Preview.Single();
+                AssertEqual("Debug.Print \"old\"", preview.Before, "confirmation shows the original line");
+                AssertEqual("Debug.Print \"new\"", preview.After, "confirmation shows the proposed line");
+                AssertTrue(adapter.CountVbaCalls(FakeVbaOperation.ReadModule) > 0, "preflight reads the live module");
                 AssertEqual(0, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "confirmation preflight does not write VBA");
                 AssertContains(adapter.VbaModuleCode, "\"old\"", "blocked mutation leaves code unchanged");
 
@@ -1491,20 +1492,12 @@ namespace RNAssistant.Harness
                 var backupStore = new VbaJournalStore(paths);
                 var executor = new OfficeToolExecutor(adapter, backupStore, new SkillStore(paths));
                 var session = NewSession(adapter);
-                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 executor.BindResourceAuthority(session);
                 var target = executor.ResourceGateway.ResolveIntentTarget(session, "VBA module: Module1").Reference;
                 var original = executor.ResourceGateway.Read(session, new ResourceReadRequest {
                     Reference = new ResourceRef(target.Uri), Representation = "source", MaxChars = 32000 }).Result.Resource.Reference;
 
-                var command = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", new JArray(new JObject
-                    {
-                        ["find"] = "\"old\"",
-                        ["text"] = "\"new\""
-                    }));
+                var command = VbaPatchCommand("Module1", Edit("Debug.Print \"old\"", "Debug.Print \"new\""));
                 var pending = PrepareVbaNative(executor, session, command);
                 var waiting = ToolRunResultFactory.Create(pending.Record);
                 AssertEqual("awaiting_confirmation", waiting.Status, "mutation waits for confirmation");
@@ -1525,7 +1518,7 @@ namespace RNAssistant.Harness
                     AssertEqual("Module1.Main", adapter.RanMacros.Last(),
                         "another executor acquires document access while confirmation waits");
                 }
-                adapter.VbaModuleCode = "Sub Main()\nDebug.Print \"changed elsewhere\"\nEnd Sub";
+                adapter.VbaModuleCode += "\n' changed elsewhere";
                 var replacement = otherExecutor.ResourceGateway.Read(otherSession, new ResourceReadRequest {
                     Reference = new ResourceRef(target.Uri), Representation = "source", MaxChars = 32000 }).Result.Resource.Reference;
                 AssertTrue(original.Revision != replacement.Revision, "competing observed state has a new logical revision");
@@ -1535,16 +1528,14 @@ namespace RNAssistant.Harness
                 var refused = ConfirmVbaNative(pending);
                 var stale = ToolRunResultFactory.Create(refused);
 
-                AssertEqual("stale_vba_module", stale.ErrorCode, "confirmed stale mutation rejected");
+                AssertEqual("source_changed", stale.ErrorCode, "confirmed stale mutation rejected");
                 AssertContains(adapter.VbaModuleCode, "changed elsewhere", "stale mutation does not overwrite external change");
                 AssertEqual(0, backupStore.List("Excel", "doc").Count, "stale mutation does not create a needless backup");
                 var afterRefusal = executor.ResourceAuthority.Store.Capture(scope);
                 AssertTrue(!refused.MayHaveDispatched && refused.AuthorityCommitId == null, "guard refusal cannot publish a mutation over the competing head");
-                var drift = afterRefusal.Commits.Single(item => item.NewGeneration > beforeRefusal.Generation);
-                AssertEqual(AuthorityCommitReason.ExternalDrift, drift.Reason, "guard mismatch is a separate conservative drift observation");
-                AssertEqual(ResourceEffectOutcome.ExternalDriftObserved, drift.Effect.Outcome, "refusal does not invent a successful or uncertain write effect");
-                AssertEqual(HeadKnowledge.Unknown, afterRefusal.GetHead(target.Identity).Knowledge, "uncaptured replacement is Unknown, never the stale prepared revision");
-                AssertEqual(replacement.Revision, drift.HeadChanges.Single().Before.Revision.Revision, "drift is based on the competing head, not the prepared one");
+                AssertEqual(beforeRefusal.Generation, afterRefusal.Generation, "refusal leaves the observed replacement authoritative");
+                AssertEqual(replacement.Revision, afterRefusal.GetHead(target.Identity).Revision.Revision,
+                    "the competing head remains current");
                 var retained = executor.ResourceGateway.Read(session, new ResourceReadRequest {
                     Reference = replacement, Representation = "source", MaxChars = 32000 }).Result;
                 AssertContains(retained.Text, "changed elsewhere", "guard refusal preserves the competing historical snapshot");
@@ -1879,23 +1870,10 @@ namespace RNAssistant.Harness
                 var backupStore = new VbaJournalStore(paths);
                 var executor = new OfficeToolExecutor(adapter, backupStore, new SkillStore(paths));
                 var session = NewSession(adapter);
-                var command = new ToolInvocation { ToolId = "vba.module.patch" };
-                command.Arguments["moduleName"] = "Module2";
-                command.Arguments["targets"] = new JArray
-                {
-                    new JObject
-                    {
-                        ["find"] = "\"old\"",
-                        ["text"] = "\"new\""
-                    },
-                    new JObject
-                    {
-                        ["find"] = "End Sub",
-                        ["text"] = "End Sub\nPublic Sub Added()\nEnd Sub"
-                    }
-                };
-
-                var result = executor.ExecuteManual(command, new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings { AutoConfirmToolActions = true }, false, false, session);
+                var command = VbaPatchCommand("Module2", Edit("Debug.Print \"old\"", "Debug.Print \"new\""),
+                    Edit("End Sub", "End Sub\nPublic Sub Added()\nEnd Sub"));
+                var result = executor.ExecuteManual(command, executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, session);
 
                 AssertTrue(result.Success, "patch result");
                 AssertContains(adapter.GetVbaModuleCode("Module2"), "\"new\"", "module2 updated");
@@ -1911,18 +1889,9 @@ namespace RNAssistant.Harness
                 AssertTrue(ReadVbaSource(executor, session, "Module2").Complete,
                     "complete source refreshes the module before the next patch");
 
-                var mixedNoOp = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module2",
-                        "patch", new JArray(
-                            new JObject { ["find"] = "\"new\"", ["text"] = "\"new\"" },
-                            new JObject { ["find"] = "Sub Run()", ["text"] = "Sub RunFixed()" })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false,
-                    session);
+                var mixedNoOp = executor.ExecuteManual(VbaPatchCommand("Module2",
+                    Edit("Debug.Print \"new\"", "Debug.Print \"new\""), Edit("Sub Run()", "Sub RunFixed()")),
+                    executor.GetControllerTools().ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(mixedNoOp.Success, "already-satisfied hunk does not abort later exact replacements");
                 AssertContains(adapter.GetVbaModuleCode("Module2"), "Sub RunFixed()", "later hunk still changes source");
 
@@ -1931,41 +1900,29 @@ namespace RNAssistant.Harness
 
                 var writesBeforeNoOp = adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule);
                 var backupsBeforeNoOp = backupStore.List("Excel", "doc").Count;
-                var allNoOp = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module2",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "Sub RunFixed()",
-                            ["text"] = "Sub RunFixed()"
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false,
-                    session);
+                var allNoOp = executor.ExecuteManual(VbaPatchCommand("Module2", Edit("Sub RunFixed()", "Sub RunFixed()")),
+                    executor.GetControllerTools().ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(allNoOp.Success, "all-no-op patch completes successfully");
-                AssertContains(allNoOp.DataJson, "\"changed\":false", "all-no-op patch reports its outcome");
+                AssertEqual(ResourceTargetStatus.Unchanged, JsonConvert.DeserializeObject<PatchBatchResult>(allNoOp.DataJson)
+                    .Targets.Single().Status, "all-no-op patch reports its outcome");
                 AssertEqual(writesBeforeNoOp, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule),
                     "all-no-op patch performs no backend write");
                 AssertEqual(backupsBeforeNoOp, backupStore.List("Excel", "doc").Count,
                     "all-no-op patch creates no mutation backup");
 
-                var malformed = new ToolInvocation { ToolId = "vba.module.patch" };
-                malformed.Arguments["moduleName"] = "Module2";
-                malformed.Arguments["targets"] = "[{\"op\":\"replace\"}}trailing";
-                var malformedResult = executor.ExecuteManual(malformed, new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings { AutoConfirmToolActions = true }, false, false);
+                var malformed = Command("core.patch", "targets", "[{\"op\":\"replace\"}}trailing");
+                var malformedResult = executor.ExecuteManual(malformed, executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(!malformedResult.Success, "malformed patch rejected");
                 AssertContains(malformedResult.Message,
-                    "$.patch has the wrong JSON type",
+                    "$.targets has the wrong JSON type",
                     "native schema gate rejects a stringified patch");
 
-                var emptyAnchor = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module2",
-                    "patch", new JArray(new JObject { ["find"] = string.Empty, ["text"] = "Debug.Print 1" }));
-                var emptyAnchorResult = executor.ExecuteManual(emptyAnchor, new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings { AutoConfirmToolActions = true }, false, false);
+                var invalid = PatchTargets(PatchSection("VBA module: Module2", LineHunk("End Sub", "Debug.Print 1")));
+                invalid[0]["edits"][0]["old"] = string.Empty;
+                var emptyAnchor = Command("core.patch", "targets", invalid);
+                var emptyAnchorResult = executor.ExecuteManual(emptyAnchor, executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(!emptyAnchorResult.Success, "empty exact block rejected");
                 AssertContains(emptyAnchorResult.Message, "shorter than minLength", "empty exact block schema diagnostic");
             });
@@ -1973,78 +1930,28 @@ namespace RNAssistant.Harness
 
         private static void VbaExactPatchPreservesCompleteLines()
         {
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+            WithTempExecutor((executor, adapter) =>
             {
                 adapter.VbaModuleCode = "Option Explicit\r\nPublic Sub Run()\r\nDebug.Print 1\r\nEnd Sub";
-                var result = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(
-                            new JObject
-                            {
-                                ["find"] = "Debug.Print 1",
-                                ["text"] = "Dim value As Long\nDebug.Print 1"
-                            },
-                            new JObject
-                            {
-                                ["find"] = "Debug.Print 1",
-                                ["text"] = "Debug.Print 1\nvalue = 2"
-                            })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-
-                AssertTrue(result.Success, "ordered exact hunks patch successfully: " + result.Message);
-                AssertEqual(
-                    "Option Explicit\r\nPublic Sub Run()\r\nDim value As Long\r\nDebug.Print 1\r\nvalue = 2\r\nEnd Sub",
-                    adapter.VbaModuleCode,
-                    "exact hunks preserve CRLF and untouched source");
+                var command = VbaPatchCommand("Module1",
+                    Edit("Debug.Print 1", "Dim value As Long\r\nDebug.Print 1"),
+                    Edit("End Sub", "value = 2\r\nEnd Sub"));
+                var result = executor.ExecuteManual(command, executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, NewSession(adapter));
+                AssertTrue(result.Success, "two edits against the original source: " + result.Message);
+                AssertEqual("Option Explicit\r\nPublic Sub Run()\r\nDim value As Long\r\nDebug.Print 1\r\nvalue = 2\r\nEnd Sub",
+                    adapter.VbaModuleCode, "exact edits preserve CRLF and untouched source");
             });
 
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+            foreach (var prefix in new[] { "", "A\r\n" })
+            WithTempExecutor((executor, adapter) =>
             {
-                adapter.VbaModuleCode = "A\r\nB\r\n";
-                var appended = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "B",
-                            ["text"] = "B\nC"
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-
-                AssertTrue(appended.Success, "exact replacement can append after a unique block");
-                AssertEqual("A\r\nB\r\nC\r\n", adapter.VbaModuleCode,
-                    "exact replacement normalizes LF to CRLF without trimming content");
-            });
-
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
-            {
-                adapter.VbaModuleCode = "A\r\n";
-                var appended = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "A",
-                            ["text"] = "A\nB"
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-
-                AssertTrue(appended.Success, "exact hunk may append to a terminated module");
-                AssertEqual("A\r\nB\r\n", adapter.VbaModuleCode,
-                    "unchanged suffix preserves the module's final transport terminator");
+                adapter.VbaModuleCode = prefix + "B\r\n";
+                var result = executor.ExecuteManual(VbaPatchCommand("Module1", Edit("B", "B\nC")),
+                    executor.GetControllerTools().ToList(), new AppSettings { AutoConfirmToolActions = true },
+                    false, false, NewSession(adapter));
+                AssertTrue(result.Success, "append after a unique block: " + result.Message);
+                AssertEqual(prefix + "B\nC\r\n", adapter.VbaModuleCode, "literal LF and original final CRLF survive");
             });
         }
 
@@ -2099,21 +2006,13 @@ namespace RNAssistant.Harness
             WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
                 adapter.VbaModuleCode = "Sub Main()\nEnd Sub";
-                var command = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", new JArray(new JObject
-                    {
-                        ["op"] = "replaceLines",
-                        ["startLine"] = 2,
-                        ["deleteCount"] = 5,
-                        ["text"] = "End Sub"
-                    }));
-
-                var result = executor.ExecuteManual(command, OfficeToolCatalog.ForHost(adapter.HostName).ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false);
+                var targets = PatchTargets(PatchSection("VBA module: Module1", LineHunk("End Sub", "End Sub")));
+                targets[0]["edits"][0]["startLine"] = 2;
+                var result = executor.ExecuteManual(Command("core.patch", "targets", targets), executor.GetControllerTools().ToList(),
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, NewSession(adapter));
 
                 AssertTrue(!result.Success, "unchecked line deletion mode rejected by schema");
-                AssertEqual("invalid_arguments", result.ErrorCode, "removed addressing mode fails before patch execution");
+                AssertEqual("invalid_edit", result.ErrorCode, "removed addressing mode fails before patch execution");
                 AssertEqual("Sub Main()\nEnd Sub", adapter.VbaModuleCode, "removed addressing mode leaves module unchanged");
             });
         }
@@ -2138,11 +2037,7 @@ namespace RNAssistant.Harness
                     "End Sub";
 
                 var rejected = executor.ExecuteManual(
-                    Command(
-                        "vba.module.write",
-                        "moduleName", "Module1",
-                        "code", duplicateCode,
-                        "mode", "updateOnly"),
+                    Command("core.write", "target", "VBA module: Module1", "content", duplicateCode),
                     tools,
                     settings,
                     false,
@@ -2171,11 +2066,7 @@ namespace RNAssistant.Harness
                     "    mValue = input\n" +
                     "End Property";
                 var accepted = executor.ExecuteManual(
-                    Command(
-                        "vba.module.write",
-                        "moduleName", "Module1",
-                        "code", propertyCode,
-                        "mode", "updateOnly"),
+                    Command("core.write", "target", "VBA module: Module1", "content", propertyCode),
                     tools,
                     settings,
                     false,
@@ -2199,14 +2090,7 @@ namespace RNAssistant.Harness
                     "initial source resource snapshot read");
 
                 var first = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "B",
-                            ["text"] = "X\nB"
-                        })),
+                    VbaPatchCommand("Module1", Edit("B", "X\nB")),
                     tools,
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
@@ -2215,14 +2099,7 @@ namespace RNAssistant.Harness
                 AssertTrue(first.Success, "first exact patch changes the surrounding source");
                 AssertEqual("A\nX\nB\nC", adapter.VbaModuleCode, "first patch applied in memory then replaced whole module");
 
-                var staleSource = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", new JArray(new JObject
-                    {
-                        ["find"] = "A\nB",
-                        ["text"] = "A\nY"
-                    }));
+                var staleSource = VbaPatchCommand("Module1", Edit("A\nB", "A\nY"));
                 var rejected = executor.ExecuteManual(
                     staleSource,
                     tools,
@@ -2230,9 +2107,10 @@ namespace RNAssistant.Harness
                     false,
                     false,
                     session);
-                AssertEqual("vba_patch_not_found", rejected.ErrorCode,
+                AssertEqual("context_not_found", rejected.ErrorCode,
                     "an exact patch is checked against current live source");
-                AssertContains(rejected.Message, "hunk 1", "stale patch identifies the failed hunk");
+                AssertEqual(1, JsonConvert.DeserializeObject<PatchBatchResult>(rejected.DataJson).Targets.Single().Diagnostic.Edit.Value,
+                    "stale patch identifies the failed edit");
                 AssertEqual("A\nX\nB\nC", adapter.VbaModuleCode, "stale exact patch leaves current module intact");
                 AssertEqual(1, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule),
                     "stale exact hunk never reaches the backend writer");
@@ -2266,14 +2144,7 @@ namespace RNAssistant.Harness
                     "End Sub";
 
                 var rejected = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = find,
-                            ["text"] = text
-                        })),
+                    VbaPatchCommand("Module1", Edit(find, text)),
                     tools,
                     settings,
                     false,
@@ -2317,16 +2188,8 @@ namespace RNAssistant.Harness
             WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
                 adapter.VbaModuleCode = "Sub Main()\n    Debug.Print \"old\"\nEnd Sub";
-                var result = executor.ExecuteManual(
-                    Command("vba.module.patch", "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "debug.print \"old\"",
-                            ["text"] = "Debug.Print \"new\""
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName)
-                        .Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true }, false, false);
+                var result = executor.ExecuteManual(VbaPatchCommand("Module1", Edit("debug.print \"old\"", "Debug.Print \"new\"")),
+                    executor.GetControllerTools().ToList(), new AppSettings { AutoConfirmToolActions = true }, false, false, NewSession(adapter));
                 AssertTrue(result.Success, "unique format-equivalent VBA line can be patched");
                 AssertEqual("Sub Main()\nDebug.Print \"new\"\nEnd Sub", adapter.VbaModuleCode,
                     "only the matched complete line is replaced");
@@ -2392,31 +2255,25 @@ namespace RNAssistant.Harness
                 adapter.VbaWriteTransform = code =>
                     code.Replace("Sub Main()", "sub Main ( )") + "\r\n\r\n";
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths));
-                var patch = new JArray
-                {
-                    new JObject
-                    {
-                        ["find"] = "Sub Main()\nDebug.Print \"old\"",
-                        ["text"] = "Sub Main()\nDebug.Print \"new\""
-                    }
-                };
-                var command = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", patch);
+                var command = VbaPatchCommand("Module1", Edit("Sub Main()\r\nDebug.Print \"old\"", "Sub Main()\r\nDebug.Print \"new\""));
 
                 var result = executor.ExecuteManual(
                     command,
                     OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
                     new AppSettings { AutoConfirmToolActions = true },
                     false,
-                    false);
+                    false, NewSession(adapter));
 
                 AssertTrue(result.Success, "VBE-normalized patch result");
                 AssertContains(adapter.VbaModuleCode, "\"new\"", "patch was applied");
-                var data = JObject.Parse(result.DataJson);
-                AssertEqual(true, (bool)data["vbeNormalized"], "VBE normalization reported");
-                AssertEqual(VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode), (string)data["codeSha256"], "actual read-back hash returned");
+                var mutation = new VbaJournalStore(paths).ListMutations("Excel", "doc").Single();
+                AssertEqual(VbaMutationStatuses.Committed, mutation.Terminal.Status, "normalized source is verified");
+                AssertTrue(mutation.Prepared.IntendedAfterCodeSha256 != mutation.Terminal.ActualCodeSha256,
+                    "the host reformatted the proposed text");
+                AssertEqual(mutation.Prepared.IntendedAfterComparableCodeSha256, mutation.Terminal.ActualComparableCodeSha256,
+                    "the verified source is VBE-equivalent");
+                AssertEqual(VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode), mutation.Terminal.ActualCodeSha256,
+                    "journal retains the actual read-back hash");
             });
         }
 
@@ -2970,31 +2827,18 @@ namespace RNAssistant.Harness
                     var adapter = new FakeOfficeAdapter { VbaModuleCode = sample.Source };
                     var store = new VbaJournalStore(paths);
                     var executor = new OfficeToolExecutor(adapter, store, new SkillStore(paths));
-                    var operations = new JArray();
-                    if (sample.ChangeFirst)
-                    {
-                        operations.Add(new JObject
-                        {
-                            ["find"] = "Sub One()",
-                            ["text"] = "Sub Changed()"
-                        });
-                    }
-                    operations.Add(new JObject
-                    {
-                        ["find"] = sample.Find,
-                        ["text"] = "Debug.Print 1\nEnd Sub"
-                    });
-                    var result = executor.ExecuteManual(
-                        Command("vba.module.patch", "moduleName", "Module1", "patch", operations),
-                        OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                        new AppSettings { AutoConfirmToolActions = sample.AutoConfirm },
-                        false,
-                        false);
+                    var edits = new List<TextEditIntent>();
+                    if (sample.ChangeFirst) edits.Add(Edit("Sub One()", "Sub Changed()"));
+                    edits.Add(Edit(sample.Find, "Debug.Print 1\nEnd Sub"));
+                    var result = executor.ExecuteManual(VbaPatchCommand("Module1", edits.ToArray()),
+                        executor.GetControllerTools().ToList(), new AppSettings { AutoConfirmToolActions = sample.AutoConfirm },
+                        false, false, NewSession(adapter));
                     AssertTrue(!result.Success, "ambiguous exact block rejected");
-                    AssertEqual("vba_patch_ambiguous", result.ErrorCode, "ambiguous exact block error");
+                    AssertEqual("ambiguous_context", result.ErrorCode, "ambiguous exact block error");
                     AssertTrue(!string.Equals("awaiting_confirmation", result.Status, StringComparison.OrdinalIgnoreCase), "ambiguous patch fails before confirmation");
-                    AssertContains(result.Message, "contextBefore or contextAfter", "ambiguous exact block recovery guidance");
-                    AssertEqual(2, (int)JObject.Parse(result.DataJson)["matchCount"], "tool reports overlapping matches");
+                    var diagnostic = JsonConvert.DeserializeObject<PatchBatchResult>(result.DataJson).Targets.Single().Diagnostic;
+                    AssertEqual("refine_context", diagnostic.NextAction, "ambiguous edit recovery guidance");
+                    AssertEqual(2, diagnostic.Candidates.Count, "tool reports overlapping matches");
                     AssertEqual(sample.Source, adapter.VbaModuleCode, "no earlier operation is partially written");
                     AssertEqual(0, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule),
                         "ambiguous patch never dispatches a write");
@@ -3031,70 +2875,27 @@ namespace RNAssistant.Harness
 
         private static void VbaExactPatchPreservesBoundaryNewlines()
         {
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+            foreach (var sample in new[]
             {
-                adapter.VbaModuleCode = "A\nB\nC";
-                var result = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "B",
-                            ["text"] = "X\n"
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-                AssertTrue(result.Success, "exact newline patch result");
-                AssertEqual("A\nX\n\nC", adapter.VbaModuleCode,
-                    "runtime preserves the newline explicitly supplied inside replacement text");
-            });
-
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
+                new { Source = "A\nB\nC", Old = "B", New = "X\n", Expected = "A\nX\n\nC" },
+                new { Source = "A\nB\n\nC", Old = "B\n", New = "X", Expected = "A\nX\nC" },
+                new { Source = "P\r\nA\r\nB\r\nS", Old = "A\r\nB", New = "\nA\n\nB\n", Expected = "P\r\n\nA\n\nB\n\r\nS" }
+            })
+            WithTempExecutor((executor, adapter) =>
             {
-                adapter.VbaModuleCode = "A\nB\n\nC";
-                var result = executor.ExecuteManual(
-                    Command(
-                        "vba.module.patch",
-                        "moduleName", "Module1",
-                        "patch", new JArray(new JObject
-                        {
-                            ["find"] = "B\n",
-                            ["text"] = "X"
-                        })),
-                    OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-                AssertTrue(result.Success, "exact source may include a blank-line boundary");
-                AssertEqual("A\nX\nC", adapter.VbaModuleCode, "only the exact matched bytes are replaced");
-            });
-
-            WithTempExecutor(delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
-            {
-                adapter.VbaModuleCode = "P\r\nA\r\nB\r\nS";
-                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
-                var parsed = ParseV8(
-                    "{\"action\":\"execute\",\"reason\":\"Apply the exact patch.\",\"tool_calls\":[{\"name\":\"vba.module.patch\",\"arguments\":{\"moduleName\":\"Module1\",\"patch\":[{\"find\":\"A\\nB\",\"text\":\"\\nA\\n\\nB\\n\"}]}}],\"message\":\"patch\"}",
-                    tools.ToArray());
+                adapter.VbaModuleCode = sample.Source;
+                var tools = executor.GetControllerTools().ToList();
+                var command = VbaPatchCommand("Module1", Edit(sample.Old, sample.New));
+                var wire = ModelProtocolWire.WriteAcceptedCall("Apply the exact patch.", "patch",
+                    new ConversationToolCall { Name = command.ToolId, Arguments = JObject.FromObject(command.Arguments) });
+                var parsed = ParseV8(wire, tools.ToArray());
                 AssertTrue(parsed.Success, "raw model JSON with escaped newlines parses");
-                var invocation = new ToolInvocation
-                {
-                    ToolCallId = "fixture_vba",
-                    ToolId = parsed.Response.ToolCalls[0].Name
-                };
+                var invocation = new ToolInvocation { ToolCallId = "fixture_vba", ToolId = parsed.Response.ToolCalls[0].Name };
                 ToolArgumentNormalizer.AddProperties(parsed.Response.ToolCalls[0].Arguments, invocation.Arguments);
-                var result = executor.ExecuteManual(
-                    invocation,
-                    tools,
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false);
-                AssertTrue(result.Success, "model-originated exact patch executes");
-                AssertEqual("P\r\n\r\nA\r\n\r\nB\r\n\r\nS", adapter.VbaModuleCode,
-                    "JSON normalization preserves leading, internal, and trailing newlines and only converts them to CRLF");
+                var result = executor.ExecuteManual(invocation, tools, new AppSettings { AutoConfirmToolActions = true },
+                    false, false, NewSession(adapter));
+                AssertTrue(result.Success, "model-originated exact patch executes: " + result.Message);
+                AssertEqual(sample.Expected, adapter.VbaModuleCode, "leading, internal and trailing newlines are literal");
             });
         }
 
@@ -3313,27 +3114,23 @@ namespace RNAssistant.Harness
                         "scripted success without write"));
                 var backupStore = new VbaJournalStore(paths);
                 var executor = new OfficeToolExecutor(adapter, backupStore, new SkillStore(paths));
-                var command = Command(
-                    "vba.module.patch",
-                    "moduleName", "Module1",
-                    "patch", new JArray(new JObject
-                    {
-                        ["find"] = "\"old\"",
-                        ["text"] = "\"new\""
-                    }));
+                var command = VbaPatchCommand("Module1", Edit("Debug.Print \"old\"", "Debug.Print \"new\""));
 
                 var result = executor.ExecuteManual(command, OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true }, false, false);
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, NewSession(adapter));
 
                 AssertTrue(!result.Success, "write drift is not reported as success");
                 AssertEqual("error", result.Status,
                     "verified unchanged state is a definite not-applied error");
-                AssertEqual("vba_patch_verify_mismatch", result.ErrorCode, "write drift error code");
-                AssertContains(result.DataJson, "expectedCodeSha256", "expected hash returned");
-                AssertContains(result.DataJson, "actualCodeSha256", "actual hash returned");
+                AssertEqual("vba_write_verify_mismatch", result.ErrorCode, "write drift preserves the owner error");
+                var mutation = backupStore.ListMutations("Excel", "doc").Single();
+                AssertEqual(VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode.Replace("\"old\"", "\"new\"")),
+                    mutation.Prepared.IntendedAfterCodeSha256, "expected hash retained");
+                AssertEqual(VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode),
+                    mutation.Terminal.ActualCodeSha256, "actual hash retained");
                 AssertEqual(1, backupStore.List("Excel", "doc").Count, "rollback backup retained");
                 AssertEqual(VbaMutationStatuses.NotApplied,
-                    backupStore.ListMutations("Excel", "doc").Single().Terminal.Status,
+                    mutation.Terminal.Status,
                     "read-back drift matching before state is durably not applied");
             });
         }
@@ -3349,12 +3146,10 @@ namespace RNAssistant.Harness
                     RNAssistant.Office.Domains.Vba.VbaBackendActionResult.Ok(
                         "scripted success without delete"));
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths));
-                var command = Command(
-                    "vba.module.delete",
-                    "moduleName", "Module1");
+                var command = Command(ResourceMutationToolCatalog.Delete, "target", "VBA module: Module1");
 
                 var result = executor.ExecuteManual(command, OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
-                    new AppSettings { AutoConfirmToolActions = true }, false, false);
+                    new AppSettings { AutoConfirmToolActions = true }, false, false, NewSession(adapter));
 
                 AssertTrue(!result.Success, "delete drift is not reported as success");
                 AssertEqual("vba_delete_verify_failed", result.ErrorCode, "delete drift error code");
@@ -3795,8 +3590,7 @@ namespace RNAssistant.Harness
                 var secondSession = NewSession(adapter);
                 AssertEqual(before, ReadVbaSource(second, secondSession, "Module1").Text,
                     "second chat observes the source before another mutation");
-                var queuedCommand = Command("vba.module.patch", "moduleName", "Module1", "patch",
-                    new JArray(new JObject { ["find"] = "\"before\"", ["text"] = "\"queued\"" }));
+                var queuedCommand = VbaPatchCommand("Module1", Edit("Debug.Print \"before\"", "Debug.Print \"queued\""));
                 AssertTrue(string.IsNullOrWhiteSpace(queuedCommand.RuntimeGuardJson), "queued call has not prepared a guard");
 
                 using (var enteredWrite = new ManualResetEventSlim(false))
@@ -3824,7 +3618,7 @@ namespace RNAssistant.Harness
                         return code;
                     };
                     var writeTask = Task.Run(() => first.ExecuteManual(
-                        Command("vba.module.write", "moduleName", "Module1", "code", after),
+                        Command("core.write", "target", "VBA module: Module1", "content", after),
                         tools, settings, false, false, firstSession));
                     Task<ToolRunResult> queuedTask = null;
                     try
@@ -3848,7 +3642,7 @@ namespace RNAssistant.Harness
                     }
 
                     AssertTrue(writeTask.GetAwaiter().GetResult().Success, "first mutation succeeds");
-                    AssertEqual("vba_patch_not_found", queuedTask.GetAwaiter().GetResult().ErrorCode,
+                    AssertEqual("context_not_found", queuedTask.GetAwaiter().GetResult().ErrorCode,
                         "queued patch validates its exact hunk after acquiring the gate");
                     AssertEqual(1, writeCalls, "stale queued mutation never dispatches a second write");
                     AssertEqual(after, adapter.VbaModuleCode, "first mutation source is preserved");
@@ -3893,7 +3687,7 @@ namespace RNAssistant.Harness
                     var snapshotReads = adapter.DocumentSnapshotReadCount;
                     var observedCode = string.Empty;
                     var writeTask = Task.Run(() => first.ExecuteManual(
-                        Command("vba.module.write", "moduleName", "Module1", "code", after),
+                        Command("core.write", "target", "VBA module: Module1", "content", after),
                         tools, settings, false, false, session));
                     Task<string> readTask = null;
                     try
