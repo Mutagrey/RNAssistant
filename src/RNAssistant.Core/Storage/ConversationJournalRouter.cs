@@ -341,8 +341,8 @@ namespace RNAssistant.Core.Storage
 
         public IReadOnlyList<KeyValuePair<int, SessionEvent>> ReadRequestPage(ConversationMetadata chat, string run, long? before, CancellationToken token, string step = null)
         { return ForAddress(chat).ReadRequestPage(chat, run, before, token, step); }
-        public IReadOnlyList<SessionEvent> ReadEvents(ConversationMetadata chat, SessionEventReadMode mode, CancellationToken token)
-        { return ForAddress(chat).ReadEvents(chat, mode, token); }
+        public IReadOnlyList<SessionEvent> Read(ConversationMetadata chat, SessionEventReadMode mode, CancellationToken token)
+        { return ForAddress(chat).Read(chat, mode, token); }
         public SessionEvent ReadModelEvent(ConversationMetadata chat, string eventId, CancellationToken token)
         { return ForAddress(chat).ReadModelEvent(chat, eventId, token); }
 

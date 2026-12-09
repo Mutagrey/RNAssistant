@@ -45,7 +45,7 @@ namespace RNAssistant.Office
             {
                 var query = request.ToViewQueryRequest(view);
                 var derived = request.ScopeToRun ? _conversationRouter.ForAddress(session).ReadRunTrajectory(session, query, token) :
-                    _trajectoryQuery.QueryView(_conversationRouter.ReadEvents(session, SessionEventReadMode.Validated, token), query);
+                    _trajectoryQuery.QueryView(_conversationRouter.Read(session, SessionEventReadMode.Validated, token), query);
                 return new ChatTrajectoryResponse
                 {
                     ChatId = session.Id,
@@ -66,7 +66,7 @@ namespace RNAssistant.Office
             var unfiltered = (raw.EventTypes == null || raw.EventTypes.Count == 0) && !raw.MinSequence.HasValue && !raw.MaxSequence.HasValue &&
                 new[] { raw.Search, raw.RunId, raw.TurnId, raw.StepId, raw.ResourceUri, raw.ToolCallId, raw.ArtifactId, raw.Status, raw.Visibility }.All(string.IsNullOrWhiteSpace);
             var page = unfiltered && session.Revision > 0 ? _conversationRouter.ReadRawPage(session, raw, token) :
-                _trajectoryQuery.Query(_conversationRouter.ReadEvents(session, SessionEventReadMode.Validated, token), raw);
+                _trajectoryQuery.Query(_conversationRouter.Read(session, SessionEventReadMode.Validated, token), raw);
             return new ChatTrajectoryResponse
             {
                 ChatId = session.Id,
@@ -94,7 +94,7 @@ namespace RNAssistant.Office
             // Reservation precedes complete stream validation and ZIP construction; no UI/COM
             // work runs in the producer, and the captured stream never changes during delivery.
             return Task.Run(() => new TrajectoryExportDownloadService(_trajectoryExportService, _resourceData).Open(
-                source, () => _conversationRouter.ReadEvents(source, SessionEventReadMode.RequireComplete, token), selection, token), token);
+                source, () => _conversationRouter.Read(source, SessionEventReadMode.RequireComplete, token), selection, token), token);
         }
 
         public Task<ChatEventPayloadResponse> GetChatEventPayloadAsync(ChatEventPayloadRequest request, CancellationToken token)

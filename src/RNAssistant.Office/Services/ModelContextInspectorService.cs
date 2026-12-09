@@ -70,7 +70,7 @@ namespace RNAssistant.Office.Services
                 if (candidates.Count > 50) response.NextBeforeSequence = candidates[49].Value.Sequence;
                 return response;
             }
-            var all = indexedEvents != null ? indexedEvents.ReadEvents(session, SessionEventReadMode.RequireComplete, token)
+            var all = indexedEvents != null ? indexedEvents.Read(session, SessionEventReadMode.RequireComplete, token)
                 : _events.Read(session, SessionEventReadMode.RequireComplete);
             token.ThrowIfCancellationRequested();
             response.Revision = all.LastOrDefault()?.Sequence ?? session.Revision;

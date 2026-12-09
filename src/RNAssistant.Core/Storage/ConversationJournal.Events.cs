@@ -309,9 +309,9 @@ namespace RNAssistant.Core.Storage
         }
 
         IReadOnlyList<SessionEvent> IEventStore.Read(ConversationMetadata session, SessionEventReadMode mode)
-        { return ReadEvents(session, mode, CancellationToken.None); }
+        { return Read(session, mode, CancellationToken.None); }
 
-        public IReadOnlyList<SessionEvent> ReadEvents(ConversationMetadata session, SessionEventReadMode mode, CancellationToken token)
+        public IReadOnlyList<SessionEvent> Read(ConversationMetadata session, SessionEventReadMode mode, CancellationToken token)
         { return ReadEventRange(session, mode, null, token); }
 
         internal TrajectoryViewPage ReadRunTrajectory(ConversationMetadata session, TrajectoryViewQueryRequest request, CancellationToken token)
