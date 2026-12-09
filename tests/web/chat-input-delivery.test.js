@@ -1,80 +1,45 @@
 "use strict";
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { chromium } = require("playwright");
-const root = path.resolve(__dirname, "../../web");
-const read = file => fs.readFileSync(path.join(root, file), "utf8");
+const { withPreviewPage } = require("./preview-session");
 
-(async () => {
-  const browser = await chromium.launch({ headless: true,
-    ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+withPreviewPage(async ({ page, errors, chatNode }) => {
     page.setDefaultTimeout(5000);
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    const html = read("index.html").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<link rel="stylesheet" href="([^"?]+)[^"]*">/g, (_, file) => "<style>" + read(file) + "</style>");
-    await page.setContent(html);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForFunction(() => state.activeChatId === "preview-chat" && !state.initializePromise);
     await page.evaluate(() => {
-      window.$ = id => document.getElementById(id);
-      window.RNAssistantAgentApproval = { create: () => ({ pendingActivity: () => null, renderDock() {} }) };
-      window.hasActiveMessageEdit = () => false;
-      window.canEditMessage = () => false;
-      window.smallIconButton = title => { const button = document.createElement("button"); button.title = title; return button; };
-      for (const name of ["renderChatResourceNavigation", "appendMessageArtifactCards", "appendQuestionCards",
-        "bindAttachmentActions", "createChat", "clearChat", "compactChatContext", "openActiveDocument",
-        "cancelMessageEdit", "renderContext", "renderContextMeter", "renderModelControls", "renderAttachmentDrafts",
-        "setComposerPickerDisabled", "logOnce", "log"]) window[name] = () => {};
-      // This fixture owns admission/composer behavior; the real Shell is covered by dock-workspace.
-      const chat = $("chatDropZone");
-      document.body.appendChild(chat); chat.style.height = "100vh";
-      document.querySelector(".shell").hidden = true;
-    });
-    for (const file of ["app-core.js", "vendor/purify.min.js", "vendor/marked.min.js", "vendor/highlight.min.js", "app-utils.js",
-      "app-markdown.js", "app-run-view-state.js", "app-agent-model.js", "app-agent.js", "app-agent-activity.js",
-      "app-conversation-state.js", "app-conversation-view.js", "app-messages.js", "app-chat-state.js", "app-chat-composer.js", "app-model-data.js", "app-models.js", "app-attachments.js", "app-conversation-observer.js", "app-conversation-input.js", "app-chat-inbox.js", "app-chat-run.js", "app-chat.js", "app-workspace-chat.js"])
-      await page.addScriptTag({ content: read("js/" + file) });
-    await page.evaluate(async () => {
-      state.activeChatId = "chat"; selectOfficeChatProjection("chat");
-      window.renderAgentPlanDock = window.renderChatSessions = window.bindAttachmentActions = () => {};
-      window.activeChatUsesCurrentDocument = () => true;
-      window.send = (type, payload) => {
-        if (type === "getChatDrafts") return Promise.resolve({ drafts: [] });
-        if (type === "saveChatDraft") return Promise.resolve({ saved: true });
-        if (type === "getChatInbox") return Promise.resolve(window.serverInbox);
-        if (type !== "submitChatInput") throw new Error("Unexpected bridge request: " + type);
+      window.panel = RNAssistantConversationPanel.office("preview-chat");
+      const original = window.send;
+      window.send = (type, payload, ...args) => {
+        if (type === "getChatInbox" && window.serverInbox) return Promise.resolve(serverInbox);
+        if (type === "getChatState" && window.serverInbox) return Promise.resolve({
+          activeChatId: "preview-chat", sessionRevision: serverRevision, inbox: serverInbox,
+          messages: serverMessages.slice(serverStart), messageStartIndex: serverStart,
+          messageTotalCount: serverMessages.length, activeRunViewState: { runId: "run", lifecycle: "running" }
+        });
+        if (type !== "submitChatInput") return original(type, payload, ...args);
         window.submitted = payload;
         return new Promise(resolve => { window.acknowledge = resolve; });
       };
-      window.loadChatState = async () => ({ activeChatId: "chat", sessionRevision: window.serverRevision,
-        messages: window.serverMessages.slice(window.serverStart), messageStartIndex: window.serverStart,
-        messageTotalCount: window.serverMessages.length, inbox: window.serverInbox });
-      await hydrateChatDrafts();
-      bindChatActions();
     });
 
     for (const delivery of ["Steer", "Queue"]) {
-      await page.evaluate(delivery => {
-        clearOfficeChatProjection(); selectOfficeChatProjection("chat");
-        state.chatProjectionRevisions = {}; window.serverRevision = 1; window.serverStart = 0;
+      await page.evaluate(async delivery => {
+        window.serverRevision = (window.serverRevision || 100) + 1;
+        window.serverStart = 0;
         state.settings.RunningMessageDelivery = delivery;
-        state.chatInputEchoes = {}; state.chatInboxes = {}; state.inboxSubmissions = {};
-        state.chatRuns.chat = { runId: "run", activities: [], stream: "Проверяю данные отчёта.\n\n".repeat(60) };
+        state.chatRuns["preview-chat"] = { runId: "run", activities: [], stream: "Проверяю данные отчёта.\n\n".repeat(60) };
         window.serverMessages = [{ Id: "original", Role: "user", Content: "Проверь отчёт" }];
-        state.messages = serverMessages.slice(); state.messageTotalCount = 1;
-        window.serverInbox = { chatId: "chat", epoch: "e", revision: 1, running: true, phase: "executing", items: [] };
+        window.serverInbox = { chatId: "preview-chat", epoch: delivery, revision: 1, runId: "run", running: true, phase: "executing", items: [] };
         window.acknowledge = null;
-        applyChatInbox(serverInbox, true); restoreActiveChatRun(false); renderMessages({ forceScroll: true });
+        await panel.refresh({ latestMessages: true });
       }, delivery);
-      await page.locator("#chatInput").fill("Уточнение во время работы: " + delivery);
+      await chatNode("chatInput").fill("Уточнение во время работы: " + delivery);
       await page.evaluate(() => {
-        const box = $("messages"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
+        const box = panel.node("messages"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
         box.scrollTop -= 500; box.dispatchEvent(new Event("scroll"));
       });
-      if (delivery === "Queue") await page.locator("#chatInput").press("Enter");
-      else await page.locator("#sendButton").click();
+      if (delivery === "Queue") await chatNode("chatInput").press("Enter");
+      else await chatNode("sendButton").click();
       await page.waitForFunction(() => !!window.acknowledge);
       const submitted = await page.evaluate(() => window.submitted);
       assert.equal(submitted.delivery, delivery);
@@ -82,7 +47,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         "only an exact active run accepts immediate steer");
       const receiptBeforeAck = await page.evaluate(() => {
         const bubble = document.querySelector(".inbox-message").getBoundingClientRect();
-        const viewport = $("messages").getBoundingClientRect();
+        const viewport = panel.node("messages").getBoundingClientRect();
         return { visible: bubble.top >= viewport.top && bubble.bottom <= viewport.bottom + 1,
           text: document.querySelector(".inbox-pending-text").textContent };
       });
@@ -90,33 +55,34 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       assert.equal(receiptBeforeAck.visible, true, "clicking Send reveals the new " + delivery + " bubble before acknowledgement");
 
       const manualTop = await page.evaluate(() => {
-        const box = $("messages"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -250 }));
+        const box = panel.node("messages"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -250 }));
         box.scrollTop -= 250; box.dispatchEvent(new Event("scroll"));
+        if (box.scrollHeight - box.clientHeight - box.scrollTop < 100) throw new Error("Expected a scrolled transcript");
         return box.scrollTop;
       });
       await page.evaluate(() => {
-        const acceptedInput = { Id: "input", OperationId: submitted.operationId, Text: submitted.text,
+        const acceptedInput = { Id: "input-" + submitted.delivery, OperationId: submitted.operationId, Text: submitted.text,
           Status: "Applied", Delivery: submitted.delivery, AcceptedRunId: submitted.steerRunId,
           Revision: 2, Attachments: [] };
         // Queue consumption is visible before the history page containing the user message.
         window.serverInbox = { ...serverInbox, revision: 2, items: [] };
         acknowledge({ ...serverInbox, acceptedInput });
       });
-      await page.waitForFunction(() => !RNAssistantConversationInput.isPending("office", { chatId: "chat" }));
-      assert.equal(await page.locator("#chatInput").inputValue(), "");
+      await page.waitForFunction(() => !RNAssistantConversationInput.isPending("office", { chatId: "preview-chat" }));
+      assert.equal(await chatNode("chatInput").inputValue(), "");
       assert.equal(await page.locator(".inbox-message").count(), 1, "history lag cannot make acknowledged text disappear");
-      assert.ok(Math.abs(await page.locator("#messages").evaluate(el => el.scrollTop) - manualTop) < 2,
+      assert.ok(Math.abs(await chatNode("messages").evaluate(el => el.scrollTop) - manualTop) < 2,
         "late acknowledgement preserves a subsequent manual scroll");
       await page.evaluate(() => {
-        state.chatRuns.chat.stream += "Следующие результаты проверки.\n\n".repeat(5);
+        state.chatRuns["preview-chat"].stream += "Следующие результаты проверки.\n\n".repeat(5);
         renderStreamingMessages(true);
       });
-      assert.ok(Math.abs(await page.locator("#messages").evaluate(el => el.scrollTop) - manualTop) < 2,
+      assert.ok(Math.abs(await chatNode("messages").evaluate(el => el.scrollTop) - manualTop) < 2,
         "streaming does not restart following after the user scrolls away");
 
       await page.evaluate(async () => {
         serverRevision++;
-        serverMessages = serverMessages.concat({ Id: "input", Role: "user", RunId: "run", Content: submitted.text },
+        serverMessages = serverMessages.concat({ Id: "input-" + submitted.delivery, Role: "user", RunId: "run", Content: submitted.text },
           { Id: "overlap", Role: "assistant", Content: "Уточнение принято." });
         await pollChatInbox(); // Inbox revision is unchanged; unresolved echoes still trigger history refresh.
       });
@@ -127,27 +93,27 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       await page.evaluate(async () => {
         serverRevision++; serverStart = 2;
         serverMessages.push({ Id: "next-step", Role: "assistant", Content: "Следующий шаг." });
-        applyChatState(await loadChatState());
+        await panel.refresh();
       });
+      await chatNode("messages").getByText("Следующий шаг.", { exact: true }).waitFor();
       assert.equal(await page.locator(".message.user .markdown").filter({ hasText: "Уточнение во время работы: " + delivery }).count(), 1,
         "subsequent tail snapshots cannot erase the consumed queue message");
     }
     await page.evaluate(() => { window.acknowledge = null; });
-    await page.locator("#chatInput").fill("Тот же текст");
-    await page.locator("#sendButton").click();
+    await chatNode("chatInput").fill("Тот же текст");
+    await chatNode("sendButton").click();
     await page.waitForFunction(() => !!window.acknowledge);
-    await page.locator("#chatInput").fill("Новый ввод");
-    await page.locator("#chatInput").fill("Тот же текст");
+    await chatNode("chatInput").fill("Новый ввод");
+    await chatNode("chatInput").fill("Тот же текст");
     await page.evaluate(() => {
-      acknowledge({ chatId: "chat", epoch: "e", revision: 3, items: [], running: true,
+      acknowledge({ chatId: "preview-chat", epoch: serverInbox.epoch, revision: 3, items: [], running: true,
         acceptedInput: { Id: "same-text", OperationId: submitted.operationId, Text: submitted.text,
           Status: "Applied", Delivery: submitted.delivery, AcceptedRunId: submitted.steerRunId,
           Revision: 3, Attachments: [] } });
     });
-    await page.waitForFunction(() => !RNAssistantConversationInput.isPending("office", { chatId: "chat" }));
-    assert.equal(await page.locator("#chatInput").inputValue(), "Тот же текст",
+    await page.waitForFunction(() => !RNAssistantConversationInput.isPending("office", { chatId: "preview-chat" }));
+    assert.equal(await chatNode("chatInput").inputValue(), "Тот же текст",
       "late acknowledgement keeps a later draft with identical text");
     assert.deepEqual(errors, []);
     console.log("PASS chat input delivery: pre-ack echo, history handoff, manual scroll and versioned Office draft");
-  } finally { await browser.close(); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+}).catch(error => { console.error(error); process.exitCode = 1; });
