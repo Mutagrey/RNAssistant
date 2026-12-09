@@ -1721,10 +1721,10 @@ namespace RNAssistant.Harness
                 store.Save(session);
                 var command = new ToolInvocation
                 {
-                    ToolId = "vba.module.write", ToolCallId = "confirmed", RuntimeStepId = "original-step",
+                    ToolId = "core.write", ToolCallId = "confirmed", RuntimeStepId = "original-step",
                     Arguments = new Dictionary<string, object>
                     {
-                        { "moduleName", "Module1" }, { "code", "Sub Main()\nDebug.Print 42\nEnd Sub" }
+                        { "target", "VBA module: Module1" }, { "content", "Sub Main()\nDebug.Print 42\nEnd Sub" }
                     }
                 };
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();

@@ -218,8 +218,15 @@ namespace RNAssistant.Harness
                 quoted.ResponseModelAttemptId = "prior_quoted_finish";
                 current.Messages.Add(quoted);
                 current.Messages.Add(new ChatMessage { Role = "assistant", Activity = new ChatActivity { Kind = "diagnostic" } });
-                current.Messages.Add(ContextAcceptedCall("result"));
-                current.Messages.Add(AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolCallId = "result", ToolId = "excel.inspect" }, TerminalToolResult.Ok("ok")));
+                var call = ContextAcceptedCall("result");
+                call.ToolCallReference = ModelReference.Create(ModelReferenceKind.ToolCall, 1);
+                var reply = AgentJsonProtocol.CreateToolResultMessage(
+                    new ToolInvocation { ToolCallId = call.ToolCallId, ToolId = call.ToolName }, TerminalToolResult.Ok("ok"));
+                reply.RunId = call.RunId;
+                reply.ToolCallReference = call.ToolCallReference;
+                reply.EvidenceReference = ModelReference.Create(ModelReferenceKind.Evidence, 1);
+                current.Messages.Add(call);
+                current.Messages.Add(reply);
                 var result = service.ExecuteAsync(ChatModes.Agent, "Next request", current, NewContext(adapter), new AppSettings(), tools, null)
                     .GetAwaiter().GetResult();
                 AssertEqual("Done", result.AssistantText, "current history, diagnostic and tool-result forms remain usable");

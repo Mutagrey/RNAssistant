@@ -1378,15 +1378,17 @@ namespace RNAssistant.Harness
                                 ["representation"] = "structure" } }));
                 }
                 validResponses.Add("__FINISH__");
-                var responses = new Queue<string>(Enumerable.Repeat("REJECTED_TRACE_SENTINEL", invalidAttempts)
+                var responses = new Queue<string>(Enumerable.Range(1, invalidAttempts)
+                    .Select(attempt => "REJECTED_TRACE_SENTINEL_" + attempt)
                     .Concat(validResponses));
                 var trace = new ModelTracePersistenceService(EventStore(store));
                 var requestCount = 0;
                 var rawByAttempt = new Dictionary<string, string>();
                 LlmCompletionDelegate completion = (settings, messages, options, stream, token) =>
                 {
-                    AssertTrue(!FlattenSimple(messages.ToList()).Contains("REJECTED_TRACE_SENTINEL"),
-                        "rejected payload is absent from every subsequent prompt");
+                    AssertTrue(messages.Where(item => ModelProtocolWire.ReadServiceMessage(item, "format_repair") == null)
+                        .All(item => !(item.Content ?? "").Contains("REJECTED_TRACE_SENTINEL")),
+                        "only the current format repair may quote a rejected payload");
                     trace.Configure(options, captureRaw: true);
                     var requestId = "transport-" + (++requestCount);
                     // Fake transport records; exact real HTTP materialization has its own existing test.
@@ -1435,7 +1437,7 @@ namespace RNAssistant.Harness
                 var rejected = events.Where(item => item.Type == SessionEventTypes.AgentResponseRejected).ToList();
                 var accepted = events.Where(item => item.Type == "model.response.accepted").ToList();
                 var acceptedSteps = outcome == "unknown" ? 6 : 4;
-                AssertEqual(invalidAttempts + acceptedSteps, requestCount, "trace introduces no retry or model request");
+                AssertEqual(invalidAttempts + acceptedSteps, requestCount, "trace introduces no retry or model request: " + result.AssistantText);
                 AssertEqual(invalidAttempts, rejected.Count, "every rejected attempt has a diagnostic event");
                 AssertEqual(acceptedSteps, accepted.Count, "only valid skill/read/write/inspection/final responses are accepted");
                 AssertEqual(requestCount, requests.Select(item => (string)item.Data["ModelAttemptId"]).Distinct().Count(),

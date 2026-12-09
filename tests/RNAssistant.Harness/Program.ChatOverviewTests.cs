@@ -173,12 +173,19 @@ namespace RNAssistant.Harness
 
         private static void ChatOverviewOfficeKernel()
         {
-            WithTempExecutor((executor, adapter) => {
-                var paths = FixturePaths.Value; var store = new ChatStore(paths);
-                var source = AgentChat(store, "Organizer"); var target = AgentChat(store, "Other");
-                executor.BindResourceAuthority(source); executor.BindResourceAuthority(target); store.Save(target);
-                source.Mode = ChatModes.Plan; source.MutationPolicy = MutationPolicy.Deny; store.Save(source);
-                var inbox = new ConversationInboxService(EventStore(store)); var agents = new AgentCommunicationService();
+            WithNativeToolFixture(fixture => {
+                var paths = fixture.Paths;
+                IConversationStore store = fixture.Router;
+                var executor = fixture.Executor;
+                var adapter = fixture.Adapter;
+                var source = fixture.Session;
+                var target = store.CreateTransient(source.Host, source.DocumentKey, source.DocumentTitle, "Other");
+                store.Commit(target, new ConversationCommit());
+                source.Mode = ChatModes.Plan;
+                source.MutationPolicy = MutationPolicy.Deny;
+                store.Commit(source, new ConversationCommit());
+                var inbox = new ConversationInboxService(fixture.Router);
+                var agents = new AgentCommunicationService();
                 agents.Register(OverviewScope(store, inbox, source, paths));
                 executor.AgentCommunication = agents; executor.AgentInbox = inbox;
                 var step = 0; var id = AgentChatAddress.IdFor(target.Id);
@@ -196,16 +203,16 @@ namespace RNAssistant.Harness
                     return Task.FromResult(new LlmCompletionResult { Content = response });
                 };
                 var settings = new AppSettings { AutoCompressContext = false, SmartChatTitles = false, StreamResponses = false, AgentResponseMode = "json_object" };
-                new ConversationRunService(adapter, executor, ConversationStore(store), EventStore(store), complete, null, inbox: inbox)
+                var result = new ConversationRunService(adapter, executor, store, fixture.Router, complete, null, inbox: inbox)
                     .ExecuteAsync(ChatModes.Plan, "Организуй чаты", source, NewContext(adapter), settings,
                         executor.GetControllerTools().ToList(), null, null, null, null, CancellationToken.None).GetAwaiter().GetResult();
-                AssertEqual("Chess research", store.Load(target.Id).Title, "native core.find/read and addressed rename share one run owner");
+                AssertEqual("Chess research", store.Load(target.Id).Title, "addressed rename through Office kernel: " + result.AssistantText);
                 AssertEqual(4, step, "three requested tools and finish use no background summary calls");
                 var saved = store.Load(source.Id);
                 var retained = saved.Messages.SelectMany(message => message.ResourceEvidence ?? new List<ResourceEvidence>())
                     .First(item => item.Resource.Uri.Contains("/overview/"));
                 AssertTrue(retained.Immutable && retained.Payload != null, "exact overview evidence survives kernel persistence/reopen");
-                CasService(paths, store, new VbaJournalStore(paths), () => StorageProtector.None).Collect();
+                JournalCasService(paths, StorageProtector.None).Collect();
                 AssertTrue(new ChatBlobStore(paths).HasVerifiedReference(retained.Payload.ToBlobReference()),
                     "the accepted evidence retains its overview payload through CAS collection");
             });

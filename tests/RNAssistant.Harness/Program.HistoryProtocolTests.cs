@@ -365,16 +365,17 @@ namespace RNAssistant.Harness
                     AssertEqual(expected.AgentResponseMode, options.ResponseFormat, "next run uses the saved response format without a new runtime");
                     AssertEqual(expected.ToolResultRole, settings.ToolResultRole, "next run uses the saved history setting");
                     AssertEqual(expected.SystemPromptRole, messages.First().Role, "published instruction role changes immediately");
-                    var native = expected.ToolResultRole == ToolResultRoles.Tool;
-                    AssertContains(messages.First().Content, native ? ModelProtocolWire.JsonHistoryGuidance : ModelProtocolWire.JsonHistoryGuidance,
+                    AssertContains(messages.First().Content, ModelProtocolWire.JsonHistoryGuidance,
                         "next run has matching instructions");
                     var wire = JArray.FromObject(new LlmMessageBuilder().Build(messages, settings, options).Messages);
-                    if (wire.Any(message => message["tool_calls"] != null) || requests > 1)
+                    AssertTrue(wire.All(message => message["tool_calls"] == null && (string)message["role"] != "tool"),
+                        "saved settings preserve v8 JSON transport");
+                    if (requests > 1)
                     {
-                        AssertEqual(native, wire.Any(message => message["tool_calls"] != null), "existing calls use the newly selected history representation");
-                        AssertEqual(native, wire.Any(message => (string)message["role"] == "tool"), "existing results use the newly selected role");
-                        if (!native) AssertTrue(wire.Where(message => ((string)message["content"] ?? "").StartsWith("TOOL_RESULT:"))
-                            .All(message => (string)message["role"] == expected.ToolResultRole), "JSON results use the current selected role");
+                        var result = wire.Last();
+                        AssertEqual("user", (string)result["role"], "the current result batch uses the user role");
+                        AssertEqual("tool_results", (string)JObject.Parse((string)result["content"])["type"],
+                            "the model receives a v8 result batch");
                     }
                     return Task.FromResult(new LlmCompletionResult { Content = requests == 1
                         ? ModelProtocolWire.WriteAcceptedCall("Find available capabilities.", string.Empty,
@@ -385,6 +386,7 @@ namespace RNAssistant.Harness
                 foreach (var role in new[] { ToolResultRoles.User, ToolResultRoles.Tool, ToolResultRoles.Developer, ToolResultRoles.Tool })
                 {
                     expected = storage.Load();
+                    expected.ContextWindowOverrideTokens = 65536;
                     expected.ToolResultRole = role;
                     expected.AgentResponseMode = role == ToolResultRoles.Tool ? AgentResponseModes.JsonSchema : AgentResponseModes.JsonObject;
                     expected.SystemPromptRole = role == ToolResultRoles.Tool ? "developer" : "system";
