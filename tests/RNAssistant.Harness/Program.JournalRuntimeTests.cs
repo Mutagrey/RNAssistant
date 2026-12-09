@@ -29,7 +29,7 @@ namespace RNAssistant.Harness
         private static void JournalRuntimeToolParity()
         { JournalRuntimeHostParity(true); }
 
-        private static void JournalRuntimeHostParity(bool tools, bool inputs = false, bool feed = false)
+        private static void JournalRuntimeHostParity(bool tools, bool inputs = false, bool feed = false, bool paused = false)
         {
             foreach (var office in new[] { true, false }) WithTempExecutor((executor, adapter) => {
                 var paths = FixturePaths.Value;
@@ -59,7 +59,8 @@ namespace RNAssistant.Harness
                                 var number = ++calls;
                                 AssertTrue(number <= (tools ? 4 : 3), "the scripted scenario requires no further requests");
                                 if (number == (tools ? 4 : 3)) AssertContains(wire, "Journal answer", "the next turn receives retained accepted history");
-                                if (inputs && office) AssertContains(wire, "Steered requirements", "Office consumes steering through its real input channel");
+                                if (inputs && office && !paused) AssertContains(wire, "Steered requirements", "Office consumes steering through its real input channel");
+                                if (paused) AssertTrue(!wire.Contains("Held for later"), "paused input stays out of the model request");
                                 var response = number == 1
                                     ? ModelProtocolWire.WriteAcceptedDecision("reflection", "Check the requested answer.", "", "Answer directly.")
                                     : ModelProtocolWire.WriteAcceptedDecision("finish", "The text answer is ready.", "Journal answer",
@@ -100,6 +101,11 @@ namespace RNAssistant.Harness
                             ConversationInput input = null;
                             if (inputs)
                             {
+                                if (paused && turn == 0)
+                                {
+                                    inbox.Submit(chat, InboxInput("held", "Held for later", InputDelivery.Queue));
+                                    inbox.Pause(chat, "Hold earlier input");
+                                }
                                 var runId = Guid.NewGuid().ToString("N");
                                 chat.LastRun = new ChatRunRecord { RunId = runId, TurnId = runId, StartedUtc = DateTime.UtcNow,
                                     ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent) };
@@ -111,7 +117,7 @@ namespace RNAssistant.Harness
                                 var user = new ChatMessage { Id = input.Id, Role = "user", Content = text, RunId = runId };
                                 chat.Messages.Add(user); store.Commit(chat, ConversationCommit.UserInput(user));
                                 inbox.Applied(chat, input.Id);
-                                if (office)
+                                if (office && !paused)
                                 {
                                     inbox.Bind(chat);
                                     var steer = InboxInput("steer-" + turn, "Steered requirements", InputDelivery.Steer);
@@ -171,7 +177,15 @@ namespace RNAssistant.Harness
                                 AssertEqual(ConversationInputStatus.Applied, new ConversationInboxService(journal)
                                     .ReadAccepted(retained, input.OperationId, input.RequestFingerprint, !office).Current.Status,
                                     "real runtime retains the canonical input receipt");
-                                if (office) AssertEqual(ConversationInputStatus.Applied,
+                                if (paused)
+                                {
+                                    var reopened = new ConversationInboxService(journal);
+                                    AssertEqual(chat.LastRun.RunId, journal.QueueControl(chat.Id).Fact.ExplicitRunId, "only this turn may run");
+                                    AssertTrue(reopened.Snapshot(retained).Paused && reopened.TakeNext(retained) == null, "queue stays paused");
+                                    AssertEqual(ConversationInputStatus.Pending, reopened.ReadAccepted(retained, "held").Current.Status,
+                                        "older input survives each explicit turn");
+                                }
+                                if (office && !paused) AssertEqual(ConversationInputStatus.Applied,
                                     new ConversationInboxService(journal).ReadAccepted(retained, "steer-" + turn, requireRunId: true).Current.Status,
                                     "steering persists one exact message and applied receipt");
                             }

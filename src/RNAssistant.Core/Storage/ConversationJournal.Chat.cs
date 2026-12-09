@@ -173,13 +173,14 @@ namespace RNAssistant.Core.Storage
             }
             if (fact.History == null && fact.MessageCount != (current?.Fact.MessageCount ?? 0) + added)
                 throw new InvalidOperationException("Chat message count does not match its exact append/update delta.");
+            var appliedUserRunId = ValidateChatInput(db, record, fact);
             if (fact.Control != null)
             {
                 if (fact.Control.ChatId != fact.Card.ChatId || fact.Control.NativeChat || fact.Checkpoint != null || fact.ModelEvent != null || fact.Tools != null)
                     throw new InvalidDataException("Queue control must identify its exact chat and separate user intent.");
-                ValidateControl(db, record.Operation, fact.Control, preservePause: fact.Input != null && fact.Control.PeerControl);
+                ValidateControl(db, record.Operation, fact.Control, preservePause: fact.Input != null && fact.Control.PeerControl,
+                    inputTransition: fact.Input != null, appliedUserRunId: appliedUserRunId);
             }
-            ValidateChatInput(db, record, fact);
             ValidateChatRun(db, record, fact);
             ValidateChatTools(db, record, fact, keys, outcomes);
             return ChatReferences(record);

@@ -164,16 +164,17 @@ namespace RNAssistant.Core.Storage
                     pause.LiveInvocationId, pause.RequiresUserResume);
             }
             return new ConversationQueueControl(session.Id, (old?.Revision ?? 0) + 1, previous?.Position.Hash,
-                change.Paused ? QueueControlAction.UserPause : QueueControlAction.UserResume, null, null, null, null, change.PauseReason);
+                change.Paused ? QueueControlAction.UserPause : QueueControlAction.UserResume, null, null, null, null, change.PauseReason,
+                explicitRunId: change.Paused && change.Input != null ? change.ExplicitRunId ?? old?.ExplicitRunId : null);
         }
 
         private static ConversationQueueControl PreserveControl(ConversationQueueControl previous, string hash)
         { return new ConversationQueueControl(previous.ChatId, previous.Revision + 1, hash, previous.Action,
             previous.RunId, previous.InvocationId, previous.PauseId, previous.RunHash, previous.Reason,
-            previous.LiveInvocationId, previous.RequiresUserResume); }
+            previous.LiveInvocationId, previous.RequiresUserResume, explicitRunId: previous.ExplicitRunId); }
 
         private static bool SameControlState(ConversationQueueControl current, ConversationQueueControl previous)
-        { return previous != null && current.Action == previous.Action && current.RunId == previous.RunId &&
+        { return previous != null && current.Action == previous.Action && current.RunId == previous.RunId && current.ExplicitRunId == previous.ExplicitRunId &&
             current.InvocationId == previous.InvocationId && current.PauseId == previous.PauseId && current.RunHash == previous.RunHash &&
             current.Reason == previous.Reason && current.LiveInvocationId == previous.LiveInvocationId && current.RequiresUserResume == previous.RequiresUserResume; }
 

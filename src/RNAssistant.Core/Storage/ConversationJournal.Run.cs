@@ -122,7 +122,7 @@ namespace RNAssistant.Core.Storage
                     (fact.PauseId == control.PauseId || control.Action == QueueControlAction.AgentPauseRequested) ||
                     !fact.Resume && control.Action == QueueControlAction.AgentPauseRequested);
             if ((fact.Resume || fact.Lifecycle == RunLifecycle.Running && (prior == null || prior.Fact.RunId != fact.RunId ||
-                prior.Fact.Lifecycle != RunLifecycle.Running)) && control?.Paused == true && !pausedClaim)
+                prior.Fact.Lifecycle != RunLifecycle.Running)) && control?.Paused == true && !pausedClaim && control.ExplicitRunId != fact.RunId)
                 throw new InvalidOperationException("The paused queue requires an explicit matching release before continuation.");
             if (prior != null && prior.Fact.RunId == fact.RunId)
             {

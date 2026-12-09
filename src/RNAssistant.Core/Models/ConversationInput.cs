@@ -53,6 +53,8 @@ namespace RNAssistant.Core.Models
         public bool Paused { get; set; }
         public string PauseReason { get; set; }
         [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ExplicitRunId { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public ConversationAgentPause AgentPause { get; set; }
     }
 }

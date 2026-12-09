@@ -152,7 +152,7 @@ namespace RNAssistant.Core.Storage
             var control = prior?.Fact.PeerControl == true ? PreserveControl(prior.Fact, prior.Position.Hash) :
                 new ConversationQueueControl(recipient.ChatId, (prior?.Fact.Revision ?? 0) + 1, prior?.Position.Hash,
                 prior?.Fact.Paused == true ? QueueControlAction.UserPause : QueueControlAction.UserResume,
-                null, null, null, null, prior?.Fact.Reason);
+                null, null, null, null, prior?.Fact.Reason, explicitRunId: prior?.Fact.ExplicitRunId);
             return new AgentMessageAccepted(fact.Sender, fact.Recipient, fact.RunId, fact.CallId, fact.Root, fact.ChainId,
                 fact.ParticipantLimit, fact.MessageId, fact.Body, fact.ExpectReply, fact.ReplyTo, fact.Assignment, fact.Resolution,
                 fact.Policy, fact.CreatedUtc, fact.RecipientRuntimeKey, input, control, source.Position.Sequence,
@@ -192,9 +192,11 @@ namespace RNAssistant.Core.Storage
             var prior = QueueControl(db, fact.Recipient);
             if (fact.Control.NativeChat || fact.Control.ChatId != fact.Recipient || (prior?.Fact.PeerControl == true
                 ? !SameControlState(fact.Control, prior.Fact) : fact.Control.PeerControl ||
-                    fact.Control.Paused != (prior?.Fact.Paused == true) || fact.Control.Reason != prior?.Fact.Reason))
+                    fact.Control.Paused != (prior?.Fact.Paused == true) || fact.Control.Reason != prior?.Fact.Reason ||
+                    fact.Control.ExplicitRunId != prior?.Fact.ExplicitRunId))
                 throw new InvalidOperationException("Peer delivery cannot change queue authority.");
-            ValidateControl(db, record.Operation, fact.Control, freshChat: record.Kind == "agent.spawned", preservePause: prior?.Fact.PeerControl == true);
+            ValidateControl(db, record.Operation, fact.Control, freshChat: record.Kind == "agent.spawned",
+                preservePause: prior?.Fact.PeerControl == true, inputTransition: true);
             if (InputState(db, fact.MessageId) != null || ChatEntry(db, fact.Recipient, fact.MessageId) != null)
                 throw new InvalidOperationException("Peer input identity is already in use.");
             using (var command = Command(db, "SELECT 1 FROM input_state WHERE stream=$stream AND recipient=$chat AND request_id=$request"))

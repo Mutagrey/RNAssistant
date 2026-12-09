@@ -842,6 +842,7 @@ namespace RNAssistant.Harness
                 Test("journal feed: subscription acknowledgement and integrity", JournalFeedSubscriptionAndIntegrity),
                 Test("journal feed: bounded cost curve", JournalFeedCostCurve),
                 Test("journal input: Office and Workspace consumers", () => JournalRuntimeHostParity(false, true)),
+                Test("journal input: fresh turn keeps older input paused", () => JournalRuntimeHostParity(false, true, paused: true)),
                 Test("journal input: edit remove restart and restore", JournalInputRecoveryAndRestore),
                 Test("journal input: lost acknowledgements", JournalInputLostAcknowledgements),
                 Test("journal input: exact proof and scope", JournalInputProofAndScope),

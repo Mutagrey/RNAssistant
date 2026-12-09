@@ -54,10 +54,10 @@ namespace RNAssistant.Core.Storage
                 input.AcceptedRunId, input, body, message?.Position);
         }
 
-        private void ValidateChatInput(SqliteConnection db, JournalRecord record, ConversationChatCommit frame)
+        private string ValidateChatInput(SqliteConnection db, JournalRecord record, ConversationChatCommit frame)
         {
             var input = frame.Input;
-            if (input == null) return;
+            if (input == null) return null;
             var header = input.Header;
             if (frame.Control == null || frame.Checkpoint != null || input.Recipient != frame.Card.ChatId || header == null ||
                 string.IsNullOrWhiteSpace(header.OperationId) || string.IsNullOrWhiteSpace(header.RequestFingerprint) ||
@@ -97,7 +97,10 @@ namespace RNAssistant.Core.Storage
                 var current = ChatEntry(db, input.Recipient, input.MessageId);
                 if (current == null || !SameRunValue(current.Body, input.Body))
                     throw new InvalidOperationException("Applied input requires its persisted user message.");
+                // The chat checkpoint may still belong to the preceding turn.
+                if (header.AgentCommunication == null) return current.Header.RunId;
             }
+            return null;
         }
 
         private void RequireAppliedInput(ConversationInputState input, long through)

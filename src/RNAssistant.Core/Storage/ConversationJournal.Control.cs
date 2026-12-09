@@ -61,13 +61,17 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        private void ValidateControl(SqliteConnection db, string operation, ConversationQueueControl fact, bool freshChat = false, bool preservePause = false)
+        private void ValidateControl(SqliteConnection db, string operation, ConversationQueueControl fact, bool freshChat = false,
+            bool preservePause = false, bool inputTransition = false, string appliedUserRunId = null)
         {
             if (string.IsNullOrWhiteSpace(operation) || OperationExists(db, operation) || (Card(db, fact.ChatId) == null) != freshChat)
                 throw new InvalidOperationException("Control operation/chat identity conflicts.");
             var prior = QueueControl(db, fact.ChatId);
             if (fact.PreviousHash != prior?.Position.Hash || fact.Revision != (prior?.Fact.Revision ?? 0) + 1)
                 throw new InvalidOperationException("Control revision changed.");
+            if (fact.ExplicitRunId != null && (!inputTransition ||
+                fact.ExplicitRunId != prior?.Fact.ExplicitRunId && fact.ExplicitRunId != appliedUserRunId))
+                throw new InvalidOperationException("Only an applied local input can start its exact run while the queue is paused.");
             if (preservePause)
             {
                 if (!SameControlState(fact, prior?.Fact)) throw new InvalidOperationException("Input cannot replace queue authority.");
@@ -160,6 +164,7 @@ namespace RNAssistant.Core.Storage
         public string PauseId { get; private set; }
         public string RunHash { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Reason { get; private set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string ExplicitRunId { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string LiveInvocationId { get; private set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool RequiresUserResume { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public ConversationPeerControlOrigin Origin { get; private set; }
@@ -175,11 +180,12 @@ namespace RNAssistant.Core.Storage
         internal ConversationQueueControl(string chatId, long revision, string previousHash, QueueControlAction action,
             string runId, string invocationId, string pauseId, string runHash, string reason = null,
             string liveInvocationId = null, bool requiresUserResume = false, ConversationPeerControlOrigin origin = null,
-            long? chatRevision = null, DateTime? createdUtc = null)
+            long? chatRevision = null, DateTime? createdUtc = null, string explicitRunId = null)
         {
             Action = action; Reason = reason; LiveInvocationId = liveInvocationId; RequiresUserResume = requiresUserResume; Origin = origin;
-            ChatRevision = chatRevision; CreatedUtc = createdUtc;
+            ChatRevision = chatRevision; CreatedUtc = createdUtc; ExplicitRunId = explicitRunId;
             if (string.IsNullOrWhiteSpace(chatId) || revision < 1 || !Enum.IsDefined(typeof(QueueControlAction), action) ||
+                explicitRunId != null && (action != QueueControlAction.UserPause || string.IsNullOrWhiteSpace(explicitRunId)) ||
                 (revision == 1 ? previousHash != null : string.IsNullOrWhiteSpace(previousHash)) ||
                 (PeerControl || Cancellation ? string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(invocationId) ||
                     string.IsNullOrWhiteSpace(runHash) || (Cancellation ? pauseId != null || origin == null || requiresUserResume : string.IsNullOrWhiteSpace(pauseId))

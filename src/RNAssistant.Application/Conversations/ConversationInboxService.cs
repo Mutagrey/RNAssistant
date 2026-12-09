@@ -1029,7 +1029,8 @@ namespace RNAssistant.Application.Conversations
                     throw new InvalidOperationException("Input cannot be marked applied before its user message is persisted.");
                 if (item.Status == ConversationInputStatus.Applied) return;
                 item.Status = ConversationInputStatus.Applied; item.Revision++;
-                Write(box, item);
+                var explicitTurn = box.Paused && box.AgentPause == null && item.AgentCommunication == null && box.ExplicitInputs.Contains(id);
+                Write(box, item, explicitRunId: explicitTurn ? box.Session.LastRun?.RunId : null);
             }
         }
         internal bool TryStartWorker(ChatSession session)
@@ -1120,9 +1121,9 @@ namespace RNAssistant.Application.Conversations
             lock (box.Sync) { box.Worker = false; box.ViewRevision++; }
         }
         private SessionEvent Write(Inbox box, ConversationInput input, bool? paused = null, string reason = null,
-            ConversationAgentPause agentPause = null, bool agentControl = false)
+            ConversationAgentPause agentPause = null, bool agentControl = false, string explicitRunId = null)
         {
-            var change = new ConversationInputEvent { Input = input, Paused = paused ?? box.Paused,
+            var change = new ConversationInputEvent { Input = input, Paused = paused ?? box.Paused, ExplicitRunId = explicitRunId,
                 PauseReason = paused.HasValue ? reason : box.PauseReason,
                 AgentPause = agentControl ? agentPause : paused.HasValue ? null : box.AgentPause };
             var fact = new ConversationInputJournal(_events).Append(box.Session, change);

@@ -2543,8 +2543,10 @@ the original receipt; missing messages without that removal still fail. A collid
 non-user/duplicate ID is not delivery evidence. Office resume uses the
 same check before resolving `delivering` and before writing `applied`. Restart
 pauses retained input independently of the last saved pause flag. A newly submitted
-idle input can run without resuming retained older work; an empty old pause is
-cleared in that input's own durable intake event. Replay rejects
+idle input can run without resuming retained older work. Its applied receipt
+authorizes only the run identified by the persisted local user message. Other
+input transitions preserve that scope. A later stop or resume clears it. An empty
+old pause is cleared in the new input's own durable intake event. Replay rejects
 one operation ID assigned to multiple inputs or changes to an
 input's immutable request fingerprint, run/question IDs or runtime target across
 transitions; neither Office nor workspace may acknowledge that history as accepted.
