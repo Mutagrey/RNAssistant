@@ -35,6 +35,7 @@
 | Общие текстовые изменения | [Text mutations](text-mutations.md) |
 | Диагностика и Inspector | [Diagnostics](diagnostics.md) |
 | Tool catalog, schemas, authoring | [Tool Library](tool-library.md) |
+| Сторонние зависимости и локальность | [Зависимости](dependencies.md), [правило допуска](development-rules.md#локальность-зависимостей) |
 | Skills | [Skill Library](skills.md) |
 | Durable events, replay, recovery | [Session events](session-events.md) |
 | Trajectory queries and export | [Trajectory query](trajectory-query.md), [export](trajectory-export.md) |

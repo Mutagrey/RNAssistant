@@ -5,6 +5,7 @@
 #include <msclr/marshal_cppstd.h>
 
 using namespace System;
+using namespace System::Collections::Generic;
 using namespace System::IO;
 using namespace System::Reflection;
 using namespace msclr::interop;
@@ -17,7 +18,7 @@ private:
     static String^ _rootPath = nullptr;
     static IntPtr _officeHwnd = IntPtr::Zero;
     static String^ _lastError = String::Empty;
-    static bool _resolverInstalled = false;
+    static Dictionary<String^, String^>^ _libraries = nullptr;
 
     static Object^ Invoke(String^ name, array<Object^>^ arguments)
     {
@@ -42,15 +43,15 @@ public:
         {
             ValidateShowArguments(officeHwnd, rootPath, hostKind);
             rootPath = Path::GetFullPath(rootPath);
+            ConfigureAssemblyResolution(rootPath);
             FollowSuccessor();
             bool alive = _host != nullptr && !safe_cast<bool>(_host->GetType()->GetProperty("IsDisposed")->GetValue(_host, nullptr));
             array<Object^>^ arguments = gcnew array<Object^>(3);
             arguments[0] = hostKind; arguments[1] = officeHwnd.ToInt64(); arguments[2] = rootPath;
             if (!alive)
             {
-                ConfigureAssemblyResolution(rootPath);
-                String^ path = Path::Combine(Path::Combine(rootPath, "lib"), "RNAssistant.OfficeHosts.dll");
-                Type^ type = Assembly::LoadFrom(path)->GetType("RNAssistant.OfficeHosts.Windows.InProcessWindowHost", true);
+                Type^ type = LoadPublishedAssembly(_libraries["RNAssistant.OfficeHosts.dll"])
+                    ->GetType("RNAssistant.OfficeHosts.Windows.InProcessWindowHost", true);
                 _host = type->GetMethod("Create", BindingFlags::Public | BindingFlags::Static)->Invoke(nullptr, arguments);
             }
             else
@@ -123,26 +124,56 @@ private:
         array<Char>^ separators = gcnew array<Char>(2);
         separators[0] = Path::DirectorySeparatorChar;
         separators[1] = Path::AltDirectorySeparatorChar;
-        if (_resolverInstalled && !String::Equals(
-            _rootPath->TrimEnd(separators), rootPath->TrimEnd(separators), StringComparison::OrdinalIgnoreCase))
-            throw gcnew InvalidOperationException("Restart Office to use another RNAssistant portable root; loaded assemblies cannot be replaced in this process.");
-        _rootPath = rootPath;
-        if (!_resolverInstalled)
+        if (_libraries != nullptr)
         {
-            AppDomain::CurrentDomain->AssemblyResolve +=
-                gcnew ResolveEventHandler(&ManagedPanelHost::ResolveAssembly);
-            _resolverInstalled = true;
+            if (!String::Equals(_rootPath->TrimEnd(separators), rootPath->TrimEnd(separators), StringComparison::OrdinalIgnoreCase))
+                throw gcnew InvalidOperationException("Restart Office to use another RNAssistant portable root; loaded assemblies cannot be replaced in this process.");
+            return;
         }
+        String^ lib = Path::Combine(rootPath, "lib");
+        auto libraries = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+        for each (String^ entry in File::ReadAllLines(Path::Combine(rootPath, ".rnassistant-portable-files")))
+        {
+            if (!String::Equals(Path::GetDirectoryName(entry), "lib", StringComparison::OrdinalIgnoreCase) ||
+                !entry->EndsWith(".dll", StringComparison::OrdinalIgnoreCase)) continue;
+            String^ file = Path::GetFileName(entry);
+            libraries->Add(file, Path::Combine(lib, file));
+        }
+        if (!libraries->ContainsKey("RNAssistant.OfficeHosts.dll"))
+            throw gcnew InvalidDataException("Portable manifest is missing RNAssistant.OfficeHosts.dll.");
+        _rootPath = rootPath;
+        _libraries = libraries;
+        AppDomain::CurrentDomain->AssemblyResolve +=
+            gcnew ResolveEventHandler(&ManagedPanelHost::ResolveAssembly);
+    }
+
+    static Assembly^ LoadPublishedAssembly(String^ path)
+    {
+        Assembly^ assembly = Assembly::LoadFrom(path);
+        if (!String::Equals(assembly->Location, path, StringComparison::OrdinalIgnoreCase))
+            throw gcnew FileLoadException("Office already loaded this assembly from another folder: " + assembly->Location, path);
+        return assembly;
     }
 
     static Assembly^ ResolveAssembly(Object^, ResolveEventArgs^ args)
     {
         try
         {
-            AssemblyName^ assemblyName = gcnew AssemblyName(args->Name);
-            String^ simpleName = assemblyName->Name;
-            String^ candidate = Path::Combine(Path::Combine(_rootPath, "lib"), simpleName + ".dll");
-            return File::Exists(candidate) ? Assembly::LoadFrom(candidate) : nullptr;
+            Assembly^ owner = args->RequestingAssembly;
+            if (owner == nullptr || owner->IsDynamic || String::IsNullOrEmpty(owner->Location)) return nullptr;
+            String^ ownerPath;
+            if (!_libraries->TryGetValue(Path::GetFileName(owner->Location), ownerPath) ||
+                !String::Equals(owner->Location, ownerPath, StringComparison::OrdinalIgnoreCase)) return nullptr;
+
+            AssemblyName^ requested = gcnew AssemblyName(args->Name);
+            String^ candidate;
+            if (!_libraries->TryGetValue(requested->Name + ".dll", candidate)) return nullptr;
+            AssemblyName^ published = AssemblyName::GetAssemblyName(candidate);
+            // The portable package pins one version for transitive references to older dependencies.
+            if (requested->Version != nullptr && requested->Version->CompareTo(published->Version) > 0) return nullptr;
+            requested->Version = published->Version;
+            if (!String::Equals(requested->FullName, published->FullName, StringComparison::OrdinalIgnoreCase)) return nullptr;
+            return LoadPublishedAssembly(candidate);
         }
         catch (Exception^ ex)
         {

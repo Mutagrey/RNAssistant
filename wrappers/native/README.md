@@ -5,6 +5,18 @@ existing .NET Framework 4.8 WebView2 panel into the current Office process. This
 path uses no RNAssistant EXE, VSTO startup, COM registration, RegAsm, HKLM or HKCU
 installation.
 
+Reimport the updated standalone VBA module into each existing add-in and restart
+Office. Each launcher loads the shim by absolute path with DLL-directory and
+System32 dependency search. A conflicting loaded shim requires a restart.
+Keep `.rnassistant-portable-files` with the package. The managed resolution
+handler serves listed DLLs only to callers loaded from that same list in
+`lib`. WebView2 uses the loader beside the portable Office assembly. Restrict
+write access to the distribution directory to trusted users.
+
+Windows acceptance covers opening, hiding, closing and reopening in all four
+hosts, another add-in with its own dependencies, and PDF/image rendering on
+both architectures. Check the conflicting-root error after switching packages.
+
 ## Bitness
 
 Office and native DLLs must match:

@@ -1,5 +1,10 @@
 # Vendored Dependencies
 
+Apply the [offline dependency policy](development-rules.md#локальность-зависимостей)
+to each shipped version and its transitive code. Local operation with zero
+telemetry and zero external requests is mandatory. A matching hash establishes
+file identity. Runtime network behaviour needs separate observation.
+
 NuGet packages are committed in `packages/`:
 
 `NuGet.Config` contains only that local source. Production, harness and demo
@@ -10,6 +15,7 @@ feed is needed. The .NET Framework 4.8 Core build uses `System.Data` and the
 
 - `Microsoft.Web.WebView2 1.0.2903.40`
 - `Newtonsoft.Json 13.0.3`
+- `YamlDotNet 18.1.0` from Core, required by both Native Portable architectures
 - `PdfPig 0.1.15` and its managed dependencies
 - `Microsoft.Data.Sqlite.Core 10.0.10`, `SQLitePCLRaw.core/provider.winsqlite3 2.1.11`
   and their managed dependencies; the host-neutral harness also uses
@@ -21,7 +27,7 @@ Desktop and VSTO outputs explicitly copy the pinned managed SQLite, WebView2,
 PdfPig and PDF-rendering closure from local `packages/` and `vendor/`. The
 matching x64/x86 WebView2Loader, PDFium and SkiaSharp native files are copied
 into architecture subdirectories. The NativeHost portable manifest requires
-every managed DLL from the Office output and places the selected architecture's
+the listed managed DLLs from Core, Office and OfficeHosts and places the selected architecture's
 native files alongside managed libraries under `lib/`. The Windows portable
 output retains the cross-platform SQLite provider because Core references it in
 the shared initializer; removing it requires a separate loader check.

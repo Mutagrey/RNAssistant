@@ -14,6 +14,12 @@ namespace RNAssistant.Office
         private AssistantPaneControl _paneControl;
         private bool _disposed;
 
+        public static void ConfigurePortableWebViewLoader()
+        {
+            var folder = Path.GetDirectoryName(typeof(AssistantRuntime).Assembly.Location);
+            Microsoft.Web.WebView2.Core.CoreWebView2Environment.SetLoaderDllFolderPath(folder);
+        }
+
         public AssistantRuntime(IOfficeApplicationAdapter adapter)
             : this(adapter, null)
         {

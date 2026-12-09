@@ -49,6 +49,11 @@ namespace RNAssistant.OfficeHosts.Windows
         public event Action ShutdownRequested;
         public event Action SwitchRequested;
 
+        static InProcessWindowHost()
+        {
+            RNAssistant.Office.AssistantRuntime.ConfigurePortableWebViewLoader();
+        }
+
         public static InProcessWindowHost Create(int hostKind, long officeHwnd, string rootPath)
         { return new InProcessWindowHost(hostKind, NormalizeAnchor(hostKind, (IntPtr)officeHwnd), rootPath); }
 

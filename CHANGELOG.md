@@ -11,6 +11,10 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.8-dev
+
+- Portable загружает DLL по пути своей поставки и ограничивает разрешение сборок её манифестом. Для перехода обновите VBA-модуль запуска и перезапустите Office.
+
 ### 17.12.7-dev
 
 - Native Portable включает YamlDotNet для чтения YAML и тексты лицензий PDF, SkiaSharp, WebView2 и Newtonsoft.Json.
