@@ -5,6 +5,9 @@ length, encryption mode and protection key once during acceptance. A plain text
 upload can share bytes with its extracted text. The next commit verifies its
 references again, including retained original metadata.
 
+For both files and in-memory writes, the initial existence check only decides
+whether to prepare a candidate. Every writer verifies the published bytes,
+including when another writer won the race. A mismatched object stays intact.
 Publication serializes the final existence check and move with the existing
 directory write lock; encoding stays outside that lock. This also closes the
 [Unix File.Move check/rename race](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/IO/FileSystem.Unix.cs).

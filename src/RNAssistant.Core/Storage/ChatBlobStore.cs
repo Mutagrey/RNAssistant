@@ -67,9 +67,8 @@ namespace RNAssistant.Core.Storage
             token.ThrowIfCancellationRequested();
             var protector = Protection();
             var path = PathFor(hash);
-            if (!Matches(path, hash, byteLength, protector, token, progress))
+            if (!File.Exists(path))
             {
-                if (File.Exists(path)) throw ExistingBlobMismatch();
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 StorageFileSystem.PublishNewFile(path, tempPath =>
                 {
@@ -78,8 +77,8 @@ namespace RNAssistant.Core.Storage
                     if (!Matches(tempPath, hash, byteLength, protector, token, progress))
                         throw new IOException("Streamed CAS payload does not match its source hash.");
                 });
-                if (!Matches(path, hash, byteLength, protector, token, progress)) throw ExistingBlobMismatch();
             }
+            if (!Matches(path, hash, byteLength, protector, token, progress)) throw ExistingBlobMismatch();
             token.ThrowIfCancellationRequested();
             if (source.Length != byteLength)
                 throw new IOException("CAS source file changed while it was being stored.");
@@ -189,10 +188,8 @@ namespace RNAssistant.Core.Storage
             StorageProtector protector)
         {
             var path = PathFor(hash);
-            var verified = Matches(path, hash, bytes.LongLength, protector);
-            if (!verified)
+            if (!File.Exists(path))
             {
-                if (File.Exists(path)) throw ExistingBlobMismatch();
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 var stored = CasBlobCodec.Encode(
                     bytes,
@@ -200,12 +197,8 @@ namespace RNAssistant.Core.Storage
                     protector,
                     BlobPurpose(hash, bytes.LongLength));
                 StorageFileSystem.PublishNewFile(path, stored);
-                verified = Matches(path, hash, bytes.LongLength, protector);
             }
-            if (!verified)
-            {
-                throw ExistingBlobMismatch();
-            }
+            if (!Matches(path, hash, bytes.LongLength, protector)) throw ExistingBlobMismatch();
             return CreateReference(hash, bytes.LongLength, contentType, protector);
         }
 
