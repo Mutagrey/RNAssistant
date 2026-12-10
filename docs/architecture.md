@@ -475,6 +475,7 @@ reference revision boundary; see [the current contract](protocols/CONVERSATION_R
 - `src/RNAssistant.Core/Tools/UserQuestionToolHandler.cs`: shared Agent/Plan local-interaction handler. It validates the question set and returns ToolRuntime `AwaitingUser`; AgentKernel owns the pause. Core `UserQuestionAnswers` resolves the accepted result/CAS body and validates typed Office inbox and CLI answers under their application leases.
 - `src/RNAssistant.Core/Tools/PlanDocumentToolHandler.cs`: shared native Plan handler over `PlanDocumentService` and `PlanDocumentPublication`; `OfficePlanDocumentToolHandler` retains DocumentAccessGate and workspace composition uses its session/authority leases; pre-dispatch validation remains a known error and successful revision/tombstone appends require exact post-state evidence.
 - `src/RNAssistant.Core/Tools/TaskListToolHandler.cs`: shared native Agent/Plan checklist handler over `TaskListService`; Office wraps it in `DocumentTaskListToolHandler` to retain the host gate through publication.
+- `AssistantWebBridge.HandleMessageAsync` owns request lifetime, binding, cancellation and serialization. `DispatchAsync` binds payloads and returns the operation result.
 - `src/RNAssistant.Office/Controller`: typed bridge-facing orchestration.
   Chat/session bridge methods принадлежат `AssistantController.Chats.cs`, context
   capture — `AssistantController.Context.cs`; reusable behavior остаётся в
