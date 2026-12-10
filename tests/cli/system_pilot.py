@@ -317,6 +317,12 @@ def execute(case, run, url, model=MODEL, slots=()):
         flag = {"excel": "excel-report", "vba": "vba", "mixed": "resource"}[case]
         return invoke([HARNESS, "--" + flag + "-workflow-live", run / "office"], run, env)
     if case in ("agents", "solo", "team4"):
+        # The final click runs tests/web/chromium-renderer.js. Check its Node
+        # dependency before spending any model requests on the report.
+        probe = subprocess.run(["node", "-e", "require('playwright')"], cwd=HERE.parent / "web",
+                               env=env, capture_output=True, text=True, timeout=15)
+        if probe.returncode:
+            raise RuntimeError("Chromium report requires Playwright. Check NODE_PATH. " + probe.stderr[:400])
         count = {"solo": 1, "agents": 2, "team4": 4}[case]
         delivered = invoke([HARNESS, "--team-workflow-live", run / "team", str(count)], run, env)
         checks = run / "checks.json"
