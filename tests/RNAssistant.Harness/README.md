@@ -1,5 +1,78 @@
 # RNAssistant Harness
 
+## Системная проверка без Office
+
+Порядок по риску и [результаты пилота](../../docs/audits/skills-tools-model-comparison.md#deepseek-pilot).
+Команды выполняются из корня репозитория. Нужны .NET 8, Python 3, для браузера
+Node с доступным `playwright` и Chromium. Если браузер установлен отдельно,
+задайте `BROWSER_EXECUTABLE` для Node и `RNA_BROWSER_EXECUTABLE` для CLI.
+На macOS используйте `TMPDIR=/private/tmp`. Для каждого сценария нужен новый
+каталог результатов. Для облачной серии все попытки используют общий корень.
+
+```bash
+dotnet build tests/RNAssistant.Harness
+dotnet build src/RNAssistant.Cli
+dotnet build demo/RNAssistant.MockDemo
+harness=tests/RNAssistant.Harness/bin/Debug/net8.0/RNAssistant.Harness.dll
+run_dir=$(mktemp -d)
+```
+
+1. **P0. Состояние и право записи.** Фильтры Harness `native tools:`,
+   `context continuity:`, `journal mutation:`, `agent admission:` проверяют
+   отказ до dispatch, неопределённый эффект, восстановление и отмену.
+   CLI проверяет прерывание процесса, внешний конфликт, отказ в перезаписи по
+   историческому снимку, пропуск большого тела и восстановление после сжатия.
+
+```bash
+dotnet "$harness" "native tools:"
+python3 tests/cli/interrupted_run_smoke.py
+python3 tests/cli/omitted_read_guard_smoke.py
+python3 tests/cli/compaction_resume_smoke.py
+```
+
+2. **P1. Полный локальный сценарий.** В Office-сценариях работает
+   `FakeOfficeAdapter`, реальные ядро, маршрутизация, журнал и проверка результата.
+   Смешанный HTML/VBA использует 64K по умолчанию. Excel и VBA используют 32K.
+   Скрипт команды проверяет 1, 2 и 4 чата, исправление формата ответа, поручения,
+   повторное открытие и клик через тестовый Chromium renderer. CSV переносит
+   фикстура. Координатор и помощники работают в одном Workspace.
+
+```bash
+dotnet "$harness" --excel-report-workflow-scripted "$run_dir/excel"
+dotnet "$harness" --vba-workflow-scripted "$run_dir/vba"
+dotnet "$harness" --resource-workflow-scripted "$run_dir/mixed"
+python3 tests/cli/team_workflow_smoke.py "$run_dir/teams"
+python3 tests/cli/web_checks_runtime_smoke.py
+node tests/web/plugins.test.js
+node tests/web/plugin-browser.test.js
+```
+
+3. **P2. Сравнение с моделью.** `system_pilot_smoke.py` проверяет лимит локально.
+   Внешний прогон запускается явно через локальный Ollama на порту 11434.
+   Профиль `deepseek-v4.1-flash:cloud` отправляет синтетические задачи в облако.
+   Прокси резервирует до 100 запросов суммарно на каталог, включая служебные,
+   ошибки и повторы. `--limit` ограничивает каждый выбранный сценарий.
+   Для продолжения используйте тот же каталог. В нём сохраняются полные запросы,
+   ответы, хеши сборок, длительность и результаты. Имена сценариев даёт `--help`.
+
+```bash
+python3 tests/cli/system_pilot_smoke.py
+python3 tests/cli/system_pilot.py "$run_dir/pilot" protocol demo excel agents
+python3 tests/cli/system_pilot.py "$run_dir/pilot" --report
+python3 tests/cli/system_pilot.py "$run_dir/pilot" --replay "$recorded_run"
+```
+
+Переменной `recorded_run` задайте имя из `--report`. Отчёт и воспроизведение
+работают локально. Воспроизведение подаёт ответы по порядку на свежие фикстуры
+последовательного сценария. Сравнивайте новые запросы с исходными. При изменении
+контекста фиксированные ответы могут потерять смысл. Код выхода 0 требует
+приёмки и полного потребления записи. Взаимодействие агентов проверяет
+`team_workflow_smoke.py`. `demo` открывает production UI через MockDemo, ждёт
+ответ и подсказку следующего сообщения, затем проверяет ответ после reload.
+Черновики этого временного профиля живут в памяти процесса,
+на диск попадают случайные идентификаторы. Нативные COM, STA, WebView2 и DPAPI
+проверяются на Windows отдельно.
+
 ## Maintenance and existing-data migration — 2026-11-19
 
 After the bridge/UI and SQLite scope repair, run the focused maintenance cases:
@@ -2596,8 +2669,8 @@ evidence directories. The real adapter and fake host share the production
 `skills.excel.analysis.reporting` definition. The task asks for numeric regional totals,
 a named sheet/table, a number format and a workbook chart, preserving source data.
 Acceptance compares the final fake workbook independently of the model's message:
-six state checks, completed runtime, at least five verified writes and no unknown
-effects. The grader regression rejects changed source, numeric strings, missing
+six state checks, completed runtime and model outcome, and zero unknown writes.
+The grader regression rejects changed source, numeric strings, missing
 table/format and a wrong chart source.
 
 The default live task names no skill or tool; direct schema discovery is valid.
