@@ -80,7 +80,8 @@
   [аудит Wave 0](audits/resource-context-current-state.md).
 - Общая подготовка Office/Workspace: [аудит owners](audits/office-workspace-preparation-audit.md),
   [сборка и стоимость шага](audits/office-workspace-preparation-audit.md#сборка-контекста-и-стоимость-шага--2026-10-30).
-- Сборка model context: [целевой план](proposals/RNAssistant_V8_Context_Protocol_Target.md),
+- Сборка model context: [аудит запросов, кеша и стоимости задачи](audits/model-context-wire-2026-12-11.md),
+  [целевой план](proposals/RNAssistant_V8_Context_Protocol_Target.md),
   [request composition](conversation-protocol.md#p3-request-composition--2026-10-30),
   [хронология и source bodies](conversation-protocol.md#p4-chronological-bodies--2026-10-30),
   [typed references revision 4](protocols/CONVERSATION_RESPONSE_V8.md#typed-references-revision-4),
