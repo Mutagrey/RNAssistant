@@ -319,7 +319,7 @@ namespace RNAssistant.Core.Storage
                 }
                 var resources = PrepareResourceSet(session);
                 var tasks = PrepareSnapshotCandidates(session);
-                ValidatePublishedArtifacts(session, messages);
+                ValidatePublishedArtifacts(session, messages, creatingFork);
                 if (queueControl?.Input != null)
                     queueControl.Input.Attachments = AttachmentHeaders(queueControl.Input.Attachments);
                 IReadOnlyList<ResourceJournalReceipt> outcomes;

@@ -499,6 +499,12 @@ the default Workspace path also benefits from this correction. Selected HTML sti
 hydrates through its existing preparation/read owner. Later shared publication
 cannot retarget the fork's retained revision, and stale writes remain rejected.
 
+For a document attachment inherited by a fork, the journal checks the complete
+message header against the exact parent entry. New attachment bindings still
+require the published original. An unavailable shared reference must already
+belong to the pinned parent revision. An acknowledgement retry checks membership
+against the accepted child receipt, so later parent changes cannot alter it.
+
 Canonical validation retains the parent's shared membership, links and selection;
 existing publication validation checks exact ownership. Lost acknowledgement retry,
 source deletion, rebuild and Workspace journal/CAS restore preserve references and

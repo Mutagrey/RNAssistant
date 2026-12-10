@@ -137,7 +137,8 @@ namespace RNAssistant.Core.Storage
 
         // Called outside the conversation transaction: document authority uses its
         // own existing journal. No chat projection may become authority for it.
-        private void ValidatePublishedArtifacts(ChatSession session, IEnumerable<ConversationTextEntry> messages)
+        private void ValidatePublishedArtifacts(ChatSession session, IEnumerable<ConversationTextEntry> messages,
+            bool inheritedMessages = false)
         {
             var metadata = ConversationMetadata.From(session);
             var published = session.Artifacts.Where(item => item.AvailabilityIssue == null &&
@@ -162,7 +163,9 @@ namespace RNAssistant.Core.Storage
                 if (!IsHtmlSnapshot(metadata, checkpoint)) throw new InvalidDataException("HTML checkpoint is outside this document.");
                 originals.Read(metadata, checkpoint, false);
             }
-            if (session.DocumentAuthorityId == null) return;
+            // PrepareFork compares every inherited header (including attachments)
+            // with the frozen parent entry. Only new headers need original binding.
+            if (session.DocumentAuthorityId == null || inheritedMessages) return;
             foreach (var message in messages.Select(item => item.Header))
             foreach (var attachment in message.Attachments ?? new List<ChatAttachment>())
             {

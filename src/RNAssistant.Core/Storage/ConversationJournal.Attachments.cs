@@ -148,17 +148,6 @@ namespace RNAssistant.Core.Storage
 
         private void ValidateLocalOriginals(SqliteConnection db, ChatSession session, ConversationTextEntry[] messages)
         {
-            // An unavailable projection can retain an existing reference, never
-            // introduce an unverified original. Independent text remains usable.
-            var unavailable = session.Artifacts.Where(item => item.AvailabilityIssue != null).ToArray();
-            if (unavailable.Length != 0)
-            {
-                var current = TextChat(db, session.Id);
-                var retained = ReadResourceSet(current?.Fact.Resources, ConversationMetadata.From(session));
-                if (unavailable.Any(item => !retained.References.Any(reference =>
-                    SameRunValue(reference, ChatResourceUri.CreateArtifactRevision(session, item)))))
-                    throw new InvalidDataException("Unavailable original has no prior accepted membership.");
-            }
             if (session.WorkspaceId == null) return;
             foreach (var artifact in session.Artifacts.Where(item => IsOriginal(ConversationMetadata.From(session),
                 ChatResourceUri.CreateArtifactRevision(session, item))))

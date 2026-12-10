@@ -16,11 +16,29 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
-        private static ArtifactCatalogService WorkingSetCatalog(ArtifactWorkingSetService links)
+        private sealed class WorkingSetFixture
         {
-            var paths = FixturePaths.Value;
-            return new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), new ChatStore(paths).DocumentArtifacts,
-                links, new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
+            internal readonly ResourceJournal Resources;
+            internal readonly ConversationJournal Journal;
+            internal readonly DocumentArtifactStore Artifacts;
+            internal readonly ArtifactWorkingSetService Links;
+            internal readonly ArtifactCatalogService Library;
+            internal IConversationStore Chats => Journal;
+
+            internal WorkingSetFixture(AppDataPaths paths, ChatSession chat)
+            {
+                Resources = new ResourceJournal(paths);
+                Journal = new ConversationJournal(paths, "document:" + chat.DocumentAuthorityId);
+                var blobs = new ChatBlobStore(paths);
+                Artifacts = new DocumentArtifactStore(Resources, Resources, blobs);
+                Links = new ArtifactWorkingSetService(Artifacts, Resources);
+                Library = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), Artifacts, Links, Resources, blobs);
+            }
+
+            internal void SaveLinks(ChatSession chat)
+            {
+                Chats.Commit(chat, new ConversationCommit());
+            }
         }
 
         private static void ArtifactWorkingSetMetadataRecovery()
@@ -28,10 +46,7 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var chats = new ChatStore(paths);
-                var authority = new ResourceAuthorityStore(paths);
                 var blobs = new ChatBlobStore(paths);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var a = NewSession(adapter);
                 AssertTrue(executor.ExecuteManual(PlanWriteCommand(
@@ -40,24 +55,26 @@ namespace RNAssistant.Harness
                 var artifact = a.Artifacts.Single(item => item.Id == a.ActivePlanDocumentArtifactId);
                 var exact = ChatResourceUri.CreateArtifactRevision(a, artifact);
                 a.Messages.Add(new ChatMessage { Role = "assistant", Content = "Plan saved", ResourceRefs = new List<ResourceRef> { exact } });
-                chats.Save(a);
+                var fixture = new WorkingSetFixture(paths, a);
+                var authority = fixture.Resources;
+                fixture.Chats.Commit(a, new ConversationCommit(a.Messages));
                 var b = NewSession(adapter);
                 b.DocumentAuthorityId = a.DocumentAuthorityId;
-                links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save);
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), chats.DocumentArtifacts);
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), fixture.Artifacts);
                 var draft = ingestion.Stage(ConversationMetadata.From(a), "Healthy original.md", "text/markdown", Encoding.UTF8.GetBytes("# Healthy original"));
                 var message = new ChatMessage { Role = "user", Content = "Healthy original", Attachments = ingestion.LoadDrafts(a, new[] { draft.Id }).ToList() };
                 a.Messages.Add(message);
                 ingestion.CommitAndLink(a, message, a.Messages.Count - 1);
-                chats.Save(a);
+                fixture.Chats.Commit(a, ConversationCommit.UserInput(message));
                 var original = message.ResourceRefs.Single();
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(a.DocumentAuthorityId));
                 var metadata = authority.GetView(scope, exact, "artifact-plan-record").Payload;
                 var metadataPath = blobs.PathFor(metadata.Sha256);
                 var retainedBytes = File.ReadAllBytes(metadataPath);
                 File.Delete(metadataPath);
-                a = new ChatStore(paths).Load(a.Id);
-                b = new ChatStore(paths).Load(b.Id);
+                a = OpenDocumentJournal(paths, a).Load(a.Id);
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertTrue(a != null && b != null, "missing Plan metadata no longer hides its origin or linked chat");
                 var missing = a.Artifacts.Single(item => item.Id == artifact.Id);
                 AssertEqual("metadata_unavailable", missing.AvailabilityIssue, "recovery is an explicit unavailable projection");
@@ -68,21 +85,21 @@ namespace RNAssistant.Harness
                 var prompt = ChatResourcePromptIndex.Build(a, 1000);
                 AssertContains(prompt, "unavailable=1", "model gets an actionable availability summary");
                 AssertTrue(!prompt.Contains("Lost metadata Plan"), "missing metadata cannot become a guessed semantic target");
-                var catalog = WorkingSetCatalog(links).List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id });
+                var catalog = fixture.Library.List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id });
                 AssertTrue(catalog.Items.Count == 2 && catalog.Items.Any(item => item.Title == "Healthy original.md" && item.AvailabilityIssue == null),
                     "one unavailable Plan does not block other document picker entries");
-                RuntimeThrows<InvalidDataException>(() => links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save));
-                RuntimeThrows<InvalidDataException>(() => chats.DocumentArtifacts.Read(ConversationMetadata.From(a), exact));
+                RuntimeThrows<InvalidDataException>(() => fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks));
+                RuntimeThrows<InvalidDataException>(() => fixture.Artifacts.Read(ConversationMetadata.From(a), exact));
                 var unchangedHead = authority.Capture(scope).Generation;
-                links.Change(b, LinkRequest(b, exact.Uri, true), chats.Save);
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, true), fixture.SaveLinks);
                 AssertEqual(unchangedHead, authority.Capture(scope).Generation, "unlink does not repair or replace resource authority");
-                AssertTrue(new ChatStore(paths).Load(b.Id).ActivePlanDocumentArtifactId == null, "unavailable Plan can be unlinked durably");
+                AssertTrue(OpenDocumentJournal(paths, b).Load(b.Id).ActivePlanDocumentArtifactId == null, "unavailable Plan can be unlinked durably");
                 AssertEqual(exact.Uri, a.Messages.First().ResourceRefs.Single().Uri, "historical provenance survives metadata loss");
                 File.WriteAllBytes(metadataPath, retainedBytes);
-                a = new ChatStore(paths).Load(a.Id);
+                a = OpenDocumentJournal(paths, a).Load(a.Id);
                 AssertTrue(a.Artifacts.Single(item => item.Id == artifact.Id).AvailabilityIssue == null, "restored exact metadata removes disposable issue on reload");
-                b = new ChatStore(paths).Load(b.Id);
-                AssertTrue(!WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single(item => item.ResourceUri == exact.Uri).Linked,
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
+                AssertTrue(!fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single(item => item.ResourceUri == exact.Uri).Linked,
                     "metadata recovery does not silently reattach a removed link");
 
                 var identity = DocumentArtifactStore.PlanIdentity(a, DocumentArtifactStore.PlanIdFromSnapshot(exact));
@@ -90,32 +107,55 @@ namespace RNAssistant.Harness
                 authority.Publish(ResourceAuthorityCommit.Create(scope, before.Generation, null,
                     new[] { new ResourceHeadChange(identity, before.GetHead(identity), ResourceHeadState.Unknown(identity, before.Generation + 1, "test-lost-readback")) },
                     AuthorityCommitReason.DerivedPublication));
-                var unknown = WorkingSetCatalog(links).List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id });
+                var unknown = fixture.Library.List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id });
                 AssertEqual("head_unavailable", unknown.Items.Single(item => item.ResourceUri == exact.Uri).AvailabilityIssue,
                     "unknown current head is explicit rather than a latest-snapshot substitution");
                 AssertEqual(2, unknown.Items.Count, "unknown head does not prevent listing unrelated originals");
-                RuntimeThrows<InvalidDataException>(() => links.Change(a, LinkRequest(a, exact.Uri, false), chats.Save));
-                links.Change(a, LinkRequest(a, exact.Uri, true), chats.Save);
-                AssertEqual("# Exact retained body", chats.DocumentArtifacts.Read(ConversationMetadata.From(a), exact).InlineText, "unknown currentness preserves exact historical reads");
+                RuntimeThrows<InvalidDataException>(() => fixture.Links.Change(a, LinkRequest(a, exact.Uri, false), fixture.SaveLinks));
+                fixture.Links.Change(a, LinkRequest(a, exact.Uri, true), fixture.SaveLinks);
+                AssertEqual("# Exact retained body", fixture.Artifacts.Read(ConversationMetadata.From(a), exact).InlineText, "unknown currentness preserves exact historical reads");
 
                 var originalMetadata = authority.GetView(scope, original, "artifact-original-record").Payload;
-                File.WriteAllText(blobs.PathFor(originalMetadata.Sha256), "corrupt metadata");
-                a = new ChatStore(paths).Load(a.Id);
+                var originalPath = blobs.PathFor(originalMetadata.Sha256);
+                var originalBytes = File.ReadAllBytes(originalPath);
+                File.WriteAllText(originalPath, "corrupt metadata");
+                a = OpenDocumentJournal(paths, a).Load(a.Id);
                 AssertTrue(a != null && a.Artifacts.Single(item => item.Id.StartsWith("attachment_", StringComparison.Ordinal)).AvailabilityIssue != null,
                     "corrupt original metadata does not hide the chat");
-                links.Change(a, LinkRequest(a, original.Uri, true), chats.Save);
-                AssertTrue(!ArtifactLibraryProjectionService.Project(new ChatStore(paths).Load(a.Id)).Heads.Any(),
+                fixture.Links.Change(a, LinkRequest(a, original.Uri, true), fixture.SaveLinks);
+                AssertTrue(!ArtifactLibraryProjectionService.Project(OpenDocumentJournal(paths, a).Load(a.Id)).Heads.Any(),
                     "corrupt original can be unlinked without deleting its source message");
-                var fork = NewSession(adapter);
-                fork.DocumentAuthorityId = a.DocumentAuthorityId;
-                fork.ParentSessionId = a.Id;
-                fork.Messages = ChatCloneService.CloneMessages(a.Messages);
-                ChatCloneService.PrepareForkResources(a, fork, chats.LoadArtifactBody,
+
+                var forged = PrepareTextFork(fixture.Chats, a, a.Messages.Count);
+                ChatCloneService.PrepareForkResources(a, forged, ((IConversationArtifactBodyReader)fixture.Chats).LoadArtifactBody,
                     new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
+                var attachment = forged.Messages.Last().Attachments.Single();
+                var name = attachment.FileName;
+                attachment.FileName = "substituted.md";
+                var changed = RuntimeThrows<InvalidOperationException>(() => fixture.Chats.Commit(forged, new ConversationCommit()));
+                AssertContains(changed.Message, "rewrite source evidence", "inherited attachment headers remain exact");
+                attachment.FileName = name;
+                var invented = forged.Artifacts.Single(item => item.AvailabilityIssue != null).CopyMetadata();
+                invented.Id = "attachment_" + Guid.NewGuid().ToString("N");
+                forged.Artifacts.Add(invented);
+                var rejected = RuntimeThrows<InvalidDataException>(() => fixture.Chats.Commit(forged, new ConversationCommit()));
+                AssertContains(rejected.Message, "prior accepted membership", "an unavailable reference must belong to the parent");
+                AssertTrue(fixture.Chats.Load(forged.Id) == null, "invalid forks leave no child chat");
+
+                var fork = ForkSharedJournal(paths, fixture.Journal, fixture.Resources, a, a.Messages.Count);
+                fixture.Journal.Rebuild();
+                fork = OpenDocumentJournal(paths, fork).Load(fork.Id);
                 AssertTrue(fork.Artifacts.Any(item => item.AvailabilityIssue == "metadata_unavailable") &&
                     fork.Messages.Last().ResourceRefs.Single().Uri == original.Uri,
                     "fork keeps explicit unavailable state and exact provenance without rebuilding metadata from messages");
-
+                RuntimeThrows<InvalidDataException>(() => fixture.Artifacts.Read(ConversationMetadata.From(fork), original));
+                File.WriteAllBytes(originalPath, originalBytes);
+                fork = OpenDocumentJournal(paths, fork).Load(fork.Id);
+                var recovered = fork.Artifacts.Single(item => item.OriginalAttachment != null);
+                AssertTrue(recovered.AvailabilityIssue == null && ArtifactWorkingSet.IsDetached(fork, recovered),
+                    "restoring metadata makes the inherited original readable without reattaching it");
+                AssertEqual(name, fixture.Artifacts.Read(ConversationMetadata.From(fork), original).OriginalAttachment.FileName,
+                    "the child resolves the exact original again");
             });
         }
 
@@ -130,10 +170,6 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var artifacts = HtmlFixtureOwner(executor);
-                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
-                var library = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), artifacts, links,
-                    executor.ResourceAuthority.Store, executor.Payloads);
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var a = NewSession(adapter);
                 AssertTrue(executor.ExecuteManual(PlanWriteCommand(
@@ -142,13 +178,11 @@ namespace RNAssistant.Harness
                 var first = a.Artifacts.Single(item => item.Id == a.ActivePlanDocumentArtifactId);
                 var b = NewSession(adapter);
                 b.DocumentAuthorityId = a.DocumentAuthorityId;
-                var journal = new ConversationJournal(paths, "document:" + a.DocumentAuthorityId);
-                IConversationStore chats = journal;
-                Action<ChatSession> persist = chat => chats.Commit(chat, new ConversationCommit());
-                var listed = library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
+                var fixture = new WorkingSetFixture(paths, a);
+                var listed = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
                 var candidate = listed.Items.Single();
                 AssertTrue(!candidate.Linked && !candidate.Selected && b.Artifacts.Count == 0, "discovery leaves chat membership unchanged");
-                links.Change(b, LinkRequest(b, candidate.ResourceUri, false), persist);
+                fixture.Links.Change(b, LinkRequest(b, candidate.ResourceUri, false), fixture.SaveLinks);
                 b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertEqual(first.Id, b.ActivePlanDocumentArtifactId, "arbitrary empty chat retains exact selected Plan on restart");
                 ChatResourceReferenceService.RestoreActivePlanDocumentFromMessages(b);
@@ -160,8 +194,8 @@ namespace RNAssistant.Harness
                 var current = b.Artifacts.Single(item => item.Id == b.ActivePlanDocumentArtifactId);
                 var exact = ChatResourceUri.CreateArtifactRevision(b, current);
                 b.Messages.Add(new ChatMessage { Role = "assistant", Content = "Saved Plan", ResourceRefs = new List<ResourceRef> { exact } });
-                chats.Commit(b, new ConversationCommit(b.Messages));
-                links.Change(b, LinkRequest(b, exact.Uri, true), persist);
+                fixture.Chats.Commit(b, new ConversationCommit(b.Messages));
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, true), fixture.SaveLinks);
                 b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "detach clears Plan selection durably");
                 AssertEqual(exact.Uri, b.Messages.Last().ResourceRefs.Single().Uri, "detach preserves immutable message provenance");
@@ -169,17 +203,17 @@ namespace RNAssistant.Harness
                 AssertTrue(!ChatResourcePromptIndex.Build(b, 1000).Contains("Working set Plan"), "next prompt manifest excludes detached Plan");
                 ChatResourceReferenceService.RestoreActivePlanDocumentFromMessages(b);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "old messages cannot reactivate a detached Plan");
-                AssertEqual("# First body", artifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, first)).InlineText,
+                AssertEqual("# First body", fixture.Artifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, first)).InlineText,
                     "other chat's exact historical revision survives");
-                var fork = ForkSharedJournal(paths, journal, new ResourceJournal(paths), b, b.Messages.Count);
+                var fork = ForkSharedJournal(paths, fixture.Journal, fixture.Resources, b, b.Messages.Count);
                 AssertTrue(fork.ActivePlanDocumentArtifactId == null && ArtifactWorkingSet.IsDetached(fork, current), "fork preserves detached membership");
-                links.Change(b, LinkRequest(b, exact.Uri, false), persist);
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks);
                 AssertEqual(current.Id, b.ActivePlanDocumentArtifactId, "same retained Plan can be selected again without copying");
                 File.Delete(new ChatBlobStore(FixturePaths.Value).PathFor(current.ContentSha256));
                 b = OpenDocumentJournal(paths, b).Load(b.Id);
-                links.Change(b, LinkRequest(b, exact.Uri, true), persist);
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, true), fixture.SaveLinks);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "missing body does not block unlinking metadata");
-                RuntimeThrows<InvalidDataException>(() => artifacts.Read(ConversationMetadata.From(b), exact));
+                RuntimeThrows<InvalidDataException>(() => fixture.Artifacts.Read(ConversationMetadata.From(b), exact));
             });
         }
 
@@ -187,41 +221,40 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
-                var chats = new ChatStore(FixturePaths.Value);
-                var journal = new ResourceMutationJournal(FixturePaths.Value);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, journal);
+                var paths = FixturePaths.Value;
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var a = NewSession(adapter);
                 executor.ExecuteManual(PlanWriteCommand( "title", "Race Plan", "markdown", "# First", "status", "draft"),
                     tools, new AppSettings(), false, false, a);
                 var b = NewSession(adapter);
                 b.DocumentAuthorityId = a.DocumentAuthorityId;
-                var first = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single();
+                var fixture = new WorkingSetFixture(paths, a);
+                var first = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single();
                 AssertEqual(a.Id, first.SourceChatId, "catalog provenance follows the publisher, not the viewing chat");
-                AssertEqual(a.Title, WorkingSetCatalog(links).List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id }).Items.Single().SourceChatTitle,
+                AssertEqual(a.Title, fixture.Library.List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id }).Items.Single().SourceChatTitle,
                     "current publisher title is metadata, not inferred from the resource URI");
                 executor.ExecuteManual(PlanWriteCommand( "title", "Race Plan", "markdown", "# Second", "status", "ready"),
                     tools, new AppSettings(), false, false, a);
-                RuntimeThrows<InvalidOperationException>(() => links.Change(b, LinkRequest(b, first.ResourceUri, false), chats.Save));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Change(b, LinkRequest(b, first.ResourceUri, false), fixture.SaveLinks));
                 AssertEqual(0, b.Artifacts.Count, "stale picker cannot silently choose a newer Plan");
-                var next = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single();
+                var next = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Single();
                 var request = LinkRequest(b, next.ResourceUri, false);
-                chats.Save(b);
-                RuntimeThrows<InvalidOperationException>(() => links.Change(b, request, chats.Save));
+                fixture.SaveLinks(b);
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Change(b, request, fixture.SaveLinks));
                 request = LinkRequest(b, next.ResourceUri, false);
-                using (journal.AcquireScope(ResourceAuthorityScopeId.Document(new DocumentAuthorityId(b.DocumentAuthorityId))))
-                    RuntimeThrows<IOException>(() => links.Change(b, request, chats.Save));
+                using (fixture.Resources.AcquireScope(ResourceAuthorityScopeId.Document(new DocumentAuthorityId(b.DocumentAuthorityId))))
+                    RuntimeThrows<IOException>(() => fixture.Links.Change(b, request, fixture.SaveLinks));
                 AssertTrue(b.ActivePlanDocumentArtifactId == null && b.ArtifactLinks.Count == 0, "live document writer blocks selection before any session change");
                 var foreign = NewSession(adapter);
                 foreign.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                RuntimeThrows<InvalidOperationException>(() => links.Change(foreign, LinkRequest(foreign, next.ResourceUri, false), chats.Save));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Change(foreign, LinkRequest(foreign, next.ResourceUri, false), fixture.SaveLinks));
                 request.ChatId = null;
-                RuntimeThrows<InvalidOperationException>(() => links.Change(b, request, chats.Save));
-                links.Change(b, LinkRequest(b, next.ResourceUri, false), chats.Save);
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Change(b, request, fixture.SaveLinks));
+                fixture.Links.Change(b, LinkRequest(b, next.ResourceUri, false), fixture.SaveLinks);
                 var stale = ChatCloneService.CloneSessionSnapshot(b);
-                links.Change(b, LinkRequest(b, next.ResourceUri, true), chats.Save);
-                RuntimeThrows<ChatConcurrencyException>(() => links.Change(stale, LinkRequest(stale, next.ResourceUri, false), chats.Save));
-                AssertTrue(new ChatStore(FixturePaths.Value).Load(b.Id).ActivePlanDocumentArtifactId == null,
+                fixture.Links.Change(b, LinkRequest(b, next.ResourceUri, true), fixture.SaveLinks);
+                RuntimeThrows<ChatConcurrencyException>(() => fixture.Links.Change(stale, LinkRequest(stale, next.ResourceUri, false), fixture.SaveLinks));
+                AssertTrue(OpenDocumentJournal(paths, b).Load(b.Id).ActivePlanDocumentArtifactId == null,
                     "stale independent session cannot overwrite a committed unlink");
             });
         }
@@ -231,12 +264,10 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var chats = new ChatStore(paths);
-                var journal = new ResourceMutationJournal(paths);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, journal);
-                var catalog = WorkingSetCatalog(links);
                 var a = NewSession(adapter);
                 executor.BindResourceAuthority(a);
+                var fixture = new WorkingSetFixture(paths, a);
+                var catalog = fixture.Library;
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 AssertTrue(executor.ExecuteManual(PlanWriteCommand(
                     "title", "Delete plan", "markdown", "# First", "status", "draft"),
@@ -251,46 +282,46 @@ namespace RNAssistant.Harness
                 {
                     var text = file.EndsWith(".html") ? "<h1>Retained</h1>" : file.EndsWith(".json") ? "{\"value\":1}" : "# Retained";
                     var artifact = catalog.Import(a, Encoding.UTF8.GetBytes(text), file, "application/octet-stream", Guid.NewGuid().ToString("N"));
-                    links.Change(a, LinkRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, artifact), false), chats.Save);
+                    fixture.Links.Change(a, LinkRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, artifact), false), fixture.SaveLinks);
                     subjects.Add(artifact);
                 }
                 var b = NewSession(adapter); b.DocumentAuthorityId = a.DocumentAuthorityId;
                 foreach (var artifact in subjects)
                 {
                     var exact = ChatResourceUri.CreateArtifactRevision(a, artifact);
-                    links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save);
+                    fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks);
                     a.Messages.Add(new ChatMessage { Role = "assistant", Content = "Keep historical reference", ResourceRefs = new List<ResourceRef> { exact } });
                 }
-                chats.Save(a);
+                fixture.Chats.Commit(a, new ConversationCommit(a.Messages));
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(a.DocumentAuthorityId));
-                var authority = new ResourceAuthorityStore(paths);
+                var authority = fixture.Resources;
                 var before = authority.Capture(scope).Generation;
                 var stale = DeleteRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, oldPlan));
-                RuntimeThrows<InvalidOperationException>(() => links.Delete(a, stale, chats.Save));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Delete(a, stale, fixture.SaveLinks));
                 stale = DeleteRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, plan)); stale.ExpectedSessionRevision--;
-                RuntimeThrows<InvalidOperationException>(() => links.Delete(a, stale, chats.Save));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Delete(a, stale, fixture.SaveLinks));
                 stale = DeleteRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, plan)); stale.Confirmed = false;
-                RuntimeThrows<InvalidOperationException>(() => links.Delete(a, stale, chats.Save));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Links.Delete(a, stale, fixture.SaveLinks));
                 var foreign = NewSession(adapter); foreign.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                RuntimeThrows<InvalidDataException>(() => links.Delete(foreign,
-                    DeleteRequest(foreign, ChatResourceUri.CreateArtifactRevisionUri(a, plan)), chats.Save));
-                using (journal.AcquireScope(scope))
-                    RuntimeThrows<IOException>(() => links.Delete(a, DeleteRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, plan)), chats.Save));
+                RuntimeThrows<InvalidDataException>(() => fixture.Links.Delete(foreign,
+                    DeleteRequest(foreign, ChatResourceUri.CreateArtifactRevisionUri(a, plan)), fixture.SaveLinks));
+                using (authority.AcquireScope(scope))
+                    RuntimeThrows<IOException>(() => fixture.Links.Delete(a, DeleteRequest(a, ChatResourceUri.CreateArtifactRevisionUri(a, plan)), fixture.SaveLinks));
                 AssertEqual(before, authority.Capture(scope).Generation, "rejected removals do not publish");
                 foreach (var artifact in subjects)
                 {
                     var exact = ChatResourceUri.CreateArtifactRevision(a, artifact);
                     // Unlink remains local and the same original can be attached again.
-                    links.Change(a, LinkRequest(a, exact.Uri, true), chats.Save);
+                    fixture.Links.Change(a, LinkRequest(a, exact.Uri, true), fixture.SaveLinks);
                     AssertTrue(catalog.List(b, new ArtifactCatalogRequest { ChatId = b.Id, Scope = "document" }).Items.Any(item => item.ResourceUri == exact.Uri), "unlink preserves document ownership");
-                    links.Change(a, LinkRequest(a, exact.Uri, false), chats.Save);
+                    fixture.Links.Change(a, LinkRequest(a, exact.Uri, false), fixture.SaveLinks);
                     var request = DeleteRequest(a, exact.Uri);
-                    links.Delete(a, request, chats.Save);
+                    fixture.Links.Delete(a, request, fixture.SaveLinks);
                     var generation = authority.Capture(scope).Generation;
-                    RuntimeThrows<InvalidOperationException>(() => links.Delete(a, DeleteRequest(a, exact.Uri), chats.Save));
+                    RuntimeThrows<InvalidOperationException>(() => fixture.Links.Delete(a, DeleteRequest(a, exact.Uri), fixture.SaveLinks));
                     AssertEqual(generation, authority.Capture(scope).Generation, "repeat deletion cannot republish");
                     AssertTrue(!catalog.List(b, new ArtifactCatalogRequest { ChatId = b.Id, Scope = "document" }).Items.Any(item => item.ResourceUri == exact.Uri), "other chat loses document entry immediately");
-                    RuntimeThrows<InvalidOperationException>(() => links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save));
+                    RuntimeThrows<InvalidOperationException>(() => fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks));
                     RuntimeThrows<InvalidOperationException>(() => catalog.Export(a, new ArtifactTransferRequest { ChatId = a.Id,
                         DocumentId = a.DocumentAuthorityId, ResourceUri = exact.Uri, Preview = true }));
                     if (artifact.Kind == ChatArtifactKinds.HtmlWorkspace || artifact.Kind == ChatArtifactKinds.PlanDocument)
@@ -305,28 +336,29 @@ namespace RNAssistant.Harness
                             "stale writer cannot recreate a removed logical resource");
                         AssertEqual(generation, authority.Capture(scope).Generation, "stale editor cannot republish removal");
                     }
-                    AssertTrue(chats.DocumentArtifacts.Read(ConversationMetadata.From(a), exact, false) != null, "historical record remains exact");
-                    AssertTrue(!chats.DocumentArtifacts.InspectCurrentMetadata(a).Items.Any(item => item.Id == artifact.Id), "model discovery omits removal");
+                    AssertTrue(fixture.Artifacts.Read(ConversationMetadata.From(a), exact, false) != null, "historical record remains exact");
+                    AssertTrue(!fixture.Artifacts.InspectCurrentMetadata(a).Items.Any(item => item.Id == artifact.Id), "model discovery omits removal");
                 }
-                a = new ChatStore(paths).Load(a.Id); b = new ChatStore(paths).Load(b.Id);
+                a = OpenDocumentJournal(paths, a).Load(a.Id); b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertEqual(0, ArtifactLibraryProjectionService.Project(b).Heads.Count, "restart hides removed resources in the other chat");
                 AssertTrue(b.ActiveHtmlArtifactId == null && b.ActivePlanDocumentArtifactId == null && b.HtmlWorkspace.Files.Count == 0,
                     "restart clears removed selected Plan and HTML");
                 AssertEqual(subjects.Count, a.Messages.Count, "removal preserves historical messages");
                 AssertEqual(0, catalog.List(a, new ArtifactCatalogRequest { ChatId = a.Id, Scope = "all" }).Items.Count, "all scopes omit deleted artifacts");
-                AssertTrue(CasService(paths, chats, new VbaJournalStore(paths), () => StorageProtector.None).Collect().Completed,
+                AssertTrue(JournalCasService(paths, StorageProtector.None).Collect().Completed,
                     "CAS collection accepts the removal journal");
                 AssertEqual(subjects.Count, ArtifactLibraryProjectionService.Project(a).RemovedResourceUris.Count,
                     "historical cards explicitly project removed resources");
-                AssertEqual("# First", chats.DocumentArtifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, oldPlan)).InlineText,
+                AssertEqual("# First", fixture.Artifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, oldPlan)).InlineText,
                     "old exact Plan bytes remain retained");
                 AssertTrue(!ChatResourcePromptIndex.Build(b, 2000).Contains("Delete plan"), "prompt does not advertise removed targets");
 
                 // A failed link save must not make a completed document removal reappear.
                 var orphan = catalog.Import(a, Encoding.UTF8.GetBytes("retained"), "save-failure.bin", "application/octet-stream", Guid.NewGuid().ToString("N"));
                 var orphanRef = ChatResourceUri.CreateArtifactRevision(a, orphan);
-                RuntimeThrows<IOException>(() => links.Delete(a, DeleteRequest(a, orphanRef.Uri), _ => { throw new IOException("save failed"); }));
-                AssertTrue(new ChatStore(paths).DocumentArtifacts.IsRemoved(ConversationMetadata.From(a), orphan), "document tombstone survives failed chat save");
+                RuntimeThrows<IOException>(() => fixture.Links.Delete(a, DeleteRequest(a, orphanRef.Uri), _ => { throw new IOException("save failed"); }));
+                var fresh = new WorkingSetFixture(paths, a);
+                AssertTrue(fresh.Artifacts.IsRemoved(ConversationMetadata.From(a), orphan), "document tombstone survives failed chat save");
             });
         }
 
@@ -340,35 +372,34 @@ namespace RNAssistant.Harness
         {
             WithTempPaths(paths =>
             {
-                var chats = new ChatStore(paths);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
                 var a = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 a.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), chats.DocumentArtifacts);
+                var fixture = new WorkingSetFixture(paths, a);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), fixture.Artifacts);
                 var draft = ingestion.Stage(ConversationMetadata.From(a), "Shared specification.md", "text/markdown", Encoding.UTF8.GetBytes("# Shared original"));
                 var message = new ChatMessage { Role = "user", Content = "Read", Attachments = ingestion.LoadDrafts(a, new[] { draft.Id }).ToList() };
                 a.Messages.Add(message);
                 ingestion.CommitAndLink(a, message, 0);
-                chats.Save(a);
+                fixture.Chats.Commit(a, ConversationCommit.UserInput(message));
                 var b = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 b.DocumentAuthorityId = a.DocumentAuthorityId;
                 var exact = message.ResourceRefs.Single();
-                links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save);
-                b = new ChatStore(paths).Load(b.Id);
+                fixture.Links.Change(b, LinkRequest(b, exact.Uri, false), fixture.SaveLinks);
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertEqual(1, ArtifactLibraryProjectionService.Project(b).Heads.Count, "attached original reloads without a message copy");
                 ChatResourceReferenceService.PruneUnreachable(b);
                 AssertEqual(1, b.Artifacts.Count, "explicit original link is a reachability root");
-                links.Change(a, LinkRequest(a, exact.Uri, true), chats.Save);
+                fixture.Links.Change(a, LinkRequest(a, exact.Uri, true), fixture.SaveLinks);
                 AssertEqual(0, ArtifactLibraryProjectionService.Project(a).Heads.Count, "unlink hides origin working-set entry");
                 AssertEqual(1, ArtifactLibraryProjectionService.Project(b).Heads.Count, "other chat link remains independent");
                 AssertEqual(exact.Uri, a.Messages.Single().ResourceRefs.Single().Uri, "origin message still has its provenance");
-                AssertTrue(WorkingSetCatalog(links).List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id }).Items.Single().Linked == false,
+                AssertTrue(fixture.Library.List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id }).Items.Single().Linked == false,
                     "unlinked document original remains discoverable for reattachment");
                 var clearer = new ChatHistoryEditService(_ => { }, (session, reason) => { });
                 clearer.Clear(b, new DocumentContext());
-                chats.Save(b);
-                AssertEqual(0, new ChatStore(paths).Load(b.Id).Artifacts.Count, "clear resets memberships as well as messages");
-                AssertEqual(1, chats.DocumentArtifacts.List(ConversationMetadata.From(a)).Count, "clear/unlink never deletes a document resource");
+                fixture.SaveLinks(b);
+                AssertEqual(0, OpenDocumentJournal(paths, b).Load(b.Id).Artifacts.Count, "clear resets memberships as well as messages");
+                AssertEqual(1, fixture.Artifacts.List(ConversationMetadata.From(a)).Count, "clear/unlink never deletes a document resource");
                 for (var index = 0; index < 50; index++)
                 {
                     var title = index == 1 ? "A checklist.md" : index == 25 ? "Z summary.md" : "Shared specification.md";
@@ -378,26 +409,26 @@ namespace RNAssistant.Harness
                     a.Messages.Add(nextMessage);
                     ingestion.CommitAndLink(a, nextMessage, a.Messages.Count - 1);
                 }
-                var page = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
+                var page = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
                 AssertEqual(50, page.Items.Count, "picker page is bounded even with duplicate titles");
-                var tail = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Cursor = page.NextCursor });
+                var tail = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Cursor = page.NextCursor });
                 AssertTrue(page.HasMore && !tail.HasMore && tail.Items.Count == 1 &&
                     !page.Items.Any(item => item.ResourceUri == tail.Items[0].ResourceUri), "continuation reaches every duplicate without repetition");
-                var alphabetical = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
+                var alphabetical = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
                     SortBy = "title", SortDescending = false });
                 AssertEqual("A checklist.md", alphabetical.Items[0].Title, "catalog sorts globally before the first page");
-                var alphabeticalTail = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
+                var alphabeticalTail = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
                     SortBy = "title", SortDescending = false, Cursor = alphabetical.NextCursor });
                 AssertEqual("Z summary.md", alphabeticalTail.Items.Single().Title, "sorted continuation reaches the last title");
-                var reverse = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
+                var reverse = fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
                     SortBy = "title", SortDescending = true });
                 AssertEqual("Z summary.md", reverse.Items[0].Title, "catalog reverses title order");
-                RuntimeThrows<InvalidOperationException>(() => WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
+                RuntimeThrows<InvalidOperationException>(() => fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id,
                     SortBy = "updated", Cursor = alphabetical.NextCursor }));
-                RuntimeThrows<InvalidOperationException>(() => WorkingSetCatalog(links).List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id, Cursor = page.NextCursor }));
-                RuntimeThrows<InvalidOperationException>(() => WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Query = "Shared", Cursor = page.NextCursor }));
-                links.Change(b, LinkRequest(b, tail.Items[0].ResourceUri, false), chats.Save);
-                RuntimeThrows<InvalidOperationException>(() => WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Cursor = page.NextCursor }));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Library.List(a, new ArtifactCatalogRequest { Scope = "document", ChatId = a.Id, Cursor = page.NextCursor }));
+                RuntimeThrows<InvalidOperationException>(() => fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Query = "Shared", Cursor = page.NextCursor }));
+                fixture.Links.Change(b, LinkRequest(b, tail.Items[0].ResourceUri, false), fixture.SaveLinks);
+                RuntimeThrows<InvalidOperationException>(() => fixture.Library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id, Cursor = page.NextCursor }));
 
             });
         }

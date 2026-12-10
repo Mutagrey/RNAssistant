@@ -50,6 +50,16 @@ namespace RNAssistant.Core.Storage
                     throw new InvalidDataException("Fork copy provenance is unavailable.")).ToList();
         }
 
+        private void RequireRetainedUnavailable(ChatSession session, ConversationChatReceipt accepted)
+        {
+            var unavailable = session.Artifacts.Where(item => item.AvailabilityIssue != null).ToArray();
+            if (unavailable.Length == 0) return;
+            var retained = accepted == null ? null : ReadResourceSet(accepted.Fact.Resources, ChatMetadata(accepted));
+            if (retained == null || unavailable.Any(item => !retained.References.Any(reference =>
+                SameRunValue(reference, ChatResourceUri.CreateArtifactRevision(session, item)))))
+                throw new InvalidDataException("Unavailable resource has no prior accepted membership.");
+        }
+
         private ConversationFork PrepareFork(SqliteConnection db, ChatSession session, ConversationCommit commit,
             ConversationChatReceipt retry, ref ConversationTextEntry[] messages, out PayloadRef history)
         {
@@ -61,6 +71,7 @@ namespace RNAssistant.Core.Storage
                 throw new InvalidOperationException("A commit cannot replace fork copy provenance.");
             if (commit.JournalRevision != 0 || session.ParentSessionId == null)
             {
+                RequireRetainedUnavailable(session, current);
                 var retained = current?.Fact.Fork;
                 if (session.ParentSessionId != retained?.Parent.Id || session.ParentSessionRevision != retained?.Parent.Revision ||
                     session.ForkedThroughMessageId != retained?.ThroughMessageId)
@@ -74,6 +85,7 @@ namespace RNAssistant.Core.Storage
             ConversationFork fork;
             if (retry != null)
             {
+                RequireRetainedUnavailable(session, retry);
                 fork = retry.Fact.Fork ?? throw new InvalidOperationException("Operation is not a fork.");
                 if (session.ParentSessionId != fork.Parent.Id || session.ParentSessionRevision != fork.Parent.Revision ||
                     session.ForkedThroughMessageId != fork.ThroughMessageId)
@@ -86,6 +98,7 @@ namespace RNAssistant.Core.Storage
                 if (source == null || source.Position.Sequence != session.ParentSessionRevision)
                     throw new ChatConcurrencyException("Fork requires the exact source revision.");
                 RequireIdleChat(db, source);
+                RequireRetainedUnavailable(session, source);
                 fork = new ConversationFork(ChatMetadata(source), source.Operation, source.Position.Hash,
                     session.ForkedThroughMessageId, Convert.ToInt64(Scalar(db, "SELECT next_t FROM chat_sequence WHERE stream=$stream AND chat=$chat", source.Fact.Card.ChatId) ?? 1L),
                     Convert.ToInt64(Scalar(db, "SELECT next_e FROM chat_sequence WHERE stream=$stream AND chat=$chat", source.Fact.Card.ChatId) ?? 1L),
