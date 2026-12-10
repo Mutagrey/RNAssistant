@@ -297,6 +297,28 @@ independently of the model name, URL or proxy.
   detection compares native names and argument strings as well as content,
   ignoring provider IDs. A presence flag alone never supplies a call.
 
+### Read preambles, search batches and repair feedback
+
+Since 17.12.70-dev the shared client can accept a completed `json_object`
+response with one short plain line, a blank line and one complete v8 object.
+This requires an ordinary content response without native calls. The full
+object must pass normal admission as `execute`. Every call must have an
+explicit independent local read policy, without code execution, confirmation
+or mutation. The original content stays in diagnostics. The accepted trace
+marks `NormalizedReadPreamble` and history uses only the validated decision.
+Strict schema and stored history keep their existing parsers.
+
+One `core.search` can share an ordered batch with independent work. The
+handler owns a single continuation and replacement receipt. Further searches
+and operations relying on that result wait for a later response. A second
+search or a standalone tool such as `web.verify` in a batch fails admission
+before dispatch. Runtime never splits the proposal into new decisions.
+
+When finish assessments conflict with the proposed outcome, repair explains
+which assessment or aggregate conflicts and which outcome fits if the claims
+stand. The model must resubmit its decision. The kernel still owns completion
+checks and the bounded partial-finish recheck.
+
 ### Admission of evidence and references
 
 P5 admission resolves selected E against retained same-chat canonical terminal events,

@@ -36,6 +36,7 @@ namespace RNAssistant.Core.Services
                 if (group.Key != null) text.Append("\nPolicy for this group: ").Append(group.Key).Append('\n');
                 foreach (var tool in group)
                     text.Append("- `").Append((string)tool.SelectToken("function.name")).Append("` — ")
+                        .Append((string)tool["safety"]?["batch"] == "alone" ? "Call alone. " : string.Empty)
                         .Append(Line((string)tool.SelectToken("function.description"))).Append('\n');
             }
             if (tools.Length == 0) text.Append("- None.\n");

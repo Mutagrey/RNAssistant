@@ -123,20 +123,28 @@ namespace RNAssistant.Core.ModelProtocol
         public static string Contradiction(ConversationOutcome outcome, IEnumerable<ConversationAssessment> assessments)
         {
             var values = assessments.ToArray();
-            switch (outcome)
+            var proposed = Name(outcome);
+            if (values.Length == 0)
+                return outcome == ConversationOutcome.Partial ? "partial requires results showing both achieved and unfinished work." : null;
+
+            var incomplete = Array.FindIndex(values, value => value != ConversationAssessment.Satisfied);
+            var achieved = Array.FindIndex(values, value => value == ConversationAssessment.Satisfied ||
+                value == ConversationAssessment.PartiallySatisfied);
+            var consistent = incomplete < 0 ? ConversationOutcome.Completed :
+                achieved < 0 ? ConversationOutcome.UnableToComplete : ConversationOutcome.Partial;
+            if (outcome == consistent) return null;
+
+            string detail;
+            if (outcome == ConversationOutcome.Partial)
+                detail = incomplete < 0 ? "Every result is satisfied" : "No result is satisfied or partially satisfied";
+            else
             {
-                case ConversationOutcome.Completed:
-                    return values.Any(value => value != ConversationAssessment.Satisfied)
-                        ? "completed requires every result to be satisfied; report unfinished or unverified work honestly." : null;
-                case ConversationOutcome.Partial:
-                    return !values.Any(value => value == ConversationAssessment.Satisfied || value == ConversationAssessment.PartiallySatisfied) ||
-                        !values.Any(value => value != ConversationAssessment.Satisfied)
-                        ? "partial requires some achieved work and some incomplete work: partially_satisfied or a mix of satisfied and unsatisfied results." : null;
-                case ConversationOutcome.UnableToComplete:
-                    return values.Any(value => value == ConversationAssessment.Satisfied || value == ConversationAssessment.PartiallySatisfied)
-                        ? "unable_to_complete cannot claim satisfied or partially_satisfied results; use partial for achieved task outcomes." : null;
-                default: throw new ArgumentOutOfRangeException(nameof(outcome));
+                var index = outcome == ConversationOutcome.Completed ? incomplete : achieved;
+                detail = "results[" + index + "].assessment=" + ConversationResultClaim.Name(values[index]);
             }
+            return "outcome=" + proposed + " conflicts with the reported results. " + detail +
+                ". If these assessments stand, use outcome=" + Name(consistent) +
+                ". Revise assessments only when supported by evidence.";
         }
 
         internal static void Validate(string action, string message, ConversationOutcome? outcome,
@@ -160,18 +168,17 @@ namespace RNAssistant.Core.ModelProtocol
         public string Criterion { get; private set; }
         public IReadOnlyList<string> Evidence { get; private set; }
         public ConversationAssessment Assessment { get; private set; }
-        public string AssessmentName
+        public string AssessmentName { get { return Name(Assessment); } }
+
+        internal static string Name(ConversationAssessment assessment)
         {
-            get
+            switch (assessment)
             {
-                switch (Assessment)
-                {
-                    case ConversationAssessment.Satisfied: return "satisfied";
-                    case ConversationAssessment.PartiallySatisfied: return "partially_satisfied";
-                    case ConversationAssessment.Unverified: return "unverified";
-                    case ConversationAssessment.NotSatisfied: return "not_satisfied";
-                    default: throw new InvalidOperationException("Unknown assessment.");
-                }
+                case ConversationAssessment.Satisfied: return "satisfied";
+                case ConversationAssessment.PartiallySatisfied: return "partially_satisfied";
+                case ConversationAssessment.Unverified: return "unverified";
+                case ConversationAssessment.NotSatisfied: return "not_satisfied";
+                default: throw new InvalidOperationException("Unknown assessment.");
             }
         }
 

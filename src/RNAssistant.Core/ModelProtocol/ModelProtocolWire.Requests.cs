@@ -14,13 +14,31 @@ namespace RNAssistant.Core.ModelProtocol
         // Normalize only the transport. The ordinary v8 parser still owns the
         // entire proposal, including the frozen catalog, schemas and batch policy.
         internal static ConversationResponseParseResult ParseCompletion(LlmCompletionResult completion,
-            ModelProtocolRequest request, string format)
+            ModelProtocolRequest request, string format, out bool normalizedReadPreamble)
         {
+            normalizedReadPreamble = false;
             var native = completion.NativeToolCallsObserved || completion.NativeToolCalls?.Count > 0 ||
                 completion.Termination == LlmCompletionTermination.ToolCalls;
             if (!native)
-                return Parse(completion.Content, request.CallableTools, request.RunnableCatalog, request.CallContext,
+            {
+                var parsed = Parse(completion.Content, request.CallableTools, request.RunnableCatalog, request.CallContext,
                     format == LlmResponseFormats.JsonSchema);
+                if (parsed.ErrorKind != ConversationResponseError.InvalidJson || format != LlmResponseFormats.JsonObject ||
+                    completion.Termination != LlmCompletionTermination.Completed) return parsed;
+
+                var body = AfterReadPreamble(completion.Content);
+                if (body == null) return parsed;
+                var candidate = Parse(body, request.CallableTools, request.RunnableCatalog, request.CallContext);
+                if (!candidate.Success || candidate.Response.Action != ConversationResponse.ExecuteAction) return parsed;
+                foreach (var call in candidate.Response.ToolCalls)
+                {
+                    var tool = request.CallableTools.First(entry => entry?.Id == call.Name);
+                    if (tool.Policy?.IndependentLocalRead != true || tool.Policy.ExecutesCode ||
+                        tool.MutatesDocument || tool.MutatesLocalState || tool.RequiresConfirmation) return parsed;
+                }
+                normalizedReadPreamble = true;
+                return candidate;
+            }
             if (format != LlmResponseFormats.JsonObject || completion.NativeToolCalls == null || completion.NativeToolCalls.Count == 0)
                 return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidToolCall,
                     "Return one complete decision in the requested content format without separate provider calls.");
@@ -35,6 +53,21 @@ namespace RNAssistant.Core.ModelProtocol
                     "Invalid provider call proposal. " + ex.Message);
             }
             return Parse(proposal, request.CallableTools, request.RunnableCatalog, request.CallContext);
+        }
+
+        // Only one plain line, a blank separator and the entire remaining object.
+        // Never search for a usable fragment inside competing decisions or markup.
+        private static string AfterReadPreamble(string content)
+        {
+            var text = (content ?? string.Empty).TrimStart(' ', '\t', '\r', '\n');
+            var end = text.IndexOf('\n');
+            if (end <= 0 || end > 512 || !char.IsLetter(text[0])) return null;
+            var line = text.Substring(0, end).TrimEnd('\r');
+            if (line.Any(char.IsControl) || line.IndexOfAny(new[] { '\u2028', '\u2029', '{', '}', '[', ']', '`', '<', '>' }) >= 0) return null;
+            var separator = text.IndexOf('\n', end + 1);
+            if (separator < 0 || !string.IsNullOrWhiteSpace(text.Substring(end + 1, separator - end - 1))) return null;
+            var body = text.Substring(separator + 1).TrimStart(' ', '\t', '\r', '\n');
+            return body.StartsWith("{", StringComparison.Ordinal) ? body : null;
         }
 
         private static JObject NativeDecision(LlmCompletionResult completion)

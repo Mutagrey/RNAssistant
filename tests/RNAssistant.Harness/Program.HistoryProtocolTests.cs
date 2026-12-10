@@ -298,6 +298,45 @@ namespace RNAssistant.Harness
             } } });
         }
 
+        private static async Task HistoryProtocolReadPreamble()
+        {
+            var read = V8ReadTool();
+            read.Policy = new ToolPolicy(ToolEffect.Read, ToolVerification.None, false, true, new[] { "agent" });
+            var write = V8ReadTool("test.write");
+            write.Policy = new ToolPolicy(ToolEffect.Write, ToolVerification.Tool, false, false, new[] { "agent" });
+            var body = V8Envelope(V8Call(), V8Call(arguments: new JObject { ["query"] = "B" }));
+            const string prefix = "Проверю оба источника.\r\n\r\n";
+            async Task Check(string content, bool accept, bool strict = false,
+                LlmCompletionTermination termination = LlmCompletionTermination.Completed)
+            {
+                var request = NewProtocolRequest(1, strict);
+                request.CallableTools = request.RunnableCatalog = new[] { read, write };
+                request.CallContext = new ModelProtocolCallContext(new[] { read.Id, write.Id });
+                var trace = new List<LlmTraceRecord>();
+                request.Options.TraceSink = trace.Add;
+                var client = new ModelProtocolClient((settings, messages, options, progress, token) =>
+                    Task.FromResult(new LlmCompletionResult { Content = content, Termination = termination }));
+                var result = await client.GetResponseAsync(request, null, CancellationToken.None);
+                AssertEqual(accept, result.Response != null, "preamble admission: " + content);
+                if (!accept) return;
+                AssertEqual(content, result.Completion.Content, "original narration remains in diagnostics");
+                AssertEqual(body, result.Response.ToJson(), "only the validated decision enters history");
+                AssertTrue(trace.Single(item => item.Type == "accepted").NormalizedReadPreamble &&
+                    !trace.Any(item => item.Type == "rejected"), "single locally normalized response");
+            }
+            await Check(prefix + body, true);
+            await Check(prefix + new JObject { ["response"] = JObject.Parse(body) }.ToString(Formatting.None), false, strict: true);
+            await Check(prefix + body, false, termination: LlmCompletionTermination.Unspecified);
+            await Check(prefix + V8Envelope(), false);
+            await Check(prefix + V8Envelope(V8Call(), V8Call(write.Id)), false);
+            await Check(prefix + V8Envelope(V8Call(arguments: new JObject())), false);
+            await Check("Earlier {}\n\n" + body, false);
+            await Check(prefix + body + "\n{}", false);
+            read.Policy = new ToolPolicy(ToolEffect.Read, ToolVerification.None, false, false, new[] { "agent" },
+                allowSequentialBatch: true);
+            await Check(prefix + body, false);
+        }
+
         private static async Task HistoryProtocolNativeAdmission()
         {
             var request = NewProtocolRequest(1);

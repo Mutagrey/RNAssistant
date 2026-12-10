@@ -3,12 +3,17 @@ using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Core.Services
 {
     public static class ResourceModelSearchSchema
     {
-        public const string Description = "Read-only literal or line-oriented .NET regex search. " + RNAssistant.Core.Tools.ResourceTextMatcher.LineSearchGuidance + " Select one target or a scope. detail=context returns bounded adjacent lines; next=true resumes the last incomplete search with identical arguments. Runtime owns exact position and revision; stale, changed or lost sources fail closed. Only complete source/scan coverage proves absence. Search excerpts are not full reads or patch authority.";
+        public static readonly ToolPolicy Policy = new ToolPolicy(ToolEffect.Read, ToolVerification.None,
+            false, false, new[] { "agent", "plan", "chat" }, evidenceEligibility: EvidenceEligibility.None,
+            allowSequentialBatch: true);
+
+        public const string Description = "Read-only literal or line-oriented .NET regex search. " + ResourceTextMatcher.LineSearchGuidance + " Select one target or a scope. One search per batch. detail=context returns bounded adjacent lines; next=true resumes the last incomplete search with identical arguments. Runtime owns exact position and revision; stale, changed or lost sources fail closed. Only complete source/scan coverage proves absence. Search excerpts are not full reads or patch authority.";
 
         public static string Create(bool workspace, bool office, bool browser = false)
         {

@@ -541,6 +541,7 @@ namespace RNAssistant.Harness
                 Test("history protocol: typed repair preserves the selected JSON transport", HistoryProtocolSurvivesRepairAndFallback),
                 Test("history protocol: new execute requires content calls", HistoryProtocolRequiresNewExecuteCalls),
                 Test("history protocol: native calls pass ordinary admission", HistoryProtocolNativeAdmission),
+                Test("history protocol: plain preamble only for independent reads", HistoryProtocolReadPreamble),
                 Test("history protocol: saved settings apply without restart", HistoryProtocolSettingsApplyWithoutRestart),
                 Test("model protocol: retired fallback preference is ignored", ModelProtocolFallbackIsBounded),
                 Test("model protocol: invalid schema does not trigger fallback", ModelProtocolInvalidSchemaDoesNotTriggerFallback),

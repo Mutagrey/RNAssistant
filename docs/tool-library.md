@@ -476,9 +476,13 @@ provider/index limits and incomplete-source semantics are owned by
 [Resource Fabric](resource-fabric.md#large-document-text-navigation--2026-10-14).
 
 Search is a direct read capability with exact binding revision `resources.search.v3`
-in Office. It is not marked independent-batch read because continuation state belongs
-to its handler. Workspace registers the exact same Core schema owner; descriptor,
-policy and binding changes participate in existing snapshot compatibility checks.
+in Office. Office and Workspace share the Core schema and sequential batch policy.
+One search can share a response with independent work such as `core.read`.
+The handler owns one cursor and one replacement receipt, so the parser rejects
+a second search before dispatch. A replacement that needs the receipt waits for
+the next response. Search keeps `IndependentLocalRead=false` and
+`EvidenceEligibility.None`. Snapshot compatibility includes descriptor,
+policy and binding changes.
 Search belongs to Core; outline remains an optional schema.
 Search details use existing typed result blocks and activity summaries; Inspector still
 shows the saved request/result, not a second reconstructed log. Five VBA captions now

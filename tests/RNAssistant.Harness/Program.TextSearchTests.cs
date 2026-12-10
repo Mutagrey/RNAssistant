@@ -244,6 +244,15 @@ namespace RNAssistant.Harness
 
         private static void TextSearchSchemasAndPresentation()
         {
+            var search = new ToolCatalogEntry { Id = "core.search", Policy = ResourceModelSearchSchema.Policy,
+                ArgumentSchemaJson = ResourceModelSearchSchema.Create(true, false) };
+            AssertTrue(search.Policy.AllowsSequentialBatch && !search.Policy.IndependentLocalRead &&
+                search.Policy.EvidenceEligibility == EvidenceEligibility.None, "search keeps its cursor and evidence restrictions");
+            var first = V8Call(search.Id, new JObject { ["target"] = "a.txt", ["query"] = "x" });
+            var next = V8Call(search.Id, new JObject { ["target"] = "a.txt", ["query"] = "x", ["next"] = true });
+            AssertTrue(ParseV8(V8Envelope(V8Call(), first), V8ReadTool(), search).Success, "read and one search");
+            AssertEqual(ConversationResponseError.InvalidBatch, ParseV8(V8Envelope(first, next), search).ErrorKind,
+                "a batch cannot consume an unseen search cursor");
             var schema = JObject.Parse(ResourceModelSearchSchema.Create(true, true)); string error;
             AssertTrue(ToolSchemaSupport.ValidateArguments(JObject.Parse("{\"scope\":\"workspace\",\"query\":\"x\",\"recursive\":true}"), schema, false, out error), "workspace variant");
             AssertTrue(ToolSchemaSupport.ValidateArguments(JObject.Parse("{\"scope\":\"workspace\",\"query\":\"x\",\"detail\":\"context\"}"), schema, false, out error), "bounded context search variant");

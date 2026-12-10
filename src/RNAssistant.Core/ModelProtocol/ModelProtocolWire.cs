@@ -40,7 +40,8 @@ namespace RNAssistant.Core.ModelProtocol
         public const string PartialFinishRecheckGuidance =
             "The proposed finish with outcome=partial was not accepted yet. Reassess the unfinished task against the available tools and permissions. " +
             "If a feasible authorized step remains, choose execute now and wait for its result; ask indispensable questions through the question tool. " +
-            "If no feasible step remains, finish with outcome=partial and state the concrete obstacle and unfinished result. " +
+            "If no feasible step remains and a requirement is still unmet, keep outcome=partial and state the obstacle and unfinished result. " +
+            "Use completed only when evidence supports every required result, including any required order of actions. " +
             "Do not repeat accepted calls merely to obtain another receipt, or claim that a read proves an unperformed change.";
 
         public const string FinishGuidance =

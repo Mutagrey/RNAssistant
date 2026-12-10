@@ -156,10 +156,10 @@ namespace RNAssistant.Core.ModelProtocol
                         return ModelProtocolResult.Failed(new ModelProtocolFailure(ModelProtocolFailureKind.Provider,
                             "Провайдер остановил ответ фильтром содержимого."), contextUsage);
                     }
-                    var parsed = ModelProtocolWire.ParseCompletion(completion, request, options.ResponseFormat);
+                    var parsed = ModelProtocolWire.ParseCompletion(completion, request, options.ResponseFormat, out var normalizedReadPreamble);
                     if (parsed.Success)
                     {
-                        TraceAccepted(options, false, progress, completion.NativeToolCalls?.Count > 0);
+                        TraceAccepted(options, false, progress, completion.NativeToolCalls?.Count > 0, normalizedReadPreamble);
                         var result = ModelProtocolResult.Accepted(parsed.Response, completion, contextUsage, sourceModelAttemptId,
                             request.ProjectReferences == null ? new string[0] : ModelReferenceProjection.Delivered(wireMessages));
                         unadmitted = null;
@@ -366,12 +366,13 @@ namespace RNAssistant.Core.ModelProtocol
         }
 
         private static void TraceAccepted(LlmRequestOptions options, bool providerRefusal, ModelProtocolProgress progress,
-            bool normalizedNativeCalls = false)
+            bool normalizedNativeCalls = false, bool normalizedReadPreamble = false)
         {
             WriteOptionalTrace(options, new LlmTraceRecord
             {
                 Type = "accepted", RequestId = options.TraceRequestId, Purpose = options.TracePurpose,
                 NormalizedNativeCalls = normalizedNativeCalls,
+                NormalizedReadPreamble = normalizedReadPreamble,
                 Model = options.TraceSession == null ? null : options.TraceSession.Model,
                 ResponseFormat = options.ResponseFormat, ResponseStatus = providerRefusal ? AgentResponseStatuses.Refused : null,
                 // Parser diagnostics precede durable runtime acceptance and ID allocation.

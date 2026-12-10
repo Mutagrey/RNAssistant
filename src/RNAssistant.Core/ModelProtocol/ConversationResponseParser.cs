@@ -66,9 +66,14 @@ namespace RNAssistant.Core.ModelProtocol
                 }
                 if (calls.Count > 1 && !context.AllowsSequentialBatch(tool))
                     return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidBatch,
-                        ModelProtocolWire.BatchGuidance + tool.Id + " cannot join this batch. " +
+                        "tool_calls[" + validatedCalls.Count + "] (" + tool.Id + ") must be called alone. " +
                         "No calls from this response were executed and no skills were loaded. " +
-                        "Return required standalone calls one at a time, waiting for each result before the next call.");
+                        "Submit standalone calls one at a time and wait for each result.");
+                // A second search could consume or replace the first cursor and
+                // replacement receipt before the model has seen either result.
+                if (tool.Id == "core.search" && validatedCalls.Any(previous => previous.Name == tool.Id))
+                    return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidBatch,
+                        "Only one core.search per batch. Wait for the search result before another search. No calls were executed.");
 
                 JObject schema;
                 string error;

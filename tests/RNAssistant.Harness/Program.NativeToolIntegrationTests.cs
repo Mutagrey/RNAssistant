@@ -285,7 +285,9 @@ namespace RNAssistant.Harness
                 fixture.Adapter.SetVbaModule("NativeModule", "Sub Main()\nDebug.Print \"before\"\nEnd Sub", "StdModule");
                 var target = "VBA module: NativeModule";
                 var result = RunNativeToolScript(fixture, new[] {
-                    NativeCall("core.search", new JObject { ["target"] = target, ["query"] = "before", ["mode"] = "literal", ["matchCase"] = true }),
+                    V8Envelope(
+                        V8Call("core.read", new JObject { ["target"] = target, ["representation"] = "source" }),
+                        V8Call("core.search", new JObject { ["target"] = target, ["query"] = "before", ["mode"] = "literal", ["matchCase"] = true })),
                     NativeCall("core.replace", new JObject { ["target"] = target, ["query"] = "before", ["replacement"] = "after",
                         ["mode"] = "literal", ["matchCase"] = true, ["expectedMatches"] = 1 })
                 }, () => ScriptedVerifiedFinish(fixture.Session, "The exact search snapshot was replaced.", "Source replaced.",

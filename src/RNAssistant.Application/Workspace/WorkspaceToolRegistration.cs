@@ -56,14 +56,16 @@ namespace RNAssistant.Runtime
                 WorkspaceResourceSchema.MarkdownOutline(hasOutline), new WorkspaceMarkdownOutlineHandler(files, _office?.ResourceOutline));
             var search = new WorkspaceSearchHandler(files, _office?.ResourceSearch, _searchObservation, _browser?.ResourceSearch);
             AddRead("core.search", ResourceModelSearchSchema.Description,
-                ResourceModelSearchSchema.Create(true, hasOffice, hasBrowser), search, independentRead: false);
+                ResourceModelSearchSchema.Create(true, hasOffice, hasBrowser), search, ResourceModelSearchSchema.Policy);
             return search;
         }
 
         internal void AddWebVerification(IReadOnlyToolHandler handler)
         {
             AddRead("web.verify", "Load an immutable local HTML/CSS/JS snapshot in an isolated browser; check asset/runtime errors and any functional checks fixed by the accepted task contract.",
-                WorkspaceResourceSchema.WebVerification(), handler, requiresConfirmation: true, independentRead: false, executesCode: true);
+                WorkspaceResourceSchema.WebVerification(), handler,
+                new ToolPolicy(ToolEffect.Read, ToolVerification.None, true, false,
+                    new[] { ChatModes.Chat, ChatModes.Plan, ChatModes.Agent }, executesCode: true));
         }
 
         internal void AddMutations(WorkspaceFileService files, WorkspaceDescriptor workspace,
@@ -108,17 +110,16 @@ namespace RNAssistant.Runtime
         }
 
         private void AddRead(string id, string description, string schema, IToolHandler handler,
-            bool requiresConfirmation = false, bool independentRead = true, bool executesCode = false)
+            ToolPolicy policy = null)
         {
-            var eligibility = id == "core.find" || id == "core.search" || id == "resources.outline"
-                ? EvidenceEligibility.None : EvidenceEligibility.Eligible;
-            var policy = new ToolPolicy(ToolEffect.Read, ToolVerification.None, requiresConfirmation, independentRead,
-                new[] { ChatModes.Chat, ChatModes.Plan, ChatModes.Agent }, 0, executesCode, eligibility);
+            policy = policy ?? new ToolPolicy(ToolEffect.Read, ToolVerification.None, false, true,
+                new[] { ChatModes.Chat, ChatModes.Plan, ChatModes.Agent },
+                evidenceEligibility: id == "core.read" ? EvidenceEligibility.Eligible : EvidenceEligibility.None);
             Add(new ToolCatalogEntry
             {
                 Id = id, Host = "Common", Name = id, Description = description, ArgumentSchemaJson = schema,
                 Policy = policy, Binding = new ToolBinding(id, scope: "workspace", host: "Common"),
-                AgentCanRun = true, BuiltIn = true, Enabled = true, RequiresConfirmation = requiresConfirmation
+                AgentCanRun = true, BuiltIn = true, Enabled = true, RequiresConfirmation = policy.RequiresConfirmation
             }, handler);
         }
 

@@ -128,8 +128,11 @@ internal static class Program
                 valid ? null : "contradictory_outcome", schemaValid: true);
         }
         Case("mixed partial", Change(Finish(Claim("satisfied"), Claim("not_satisfied")), "outcome", "partial"));
-        Case("mixed completed", Change(Finish(Claim("satisfied"), Claim("not_satisfied")), "outcome", "completed"),
-            "contradictory_outcome", schemaValid: true);
+        var mixed = Change(Finish(Claim("satisfied"), Claim("not_satisfied")), "outcome", "completed");
+        Case("mixed completed", mixed, "contradictory_outcome", schemaValid: true);
+        var conflict = Parse(mixed.ToString()).Error;
+        Check(conflict.Contains("results[1].assessment=not_satisfied") && conflict.Contains("outcome=partial"),
+            "repair identifies the conflicting assessment and consistent outcome");
         foreach (var schemaTransport in new[] { false, true })
         {
             var wire = Change(Envelope("finish"), "message", "").ToString(Formatting.None);
