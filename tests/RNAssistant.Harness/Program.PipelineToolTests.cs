@@ -80,6 +80,7 @@ namespace RNAssistant.Harness
                 var store = new ToolStore(paths);
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths), store);
                 var pipeline = DisabledPipeline();
+                pipeline.Id = "excel.disabled.pipeline";
                 AssertEqual("pipeline_disabled", executor.ValidateToolDefinition(pipeline).ErrorCode, "UI save validation rejects pipeline");
                 var rejected = false;
                 try { store.SaveOne(pipeline); }

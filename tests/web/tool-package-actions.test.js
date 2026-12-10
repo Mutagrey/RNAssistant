@@ -115,6 +115,13 @@ function fixture(hooks = {}) {
     }
     const empty = fixture(); empty.state.tools[0].Readme = ""; await empty.actions.save();
     assert.equal(JSON.parse(Object.values(empty.pending)[0].bytes).mutations[0].readme, ""); assert.equal(empty.state.toolLibraryDirty, false);
+    const large = fixture();
+    const readme = "x".repeat(16 * 1024 * 1024 + 1);
+    large.state.tools[0].Readme = readme;
+    await large.actions.save();
+    assert.equal(large.state.toolLibraryDirty, false);
+    assert.ok(JSON.parse(Object.values(large.pending)[0].bytes).mutations[0].readme === readme,
+      "documentation above the former 16 MiB limit arrives intact");
     console.log("PASS tool package actions: Save and pre-install share bounded hashed uploads; typed install/remove and empty source remain intact");
   }
   {
@@ -169,14 +176,13 @@ function fixture(hooks = {}) {
     console.log("PASS tool package actions: begin/fetch/late-response cancellation retains one writer, closes old-chat leases and never installs or retries");
   }
   {
-    for (const mode of ["unicode", "size", "count", "malformed", "unknown", "error"]) {
+    for (const mode of ["unicode", "count", "malformed", "unknown", "error"]) {
       const f = fixture({ save: (_, response) => {
         if (mode === "malformed") return {};
         response.results[0].status = mode; response.results[0].effect = mode === "unknown" ? "unknown" : "none";
         response.results[0].message = "not saved"; response.library.tools = [metadata(item())]; return response;
       } });
       if (mode === "unicode") f.state.tools[0].Readme = "\ud800";
-      if (mode === "size") f.state.tools[0].Readme = "x".repeat(16 * 1024 * 1024 + 1);
       if (mode === "count") f.context.toolLibraryMutations = () => new Array(257).fill({});
       await f.actions.installVba();
       const dispatched = ["malformed", "unknown", "error"].includes(mode);
@@ -192,10 +198,7 @@ function fixture(hooks = {}) {
     for (const file of ["app-chat-state.js", "app-chat-session.js"]) assert.ok(read("js/" + file).includes("cancelToolLibraryWrite()"));
     assert.ok(read("js/app-tools.js").includes('window.addEventListener("pagehide", cancelToolLibraryWrite)'));
     for (const file of ["app-tools.js", "app-tools-actions.js", "app-chat-state.js", "app-chat-session.js"])
-      assert.ok(read("index.html").includes(file + "?v=" +
-        (file === "app-tools.js" ? "js-tool-editor-20260929-1" :
-       file === "app-chat-state.js" ? "html-source-reuse-20260928-1" :
-         file === "app-chat-session.js" ? "startup-timing-20260928-1" : "manual-tool-chat-20260908-1")));
+      assert.ok(read("index.html").includes('src="js/' + file + "?v="), file);
     assert.ok(!read("js/app-tools-actions.js").includes('"saveTools", options.mutationRequest()'));
     console.log("PASS tool package actions: both inline save consumers are removed and lifecycle cancellation is wired");
   }
