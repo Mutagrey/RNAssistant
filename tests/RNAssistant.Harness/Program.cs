@@ -1267,6 +1267,7 @@ namespace RNAssistant.Harness
                 Test("skill packages: full budget has one admission owner", SkillAdmissionUsesCompleteBudgetOnly),
                 Test("model request: snapshot surface budget and fallback", ModelRequestPreparationBindsSnapshotAndBudget),
                 Test("skill packages: strict VBA selection fits actual request budget", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(false, true)),
+                Test("skill packages: strict VBA refuses an oversized selection", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(true, true)),
                 Test("skill packages: complete request admission preserves usable selection", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(true)),
                 Test("skill packages: restart supporting files and inert arsenal", SkillPackagesRestartAndSupportingFiles),
                 Test("skills: revision and validation are deterministic", SkillRevisionAndValidationAreDeterministic),

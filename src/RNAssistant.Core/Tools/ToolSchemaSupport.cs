@@ -338,7 +338,7 @@ namespace RNAssistant.Core.Tools
         // Visit schema nodes, never the property-name map or literal values in
         // const/enum/default. A domain argument may itself be named description,
         // default or type. These are the child-schema positions supported above.
-        private static void VisitSchemaNodes(JObject schema, Action<JObject> visit)
+        internal static void VisitSchemaNodes(JObject schema, Action<JObject> visit)
         {
             if (schema == null) return;
             var properties = schema["properties"] as JObject;

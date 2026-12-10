@@ -371,9 +371,8 @@ namespace RNAssistant.Harness
                     AssertTrue(JToken.DeepEquals(new JArray("execute", "reflection", "finish"),
                         new JArray(requests[0].SelectTokens("response_format.json_schema.schema.properties.response.anyOf[*].properties.action.const").Values<string>().Distinct())),
                         "schema exposes exactly the three v8 actions");
-                    AssertEqual(ModelProtocolWire.MessageGuidance,
-                        (string)requests[0].SelectTokens("response_format.json_schema.schema.properties.response.anyOf[*].properties.message.description").First(),
-                        "actual strict wire shares optional progress guidance with repair and defaults");
+                    AssertContains((string)original[0]["content"], ModelProtocolWire.MessageGuidance,
+                        "the strict wire carries full progress guidance in the agent contract");
                     AssertContains(original.ToString(), "response property contains", "strict wire explains its transport envelope");
                 }
                 var completed = service.ExecuteAsync(ChatModes.Agent, "Используй Markdown.", session, NewContext(adapter), settings, catalog, null)
@@ -1149,7 +1148,7 @@ namespace RNAssistant.Harness
                     result.RunViewState.ModelResults.Single().Evidence.Single(),
                     "the projected model claim cites the accepted write call");
                 AssertEqual(3, calls.Count, "schema read, execution, and final model turns");
-                AssertContains(FlattenSimple(calls[0]), "`excel.sheet.add` (tool)",
+                AssertContains(FlattenSimple(calls[0]), "`excel.sheet.add`",
                     "Excel tool is discoverable before schema admission");
                 AssertContains(FlattenSimple(calls[1]), "\"kind\":\"tool-schema\"", "schema evidence reaches model");
                 var finalRequest = FlattenSimple(calls[2]);
@@ -2045,7 +2044,7 @@ namespace RNAssistant.Harness
                 {
                     AssertTrue(!callableNames.Contains(optionalId, StringComparer.OrdinalIgnoreCase),
                         "optional lifecycle/execution tool needs admission: " + optionalId);
-                    AssertContains(prompt, "`" + optionalId + "` (tool)", "optional tool remains discoverable");
+                    AssertContains(prompt, "`" + optionalId + "`", "optional tool remains discoverable");
                 }
                 AssertTrue(prompt.IndexOf("common.vba_create_module", StringComparison.Ordinal) < 0,
                     "redundant create alias is hidden from the model");
@@ -2063,7 +2062,7 @@ namespace RNAssistant.Harness
                     "raw host VBA read backend remains hidden");
                 AssertTrue(prompt.IndexOf("excel.vba_replace_module", StringComparison.Ordinal) < 0,
                     "raw whole-module backend remains hidden");
-                AssertContains(prompt, "`office.macro.run` (tool)", "host-neutral arbitrary macro execution is discoverable by exact id");
+                AssertContains(prompt, "`office.macro.run`", "host-neutral arbitrary macro execution is discoverable by exact id");
                 AssertTrue(prompt.IndexOf("excel.run_macro", StringComparison.Ordinal) < 0,
                     "host macro backend is hidden from the compact catalog");
             });
@@ -2641,6 +2640,9 @@ namespace RNAssistant.Harness
                     AssertTrue(responses.Count > 0, "schema inspection must not trigger a repair loop");
                     var callable = session.LastContextReceipt.Arsenal.Tools.Select(tool => tool.Id).ToArray();
                     AssertTrue(callable.Contains("core.patch"), "universal patch is callable before and after skill selection");
+                    if (strict)
+                        AssertTrue(AgentCommunicationToolCatalog.GetTools().All(tool => callable.Contains(tool.Id)),
+                            "the full collaboration surface stays callable throughout strict selection");
                     if (requests == 1)
                         AssertTrue(FlattenSimple(messages).Contains("Inspect the bound project before asking"),
                             "source discovery guidance is present before a skill is selected");
@@ -2695,9 +2697,8 @@ namespace RNAssistant.Harness
                     requestSettings.AgentResponseMode = AgentResponseModes.JsonSchema;
                     requestSettings.MaxTokens = 4096;
                 }
-                // With the current collaboration schemas, 32,000 filler characters already
-                // overflow the first request. Exercise the narrower selection boundary here:
-                // the prior reads and the explicit refusal must fit alongside the user text.
+                // Keep the initial reads and the refusal deliverable in both modes.
+                // Only adding the complete skill should exceed the 32K budget.
                 var userRequest = "Исправь незакрытый If в UniLoader." +
                     (tightBudget ? "\nRequired fixture context: " + new string('x', 15000) : "");
                 var result = CreateConversationRunService(adapter, executor, complete).ExecuteAsync(

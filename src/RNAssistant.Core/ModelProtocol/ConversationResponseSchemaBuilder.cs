@@ -76,8 +76,56 @@ namespace RNAssistant.Core.ModelProtocol
             {
                 ["response"] = new JObject { ["anyOf"] = branches }
             });
+            ShareRepeatedFields(root, definitions);
             if (definitions.Count > 0) root["$defs"] = definitions;
             return root.ToString(Formatting.None);
+        }
+
+        private const string DefinitionPrefix = "#/$defs/";
+        private const string FieldPrefix = "field";
+
+        private static bool IsScalar(JObject field)
+        {
+            return field["type"] != null && field["properties"] == null &&
+                field["items"] == null && field["anyOf"] == null;
+        }
+
+        private static void ShareRepeatedFields(JObject root, JObject definitions)
+        {
+            // Only scalar schemas can be shared. Each reference resolves in one step,
+            // and defaults, enum values and properties named like keywords stay data.
+            var fields = new List<JObject>();
+            ToolSchemaSupport.VisitSchemaNodes(definitions["calls"] as JObject, fields.Add);
+            ToolSchemaSupport.VisitSchemaNodes(root, fields.Add);
+            foreach (var group in fields.Where(IsScalar).GroupBy(field => field.ToString(Formatting.None)))
+            {
+                var count = group.Count();
+                if (count < 2) continue;
+                var name = FieldPrefix + definitions.Count;
+                var reference = new JObject { ["$ref"] = DefinitionPrefix + name };
+                // One definition key (quotes, colon, comma) and a reference per use.
+                var overhead = name.Length + 4 + (long)count * reference.ToString(Formatting.None).Length;
+                if ((long)(count - 1) * group.Key.Length <= overhead) continue;
+                definitions[name] = group.First().DeepClone();
+                foreach (var field in group) field.Replace(reference.DeepClone());
+            }
+        }
+
+        // Only expand our one-hop scalar references in the private comparison copy.
+        // Unknown or changed contracts must fail the caller's exact schema comparison.
+        internal static void ExpandSharedFields(JObject calls, JObject definitions)
+        {
+            if (definitions == null) return;
+            ToolSchemaSupport.VisitSchemaNodes(calls, node =>
+            {
+                if (node.Count != 1 || node["$ref"]?.Type != JTokenType.String) return;
+                var reference = (string)node["$ref"];
+                if (!reference.StartsWith(DefinitionPrefix + FieldPrefix, System.StringComparison.Ordinal)) return;
+                var name = reference.Substring(DefinitionPrefix.Length);
+                if (name.Length == FieldPrefix.Length || name.Skip(FieldPrefix.Length).Any(c => c < '0' || c > '9')) return;
+                if (definitions[name] is JObject field && IsScalar(field))
+                    node.Replace(field.DeepClone());
+            });
         }
 
         private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema)

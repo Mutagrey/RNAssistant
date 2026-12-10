@@ -407,7 +407,7 @@ namespace RNAssistant.Harness
         private static void ModelRequestSchemaDuplicationModesAndFallback()
         {
             var tool = V8ReadTool();
-            var tools = new[] { tool };
+            var tools = new[] { tool, V8ReadTool("test.second"), V8ReadTool("test.third") };
             var adapter = FakeOfficeAdapter.ForHost("Excel");
             var settings = new AppSettings { AgentResponseMode = AgentResponseModes.JsonSchema,
                 FallbackToJsonObject = true, MaxAgentFormatRetries = 2, StreamResponses = false };
@@ -430,6 +430,17 @@ namespace RNAssistant.Harness
             AssertTrue(ReferenceEquals(accepted, ConversationPromptComposer.ProjectJsonSchemaMessages(
                 accepted, tools, driftedSchema.ToString(Newtonsoft.Json.Formatting.None))),
                 "schema drift leaves the full prompt untouched");
+            var shared = JObject.Parse(options.ResponseSchemaJson);
+            var queries = shared.SelectTokens("$defs.calls.items.anyOf[*].properties.arguments.properties.query").ToArray();
+            var reference = (string)queries[0]["$ref"];
+            AssertTrue(queries.Length == 3 && reference != null && queries.All(query => (string)query["$ref"] == reference),
+                "identical query fields share one definition");
+            var definition = shared["$defs"][reference.Substring("#/$defs/".Length)];
+            AssertEqual("Query.", (string)definition["description"], "shared schema keeps the full field description");
+            definition["description"] = "Different semantics";
+            AssertTrue(ReferenceEquals(accepted, ConversationPromptComposer.ProjectJsonSchemaMessages(
+                accepted, tools, shared.ToString(Newtonsoft.Json.Formatting.None))),
+                "changed shared field keeps the full inline contracts");
             var copiedRuntime = accepted.Concat(new[] { new ChatMessage { Role = "user", Content = fullPrompt } }).ToArray();
             var protectedHistory = ConversationPromptComposer.ProjectJsonSchemaMessages(copiedRuntime, tools, options.ResponseSchemaJson);
             AssertEqual(fullPrompt, protectedHistory.Last().Content, "a user-pasted runtime header is never transformed");

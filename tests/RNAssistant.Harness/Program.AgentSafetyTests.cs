@@ -1443,16 +1443,21 @@ namespace RNAssistant.Harness
             AssertEqual("http://127.0.0.1:8000/v1/models", LlmClient.BuildModelsConfigUrl(settings), "relative models endpoint");
         }
 
-        // Resolve the single shared definition used by the response schema before
-        // applying the tool-schema subset validator. Missing/unknown refs fail.
+        // Resolve fields before copying the calls definition into each action branch.
         private static JObject ExpandResponseSchema(JObject schema)
         {
             var expanded = (JObject)schema.DeepClone();
-            foreach (var reference in expanded.Descendants().OfType<JProperty>().Where(p => p.Name == "$ref").ToArray())
+            var references = expanded.Descendants().OfType<JProperty>()
+                .Where(p => p.Name == "$ref" && p.Value.Type == JTokenType.String)
+                .OrderBy(p => (string)p.Value == "#/$defs/calls").ToArray();
+            foreach (var reference in references)
             {
-                AssertEqual("#/$defs/calls", (string)reference.Value, "known local schema reference");
-                AssertTrue(schema["$defs"]?["calls"] != null, "reference resolves");
-                reference.Parent.Replace(schema["$defs"]["calls"].DeepClone());
+                const string prefix = "#/$defs/";
+                var path = (string)reference.Value;
+                AssertTrue(path.StartsWith(prefix, StringComparison.Ordinal), "local schema reference");
+                var definition = expanded["$defs"]?[path.Substring(prefix.Length)];
+                AssertTrue(definition != null, "reference resolves: " + path);
+                reference.Parent.Replace(definition.DeepClone());
             }
             return expanded;
         }
@@ -1653,9 +1658,9 @@ namespace RNAssistant.Harness
             AssertTrue(strictRequired != null && strictRequired.Values<string>().Contains("sheet"),
                 "strict response schema still lists every property as required");
             AssertTrue(call.SelectToken("properties.arguments.additionalProperties").Value<bool>() == false, "tool arguments remain strict");
-            AssertEqual(ModelProtocolWire.MessageGuidance,
-                (string)schema.SelectTokens("properties.response.anyOf[*].properties.message.description").First(),
-                "execute message uses the shared v8 guidance");
+            var expanded = ExpandResponseSchema(schema);
+            AssertContains((string)expanded.SelectTokens("properties.response.anyOf[*].properties.message.description").First(),
+                "optional", "execute schema retains the short optional progress hint");
 
             var noToolSchema = JObject.Parse(ConversationResponseSchemaBuilder.Build(new ToolCatalogEntry[0], new ModelProtocolCallContext(new string[0])));
             AssertTrue(((JArray)noToolSchema.SelectToken("properties.response.anyOf")).Count == 3 &&
@@ -1742,7 +1747,8 @@ namespace RNAssistant.Harness
                     "schema property named type");
 
                 var patchTool = executor.GetControllerTools().Single(candidate => candidate.Id == "core.patch");
-                var patchSchema = JObject.Parse(ConversationResponseSchemaBuilder.Build(new[] { patchTool }, new ModelProtocolCallContext(new string[0])));
+                var patchSchema = ExpandResponseSchema(JObject.Parse(ConversationResponseSchemaBuilder.Build(
+                    new[] { patchTool }, new ModelProtocolCallContext(new string[0]))));
                 var exactReplace = patchSchema.SelectToken(
                     "$defs.calls.items.anyOf[0].properties.arguments.properties.targets.items.properties.edits.items") as JObject;
                 AssertTrue(exactReplace != null, "model schema exposes the same single edit contract");

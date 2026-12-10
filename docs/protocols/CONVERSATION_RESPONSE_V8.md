@@ -162,8 +162,11 @@ locally rather than through an unsupported `uniqueItems` keyword.
 JSON-object prompts include short shape examples for available actions and exact argument schemas.
 Strict prompts retain action/evidence/permission semantics without repeating the
 format examples or tool argument schemas. Argument descriptions stay in the supplied
-schema; schema types alone do not explain their meaning. Both full and projected
-prompts belong to the same frozen request, including repair.
+schema. The builder shares identical leaf schemas through local `$defs` references
+when that shortens the serialized request. Before dropping inline argument schemas,
+the runtime expands those single-hop references in a comparison copy and checks
+every callable contract, including descriptions. A mismatch keeps the inline schemas.
+Both full and projected prompts belong to the same frozen request, including repair.
 Strict admission counts the projected wire prompt and schema at compilation and
 dispatch. An invalid or unsupported strict schema is a provider error; no fallback
 changes the format during a run. No-call accepted history rejects stray

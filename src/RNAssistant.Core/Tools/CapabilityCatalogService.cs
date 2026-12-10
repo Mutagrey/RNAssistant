@@ -511,7 +511,10 @@ namespace RNAssistant.Core.Tools
             var promptIndex = schemaLoaded.HasValue;
             if (record.Skill != null || !promptIndex)
                 result["name"] = Bound(record.Name, MaximumNameCharacters);
-            result["summary"] = Bound(record.Summary, maximumSummaryCharacters);
+            // Built-in tool IDs and their admission routes suffice for the prompt index.
+            // Keep descriptions for custom IDs and skills, and for every search result.
+            if (!promptIndex || record.Tool?.BuiltIn != true)
+                result["summary"] = Bound(record.Summary, maximumSummaryCharacters);
             if (record.Tool != null)
             {
                 if (schemaLoaded.HasValue) result["schemaLoaded"] = schemaLoaded.Value;

@@ -656,7 +656,7 @@ namespace RNAssistant.Harness
                     Name = "Synthetic " + index,
                     Description = new string('d', 300) + " " + index,
                     ArgumentSchemaJson = EmptyFormalToolSchema,
-                    BuiltIn = true,
+                    BuiltIn = index != 298,
                     Enabled = true,
                     AgentCanRun = true,
                     Policy = OptionalFixturePolicy(),
@@ -686,9 +686,9 @@ namespace RNAssistant.Harness
                     skills,
                     catalog);
                 var optionalTail = ((JArray)optionalCatalog["items"]).OfType<JObject>().Single(item =>
-                    (string)item["id"] == "excel.synthetic_299");
+                    (string)item["id"] == "excel.synthetic_298");
                 AssertEqual(new string('d', 96) + "...[truncated]", (string)optionalTail["summary"],
-                    "unloaded capability keeps a bounded summary for selection");
+                    "unloaded custom tool keeps a bounded summary for selection");
                 AssertTrue(optionalTail["name"] == null && optionalTail["mutatesDocument"] == null &&
                     optionalTail["mutatesLocalState"] == null && optionalTail["requiresConfirmation"] == null,
                     "unloaded prompt entries omit duplicate names and runtime policy metadata");
@@ -696,6 +696,11 @@ namespace RNAssistant.Harness
                     new RNAssistant.Core.Services.SkillCatalogService(adapter.HostName, executor.CapturePublishedSkills).GetVisibleSkills(), new ToolCatalogEntry[0]);
                 var htmlTool = ((JArray)htmlCatalog["items"]).OfType<JObject>().Single(item =>
                     (string)item["id"] == "html.data.write");
+                AssertTrue(htmlTool["summary"] == null, "built-in tool descriptions are available through search");
+                var indexText = RuntimeContextPrompt.Render(new JObject { ["capabilities"] = htmlCatalog });
+                AssertTrue(indexText.Split('\n').Any(line => line.Contains("`html.data.write`") &&
+                    line.Contains("loadSkill") && line.Contains("skills.html.workspace.authoring")),
+                    "the prompt groups built-in tools with their selecting skill");
                 AssertTrue(((JArray)htmlTool["loadSkill"]).Values<string>().Contains("skills.html.workspace.authoring"),
                     "unexposed specialized tool identifies the skill to load");
                 var authoring = ((JArray)htmlCatalog["items"]).OfType<JObject>().Single(item => (string)item["id"] == "tools.upsert");

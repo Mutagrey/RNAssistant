@@ -101,13 +101,13 @@ namespace RNAssistant.Core.ModelProtocol
 
         public const string SchemaGuidance =
             "Return the supplied json_schema exactly: the response property contains the conversation-response-v8 decision. " +
-            ReasonGuidance + CriterionGuidance +
-            "Choose execute when a useful authorized tool step remains. " + ExecuteGuidance +
+            ReasonGuidance + "Choose execute when a useful authorized tool step remains. " + ExecuteGuidance +
             SchemaReflectionInstruction +
-            "Choose finish only to deliver the answer or honest outcomes now. Assess original user criteria. A normal opaque return is invocation completion, not a satisfied effect: use unverified or partially_satisfied and state the limit unless a suitable read-back proves the result. Cite issued eligible evidence (E1, E2) from terminal results of this chat delivered in this request. Discovery/schema/skill loading can finish with empty evidence. " +
-            "Model assessments do not prove effects; failed or unknown outcomes cannot be reported as verified changes. " +
-            "Runtime issues E1 for an eligible terminal result; R1@v2 is an observed resource version. R references are never finish evidence; R is never a tool argument. Reference lookup is case-insensitive, without changing targets or source text. Ask indispensable questions through the question tool. Follow the current reflections_remaining. " +
-            "Do not repeat accepted calls merely to obtain another receipt or invent evidence. " + FinishGuidance;
+            "Follow reflections_remaining. Cite delivered E references when eligible terminal results exist. " +
+            "Discovery/schema/skill loading alone allows empty evidence. Never invent evidence or repeat accepted calls just for receipts. " +
+            "Report failed or unknown effects honestly. R1@v2 identifies an observed resource version. " +
+            "Keep R references out of evidence and tool arguments. Reference lookup ignores case. Preserve targets and source text. " +
+            FinishGuidance;
 
         public const string StringEscapingGuidance =
             "Use exactly one JSON escaping layer in every string, including nested tool arguments: encode a real line break as \\n and one literal source backslash as \\\\. " +

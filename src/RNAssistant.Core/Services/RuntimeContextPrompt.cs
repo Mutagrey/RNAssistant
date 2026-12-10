@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Tools;
 
@@ -54,7 +55,13 @@ namespace RNAssistant.Core.Services
             var loaded = new HashSet<string>((context["loaded_skills"] as JArray ?? new JArray()).Values<string>(), StringComparer.Ordinal);
             var items = ((context["capabilities"] as JObject)?["items"] as JArray ?? new JArray()).OfType<JObject>()
                 .Where(item => (string)item["kind"] == "tool" ? !callable.Contains((string)item["id"]) : !loaded.Contains((string)item["id"])).ToArray();
-            foreach (var item in items)
+            var byIdOnly = items.ToLookup(item => (string)item["kind"] == "tool" && item["summary"] == null);
+            foreach (var group in byIdOnly[true].GroupBy(item => item["loadSkill"]?.ToString(Formatting.None)))
+            {
+                text.Append("- Tools (").Append(group.Key == null ? "direct" : "loadSkill: " + group.Key).Append("): ")
+                    .Append(string.Join(", ", group.Select(item => "`" + (string)item["id"] + "`"))).Append('\n');
+            }
+            foreach (var item in byIdOnly[false])
             {
                 text.Append("- `").Append((string)item["id"]).Append("` (").Append((string)item["kind"])
                     .Append(") — ").Append(Line((string)item["summary"])).Append('\n');
@@ -62,7 +69,7 @@ namespace RNAssistant.Core.Services
                     text.Append("  loadSkill: ").Append(skills.ToString(Formatting.None)).Append('\n');
             }
             if (items.Length == 0) text.Append("- None.\n");
-            text.Append(SchemaReuseGuidance).Append("Only available tools are callable. Load a direct tool with core.tools.read; select a skill with core.skills.load. A listed loadSkill is required; an empty loadSkill list means unavailable.\n\n");
+            text.Append(SchemaReuseGuidance).Append("Only available tools are callable. Use core.tools.search for descriptions. Load a direct tool with core.tools.read; select a skill with core.skills.load. A listed loadSkill is required; an empty loadSkill list means unavailable.\n\n");
             text.Append(Definitions(tools));
             return text.ToString();
         }
@@ -123,6 +130,7 @@ namespace RNAssistant.Core.Services
             var calls = execute?.SelectToken("properties.tool_calls") as JObject;
             if ((string)calls?["$ref"] == "#/$defs/calls") calls = schema["$defs"]?["calls"] as JObject;
             if (calls == null || expected.Length == 0) return messages;
+            ConversationResponseSchemaBuilder.ExpandSharedFields(calls, schema["$defs"] as JObject);
             var alternatives = calls["anyOf"] as JArray;
             var arrays = alternatives == null ? new[] { calls } : alternatives.OfType<JObject>().ToArray();
             var options = arrays.SelectMany(array => (array.SelectToken("items.anyOf") as JArray ?? new JArray()).OfType<JObject>()).ToArray();

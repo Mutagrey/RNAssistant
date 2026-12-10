@@ -236,8 +236,34 @@ In the 32K Excel fixture the previous built-in manifest failed on
 `excel.cells.find`. All host manifests now resolve. The ordinary VBA edit completes.
 For the synthetic admission-refusal case, 15,000 padding characters keep the initial
 request and refusal deliverable. The old 32,000-character padding already overflowed
-the initial request on the baseline. The separate strict VBA fixture still refuses
+the initial request on the baseline. At this baseline the separate strict VBA fixture refused
 selection at approximately 21,369 required versus 18,818 budgeted message tokens.
 The initial profile includes all available collaboration tools. The Excel routine
 read fixture uses an explicit range through `core.read`. Specialized sheet inspection
 still requires admission. Real Windows Office behavior remains open.
+
+## Strict VBA at 32K — 2026-12-10
+
+The Excel Harness fixture uses a 32,768-token window, 4096 output tokens and all
+nine collaboration tools. At selection of `skills.vba.code.editing`, the compiler
+accounts for the strict wire projection when calculating the message budget.
+These are local estimates.
+
+| Selection attempt | Required | Budget | Remaining |
+| --- | ---: | ---: | ---: |
+| `bd864dd6` | 21,369 | 18,818 | −2,551 |
+| 17.12.45-dev | 19,976 | 20,599 | +623 |
+
+Sharing identical field schemas saved 1619 tokens in the response options.
+Grouping unloaded built-ins by admission route saved 1393 in the index.
+Removing repeated strict guidance saved 162. The smallest observed margin
+across the successful fixture was 194 tokens after reserves.
+
+Harness delivered the full skill, applied one patch and checked the resulting
+source. Adding 15,000 required characters triggered explicit refusal in both
+formats. The restored chat could continue.
+
+A separate local Ollama request used `rna-gemma4-12b-32k:latest`, the projected
+contract, Excel context, full skill and a synthetic read request. The model
+returned a strict `core.read` decision with the exact module target and
+`representation=source`. Windows Office execution remains open.

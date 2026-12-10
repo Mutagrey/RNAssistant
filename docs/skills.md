@@ -251,14 +251,13 @@ It does not remove a skill automatically. Unloaded-tool protocol repair requires
 resolving any prior admission refusal before retrying; failed loading grants no
 callable tools.
 
-The [32K admission defect](stabilization/RISK_REGISTER.md#architecture-and-regression-review--2026-10-15)
-is contained for new selections. With schema 51 guidance, the default 32K Excel
-case selects the VBA skill and executes its patch. A separate 32K case with extra
-required input refuses the load and permits the next request and restored user
-turn. Product context defaults are unchanged. No automatic deselection, larger-budget
-fallback or truncation of active instructions exists. Previously persisted
-oversized selections are not silently rewritten; explicit reset/profile correction
-remains necessary for that old state.
+The [32K Excel regression](stabilization/RISK_REGISTER.md#бюджет-строгого-vba-запроса--2026-12-10)
+covers both response formats. The default fixture selects the full VBA skill
+and verifies one patch. With extra required input, admission refuses the selection
+and the chat can continue after reopening. The strict case includes all collaboration
+tools and reserves 4096 output tokens. Larger inputs and custom instructions still
+need to fit the complete request. Previously persisted oversized selections require
+explicit removal, reset or profile correction.
 
 The Library reader validates the published supporting-file basename for all three
 allowed directories (`references`, `scripts`, `assets`); it does not strip a fixed

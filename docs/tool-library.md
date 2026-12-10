@@ -338,6 +338,12 @@ accepted/rejected extensions in the existing chat event stream. Office retains i
 profile factory; skill source inspection uses the common `core.read` ResourceGateway route. No second registry/journal,
 alias path or migration adapter remains.
 
+The prompt groups unloaded built-in tools by admission route. Each group lists
+exact IDs and either direct admission or its `loadSkill` choices. An empty list
+means unavailable. Use `core.tools.search` for descriptions. Custom tools and
+skills keep short summaries in the index. Admitted tools carry their full
+descriptions, policies and argument contracts.
+
 Workspace Agent/Plan registers `core.tools.search/read` and uses the shared Core profile.
 Plugin and bound-Office contributions remain discoverable and use exact admission.
 The composition-owned profile is not a model argument or a permission override.
