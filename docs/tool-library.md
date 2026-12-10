@@ -304,7 +304,9 @@ An interrupted dispatch without a published proof resolves as unknown on recover
 Workspace discovery call (`type=browser`) or Office discovery call
 (`scope=browser`). A missing exact source explains `html.project.register` in an
 ordinary Workspace; absence of a narrow search result never proves the owner has no
-source or that the network blocked it.
+source or that the network blocked it. A complete empty Workspace Browser
+search includes this conditional registration guidance in `availabilityHint`.
+The hint grants no target, permission or evidence of a missing definition.
 
 Use `core.read` on a live Browser target for `inspect`, `text` or `media`.
 Browser actions return the observation for the next decision when available.

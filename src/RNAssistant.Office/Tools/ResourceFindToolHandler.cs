@@ -26,6 +26,14 @@ namespace RNAssistant.Office.Tools
         internal static readonly ToolBinding Binding =
             new ToolBinding("resources.find.v1");
 
+        internal static string WorkspaceBrowserSourceHint(ChatSession session)
+        {
+            if (string.IsNullOrWhiteSpace(session.WorkspaceId)) return null;
+            return "A query can miss an existing source. For an unregistered local HTML page in an ordinary Workspace, " +
+                "if registration is allowed, load html.project.register via core.tools.read and register the existing entryPath and members. " +
+                "Then run core.find with type=browser and pass the exact returned target to browser.open.";
+        }
+
         internal ResourceFindToolHandler(
             ResourceGatewayService gateway,
             RNAssistant.Core.Models.ChatSession session,
@@ -44,6 +52,8 @@ namespace RNAssistant.Office.Tools
                 Session,
                 ToolArgumentReader.String(context.Arguments, "query", string.Empty),
                 scope);
+            if (scope == "browser" && result.Empty && result.AvailabilityHint == null)
+                result.AvailabilityHint = WorkspaceBrowserSourceHint(Session);
             return new ToolHandlerResult(RuntimeResult.Ok(
                 ResourceFindProjection.Message(result),
                 ResourceFindProjection.Serialize(result),

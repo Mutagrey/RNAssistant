@@ -35,8 +35,10 @@ python3 tests/cli/compaction_resume_smoke.py
    `FakeOfficeAdapter`, реальные ядро, маршрутизация, журнал и проверка результата.
    Смешанный HTML/VBA использует 64K по умолчанию. Excel и VBA используют 32K.
    Скрипт команды проверяет 1, 2 и 4 чата, исправление формата ответа, поручения,
-   повторное открытие и клик через тестовый Chromium renderer. CSV переносит
-   фикстура. Координатор и помощники работают в одном Workspace.
+   повторное открытие и клик через тестовый Chromium renderer. Он использует
+   тот же UI-сценарий, что и живая серия ниже. Соберите MockDemo, Harness и CLI,
+   настройте Playwright и Chromium. Фикстура переносит CSV из макета Excel
+   в общий Workspace.
 
 ```bash
 dotnet "$harness" --excel-report-workflow-scripted "$run_dir/excel"
@@ -55,7 +57,7 @@ node tests/web/plugin-browser.test.js
    ошибки и повторы. `--limit` ограничивает каждый выбранный сценарий.
    Для продолжения используйте тот же каталог. В нём сохраняются полные запросы,
    ответы, хеши сборок, длительность и результаты. Имена сценариев даёт `--help`.
-   Для UI, `solo`, `agents` и `team4` нужен доступный из `tests/web` модуль Playwright
+   Для UI нужен доступный из `tests/web` модуль Playwright
    (при необходимости задайте `NODE_PATH`). Стенд проверяет его загрузку до
    первого запроса сценария. `BROWSER_EXECUTABLE` задаёт браузер для проверки
    клика через Harness, `RNA_BROWSER_EXECUTABLE` — для проверки снимка через CLI.
@@ -63,7 +65,8 @@ node tests/web/plugin-browser.test.js
 ```bash
 python3 tests/cli/system_pilot_smoke.py
 python3 tests/cli/system_pilot.py "$run_dir/pilot" edit counter patch reread copy extract
-python3 tests/cli/system_pilot.py "$run_dir/pilot" protocol demo excel agents
+python3 tests/cli/system_pilot.py "$run_dir/pilot" protocol demo excel
+python3 tests/cli/system_pilot.py "$run_dir/teams-live" solo agents team4 --limit 32
 python3 tests/cli/system_pilot.py "$run_dir/pilot" --report
 python3 tests/cli/system_pilot.py "$run_dir/pilot" --replay "$recorded_run"
 ```
@@ -97,7 +100,7 @@ CLI-прогонах задавайте `--auto-confirm on`. Для `compaction_
 задайте `RNA_RECORD_VIDEO=1`. Файл появится в `demo/run.mp4` у сценариев UI.
 
 Для пользовательских задач начинайте с [правил сквозной проверки](../../docs/development-rules.md#product-scenarios).
-Шесть сценариев Workspace выше требуют сборки MockDemo с `--live-workspace`,
+Сценарии Workspace выше требуют сборки MockDemo с `--live-workspace`,
 CLI для независимой проверки HTML и доступного Chromium. Укажите
 `BROWSER_EXECUTABLE` и `RNA_BROWSER_EXECUTABLE`. Драйвер открывает production UI,
 пишет в обычный чат с автоподтверждением разрешённых операций и проверяет
@@ -109,11 +112,16 @@ CLI для независимой проверки HTML и доступного 
 девять шагов счётчика вне чата. `html` остаётся отдельной проверкой заданного
 через CLI контракта. Для воспроизведения сравнивайте также путь входа и сборку.
 
-Пока в MockDemo `--live-workspace` отключено делегирование, сравнение
-`solo`, `agents` и `team4` идёт через Harness. Для переноса этой группы
-нужно проверить в интерфейсе выдачу поручений, доставку результатов
-координатору и восстановление общего чата. Сценарии `excel`, `vba` и
-`mixed` пока проверяют runtime на Fake Office через Harness.
+В `solo` делегирование отключено. Для `agents` и `team4` драйвер через
+настройки приложения задаёт предел в два и четыре участника соответственно.
+Пользователь просит распределить расчёты и подготовить автономный отчёт.
+После перезагрузки чата Harness открывает журнал, связывает ответы с поручениями
+и проверяет чтение CSV, порядок ответов и правок, автора изменений и исходные
+байты. См. `delivery.json`, `sessions.json` и `checks-result.json`. Отдельный
+клик проверяет отчёт, скопированный без CSV. Для оценки смысла ответов
+сверяйте также их текст. Параллельные поручения воспроизводите через
+`team_workflow_smoke.py`. Сценарии `excel`, `vba` и `mixed` пока проверяют
+runtime на Fake Office через Harness.
 
 Переменной `recorded_run` задайте имя из `--report`. Отчёт и воспроизведение
 работают локально. В отчёте `repair_codes` группирует запросы на исправление,

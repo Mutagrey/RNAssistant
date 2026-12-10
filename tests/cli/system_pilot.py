@@ -29,7 +29,8 @@ LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html"
           "counter": 16, "edit": 16, "agents": 20}
 EXTRA = ("mixed", "solo", "team4", "patch", "reread", "demo")
 FILE_TASKS = ("copy", "extract", "patch", "reread")
-WORKSPACE_UI = ("counter", "edit", *FILE_TASKS)
+TEAM_SIZES = {"solo": 1, "agents": 2, "team4": 4}
+WORKSPACE_UI = ("counter", "edit", *FILE_TASKS, *TEAM_SIZES)
 TOTAL = 100
 
 
@@ -217,7 +218,7 @@ def replay(root, name):
         raise ValueError("Use a recorded run name from --report")
     original = json.loads((root / name / "result.json").read_text())
     case = original["case"]
-    if case not in ("excel", "vba", "mixed", "html", "demo", *WORKSPACE_UI):
+    if case in ("agents", "team4") or case not in ("excel", "vba", "mixed", "html", "demo", *WORKSPACE_UI):
         raise ValueError("Playback requires a serial application scenario")
     recorded = []
     for step in original["steps"]:
@@ -306,9 +307,9 @@ def counter_sequence(slots, changed, *, functional_baseline=True):
                 verified_after_read=verified_after)
 
 
-def workspace_chat(run, env, task, files):
+def workspace_chat(run, env, task, files, participants=1):
     # Only task enters the composer. The runner uses these names for setup.
-    save(run / "task.json", dict(task=task, files=sorted(files)))
+    save(run / "task.json", dict(task=task, files=sorted(files), participants=participants))
     demo = run / "demo"
     with (run / "output.log").open("w") as out:
         result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
@@ -387,24 +388,34 @@ def execute(case, run, url, model=MODEL, slots=()):
     if case in ("excel", "vba", "mixed"):
         flag = {"excel": "excel-report", "vba": "vba", "mixed": "resource"}[case]
         return invoke([HARNESS, "--" + flag + "-workflow-live", run / "office"], run, env)
-    if case in ("agents", "solo", "team4"):
-        # The final click runs tests/web/chromium-renderer.js. Check its Node
-        # dependency before spending any model requests on the report.
-        probe = subprocess.run(["node", "-e", "require('playwright')"], cwd=HERE.parent / "web",
-                               env=env, capture_output=True, text=True, timeout=15)
-        if probe.returncode:
-            raise RuntimeError("Chromium report requires Playwright. Check NODE_PATH. " + probe.stderr[:400])
-        count = {"solo": 1, "agents": 2, "team4": 4}[case]
-        delivered = invoke([HARNESS, "--team-workflow-live", run / "team", str(count)], run, env)
+    if case in TEAM_SIZES:
+        count = TEAM_SIZES[case]
+        if not invoke([HARNESS, "--prepare-team-workspace", run / "workspace"], run, env, "prepare"):
+            return False
+        delegation = "Выполни задачу самостоятельно."
+        if count > 1:
+            delegation = ("Поручи одному помощнику расчёт всех трёх регионов." if count == 2 else
+                          "Поручи расчёты трём помощникам, по одному на каждый регион North, South и West.")
+            delegation += (" Пусть каждый прочитает sales.csv и вернёт результат поручения. "
+                           "Дождись всех ответов и используй их в отчёте. Только ты можешь менять файлы.")
+        task = delegation + (" Исправь отчёт index.html по sales.csv. Он должен работать, даже если скопировать "
+                             "только index.html в пустую папку. По нажатию кнопки #show "
+                             "в #result должны появиться суммы Revenue по Region в формате North=N South=N West=N. "
+                             "Сохрани исходный CSV. Проверь результат.")
+        completed_ui = workspace_chat(run, env, task, ["sales.csv", "index.html"], participants=count)
+        delivered = invoke([HARNESS, "--check-team-workspace", run, str(count)], run, env, "delivery")
+        project = run / "demo/workspace"
         checks = run / "checks.json"
         save(checks, {"entryPath": "index.html", "steps": [
             {"id": "show", "operation": "Click", "selector": "#show"},
             {"id": "totals", "operation": "TextEquals", "selector": "#result",
              "expected": "North=150 South=100 West=110"}]})
-        rendered = invoke([CLI, "verify", "--workspace", run / "team/project", "--entry", "index.html",
+        rendered = invoke([CLI, "verify", "--workspace", project, "--entry", "index.html",
                            "--web-checks", checks], run, env, "render")
-        clicked = invoke([HARNESS, "--chromium-report", run / "team/project/index.html"], run, env, "browser")
-        return delivered and rendered and clicked
+        clicked = invoke([HARNESS, "--chromium-report", project / "index.html"], run, env, "browser")
+        results = dict(completed=completed_ui, delivery=delivered, rendered=rendered, browser=clicked)
+        save(run / "checks-result.json", results)
+        return all(results.values())
     profile = ["--base-url", url + "/v1", "--model", model, "--response-mode", "json_object",
                "--instruction-role", "developer", "--tool-result-role", "user", "--thinking", "off",
                "--reasoning-mode", "reasoning_effort", "--context-tokens", "32768",
@@ -490,7 +501,9 @@ def main():
         binaries = [CLI, HARNESS]
         if case == "demo" or case in WORKSPACE_UI:
             binaries = [DEMO, HERE.parent / "web/mock-live-chat.js"]
-            if case in ("counter", "edit"):
+            if case in TEAM_SIZES:
+                binaries.extend([CLI, HARNESS])
+            elif case in ("counter", "edit"):
                 binaries.append(CLI)
         metadata = dict(profile, case=case, limit=limit, response_mode="json_object", context=32768,
                         surface="workspace_ui" if case in WORKSPACE_UI else "office_ui" if case == "demo" else "harness_or_cli",

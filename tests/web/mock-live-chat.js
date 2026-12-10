@@ -15,12 +15,28 @@ async function freePort() {
   return port;
 }
 
+async function enableTeam(page, participants) {
+  await page.locator('.section-rail .rail-settings').click();
+  await page.locator('#settingsPageSelect:visible, #settingsNavTree:visible').first().waitFor();
+  if (await page.locator('#settingsPageSelect').isVisible())
+    await page.locator('#settingsPageSelect').selectOption('agent');
+  else
+    await page.locator('#settingsNavTree [data-tree-key="settings:agent"] .navigation-tree-label').click();
+  await page.locator('#maxCollaborationAgentsInput').fill(String(participants));
+  await page.locator('#saveSettingsButton').click();
+  await page.waitForFunction(count => !settingsSaveInProgress && !settingsDirty &&
+    (state.settings.MaxCollaborationAgents ?? state.settings.maxCollaborationAgents) === count, participants);
+  await page.reload();
+  await page.waitForFunction(() => window.RNAssistantProjectChats?.snapshot()?.state);
+}
+
 async function runWorkspace(page, panel, root, fixture, submit, finish) {
-  const { task, files } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
+  const { task, files, participants = 1 } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
   const workspace = path.join(root, 'workspace');
   for (const name of files)
     fs.copyFileSync(path.join(fixture, 'workspace', name), path.join(workspace, name));
   await page.waitForFunction(() => window.RNAssistantProjectChats?.snapshot()?.state);
+  if (participants > 1) await enableTeam(page, participants);
   await panel.locator('[data-chat-node=chatInput]').fill(task);
   await submit();
   const terminal = await page.waitForFunction(() => {
@@ -32,7 +48,7 @@ async function runWorkspace(page, panel, root, fixture, submit, finish) {
     const answer = chat.messages.filter(item => item.Role === 'assistant' && item.Content).at(-1);
     return { session: chat.sessionId, run: view.RunId, outcome: view.ModelOutcome, answer: answer?.Content,
       reason: view.Reason, acceptance: chat.state.acceptance };
-  }, null, { timeout: 120000, polling: 150 });
+  }, null, { timeout: participants > 1 ? 300000 : 120000, polling: 150 });
   const result = await terminal.jsonValue();
   await finish();
   fs.writeFileSync(path.join(root, 'outcome.json'), JSON.stringify(result, null, 2));

@@ -46,12 +46,11 @@ namespace RNAssistant.Office.Tools
             var name = ToolArgumentReader.String(context.Arguments, "target", "");
             if (IsRelativePathTarget(name))
                 throw Error("target is a file path, not a Browser source. Run discovery and pass the exact returned target: " +
-                    DiscoveryHint(name) + ". In an ordinary Workspace without a Browser source, discover html.project.register first and declare the existing entry and members.", "browser_target_path");
+                    DiscoveryHint(name) + ". " + ResourceFindToolHandler.WorkspaceBrowserSourceHint(_session), "browser_target_path");
             var targets = source?.OpenableTargetsFor(owner).Where(t => t.SemanticTarget == name).ToArray() ?? new BrowserOpenableTarget[0];
             if (targets.Length > 1) throw Error("Several sources share this name. Select an unambiguous source; no active-tab fallback is allowed. " + DiscoveryHint(name), "resource_target_ambiguous");
             if (targets.Length != 1) throw Error("No exact local Browser source matches this target in the current owner. " + DiscoveryHint(name) +
-                (string.IsNullOrWhiteSpace(_session.WorkspaceId) ? "" :
-                    " If the page exists but no source is listed, discover html.project.register, register its entryPath and members, then repeat core.find in this run."), "browser_source_unavailable");
+                ". " + ResourceFindToolHandler.WorkspaceBrowserSourceHint(_session), "browser_source_unavailable");
             var selected = targets[0]; var reference = ExternalBrowserResourceProvider.SourceReference(_session, selected);
             if (!_session.Messages.Any(m => m.RunId == context.Execution.RunId && m.ProtocolMessage && m.Role == ToolResultRoles.User &&
                 m.ToolResultRole == ToolResultRoles.User && m.ToolName == ResourceToolCatalog.FindToolId &&
