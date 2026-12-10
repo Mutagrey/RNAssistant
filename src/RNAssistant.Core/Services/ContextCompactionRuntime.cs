@@ -284,7 +284,7 @@ namespace RNAssistant.Core.Services
                 }
             };
             // Peer deliveries use the user role too. Keep the task, its steering
-            // and exact assignment receipts even when the summary covers them.
+            // and correlated replies even when the summary covers them.
             var inputs = (session.Messages ?? new List<ChatMessage>())
                 .Where(item => ConversationInputMessage.IsUserInput(item) && IsReplayMessage(item)).ToList();
             var start = inputs.FindLastIndex(item => item.AgentCommunication?.Sender == null || item.AgentCommunication.Assignment);
@@ -292,9 +292,14 @@ namespace RNAssistant.Core.Services
             while (start > 0 && !string.IsNullOrEmpty(inputs[start].RunId) && inputs[start - 1].RunId == inputs[start].RunId)
                 start--;
             var retained = new HashSet<string>(messages.Select(item => item.Id), StringComparer.Ordinal);
+            // Keep the latest ordinary answer per request. Pinning every progress
+            // update would replay an entire exchange after each compaction.
+            var latestReplies = new HashSet<string>(inputs.Skip(start).Where(ConversationInputMessage.IsPeerReply)
+                .GroupBy(item => item.AgentCommunication.ReplyTo, StringComparer.Ordinal)
+                .Select(group => group.Last().Id), StringComparer.Ordinal);
             result.AddRange(inputs.Skip(start).Where(item => !retained.Contains(item.Id) &&
                 (item.AgentCommunication?.Sender == null || item.AgentCommunication.Assignment ||
-                 item.AgentCommunication.Resolution.HasValue || item == inputs.Last())));
+                 item.AgentCommunication.Resolution.HasValue || latestReplies.Contains(item.Id) || item == inputs.Last())));
             result.AddRange(messages);
             return result;
         }

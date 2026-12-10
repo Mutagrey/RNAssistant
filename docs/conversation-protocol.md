@@ -189,11 +189,18 @@ source Prepared уже запрещает новый resolve даже при н�
 Коррекция ранее сообщённого результата — обычное сообщение. Run finish, cancel,
 pause, закрытая вкладка и промежуточный ответ не разрешают поручение.
 
-После применения отчёта к чату его заголовок получает `finish_evidence=message_id`.
-Координатор может сослаться на этот ответ в `results[].evidence`. Журнал
-проверяет доставку, адресата, цепочку и исходное поручение. Для `satisfied`
-подходит отчёт с `reported_outcome=completed`. Изменения и проверки файлов
-подтверждаются результатами соответствующих инструментов.
+После применения связанного ответа к чату его заголовок получает
+`finish_evidence=message_id`. В `results[].evidence` можно указать точный
+ID входящего сообщения. Журнал сверяет доставку, адресата, цепочку и
+исходный запрос. Обычный ответ подтверждает получение. Для `satisfied`
+по формальному поручению подходит отчёт с `reported_outcome=completed`.
+Изменения и проверки файлов подтверждаются результатами инструментов.
+
+Если критерий `satisfied` ссылается на отправку с `expect_reply`, а ответ
+доставлен модели, финал должен также сослаться на связанный ответ. Для
+`assignment` такое правило действует при доставке итогового отчёта.
+Ссылка может находиться в отдельном критерии. Это позволяет отдельно оценить
+успешную отправку и отказ исполнителя. Подробности в [протоколе v8](protocols/CONVERSATION_RESPONSE_V8.md#peer-receipts).
 
 `until=completion` в agents.wait требует собственные assignment IDs; any/all
 учитывает только terminal reports от точного адресата. ResolutionsReady означает
@@ -611,7 +618,7 @@ provider digest to the same shared validator.
 ChatStore assigns `T1`, `T2`, … at accepted-call commit and separate `E1`, `E2`, …
 only to eligible terminal results, using trusted tool policy. T stays internal;
 JSON result batches use `call_index` for pairing and optional E for evidence.
-Finish `results[].evidence` accepts delivered E and marked assignment reply IDs.
+Finish `results[].evidence` accepts delivered E and marked incoming reply IDs.
 If a claim already cites the unique delivered E for an attached version label,
 the protocol client removes the redundant label before journal admission.
 The binding comes from the actual projected source blocks in that request.
@@ -761,8 +768,10 @@ still require every result before the checkpoint boundary; incomplete calls rema
 outside the summary. For overlapping calls the boundary must close every open
 exchange and include all retained siblings from the accepted attempt. On load,
 a boundary inside a group moves back for context projection only. The active
-window retains the task, its steering and applied assignment reports in order,
-including the exact reply IDs. The compiler adds the peer header once.
+window retains the task, its steering, applied assignment reports and the
+latest correlated reply per request in order, including exact message IDs.
+Earlier updates still inside the replay tail stay there. The compiler adds
+the peer header once.
 
 Agent readiness precedes mutation. The model first maps explicit deliverables,
 required source/current-artifact inspection, dependency order, applicable catalog skills

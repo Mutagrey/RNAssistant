@@ -96,7 +96,7 @@ namespace RNAssistant.Core.ModelProtocol
                     (message.EvidenceReference?.Kind == ModelReferenceKind.Evidence && message.AcceptedCallOrigin == null &&
                      (message.CompletedOperation != null || message.ToolResultProtocolVersion != 0)
                         ? new List<string> { message.EvidenceReference.Alias } : new List<string>()))
-                .Concat(messages.Select(ConversationInputMessage.DeliveredAssignmentReceipt).Where(id => id != null))
+                .Concat(messages.Select(ConversationInputMessage.DeliveredReplyReceipt).Where(id => id != null))
                 .Distinct(StringComparer.Ordinal).ToArray());
         }
 

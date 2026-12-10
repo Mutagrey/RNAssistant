@@ -84,12 +84,12 @@ namespace RNAssistant.Harness
                                         throw new InvalidOperationException("Unexpected request after wait completion: " +
                                             last.Substring(0, Math.Min(last.Length, 400)));
                                     }
-                                    if (correlated && requests == 2) AssertContains(wire, "Exact peer reply", "the real runtime consumes the received peer text");
-                                    if (assignment && requests == 2)
+                                    if (correlated && requests == 2)
                                     {
+                                        AssertContains(wire, "Exact peer reply", "the real runtime consumes the received peer text");
                                         var id = journal.AgentReceipt("reply").Fact.MessageId;
-                                        AssertContains(wire, id, "the model received the resolution ID");
-                                        AssertContains(wire, "finish_evidence=message_id", "the resolution is marked as citable");
+                                        AssertContains(wire, id, "the model received the reply ID");
+                                        AssertContains(wire, "finish_evidence=message_id", "the reply is marked as citable");
                                         var claim = new ConversationResultClaim("Receive the requested result", new[] { id },
                                             declined ? ConversationAssessment.NotSatisfied : ConversationAssessment.Satisfied);
                                         await SteeringReply(request, ModelProtocolWire.WriteAcceptedDecision("finish", "The peer answered",
@@ -248,23 +248,19 @@ namespace RNAssistant.Harness
                                         }, payloads, delivered);
                                 }
                                 var sent = requestReceipt.Fact.MessageId;
-                                AssertEqual("unknown_evidence", Admit(sent, sent).Code, "the request cannot stand in for a resolution");
-                                if (assignment)
+                                AssertEqual("unknown_evidence", Admit(sent, sent).Code, "the request cannot stand in for a reply");
+                                AssertEqual(answer, RunViewStateProjector.Create(restored).ModelResults.Single().Evidence.Single(),
+                                    "the exact peer citation survives restart");
+                                AssertEqual("undelivered_evidence", Admit(answer).Code, "omitted reply is unavailable");
+                                var checkedClaim = Admit(answer.ToUpperInvariant(), answer);
+                                if (declined) AssertEqual("contradictory_assessment", checkedClaim.Code, "declined cannot support satisfied");
+                                else AssertTrue(checkedClaim.Accepted, "applied reply is citable after rebuild");
+                                if (office && !declined)
                                 {
-                                    AssertEqual(answer, RunViewStateProjector.Create(restored).ModelResults.Single().Evidence.Single(),
-                                        "the exact peer citation survives restart");
-                                    AssertEqual("undelivered_evidence", Admit(answer).Code, "omitted resolution is unavailable");
-                                    var checkedClaim = Admit(answer.ToUpperInvariant(), answer);
-                                    if (declined) AssertEqual("contradictory_assessment", checkedClaim.Code, "declined cannot support satisfied");
-                                    else AssertTrue(checkedClaim.Accepted, "completed reply is citable after rebuild");
-                                    if (office && !declined)
-                                    {
-                                        var fork = PrepareTextFork(store, restored, restored.Messages.Count);
-                                        store.Commit(fork, new ConversationCommit());
-                                        JournalForkFinishRun(journal, executor, adapter, store.Load(fork.Id), false, answer);
-                                    }
+                                    var fork = PrepareTextFork(store, restored, restored.Messages.Count);
+                                    store.Commit(fork, new ConversationCommit());
+                                    JournalForkFinishRun(journal, executor, adapter, store.Load(fork.Id), false, answer);
                                 }
-                                else AssertEqual("unknown_evidence", Admit(answer, answer).Code, "ordinary peer text has no assignment proof");
                             }
                         }
                         finally { journal.Journal.Fault = null; listener.Stop(); AssertTrue(provider.Wait(5000), "wait provider stops"); }

@@ -524,9 +524,8 @@ namespace RNAssistant.Core.Storage
                 if (fact.ReplyTo != null)
                 {
                     var original = FindDelivery(db, "message", fact.ReplyTo)?.Fact;
-                    if (original == null || original.Sender != fact.Recipient || original.Recipient != fact.Sender ||
-                        original.ChainId != fact.ChainId || original.Root != fact.Root || InputState(db, original.MessageId)?.Status != ConversationInputStatus.Applied ||
-                        fact.Resolution.HasValue && !original.Assignment) throw new InvalidOperationException("Reply is not bound to an applied input from this exact peer/chain.");
+                    if (!fact.RepliesTo(original) || InputState(db, original.MessageId)?.Status != ConversationInputStatus.Applied)
+                        throw new InvalidOperationException("Reply is not bound to an applied input from this exact peer/chain.");
                     if (fact.Resolution.HasValue)
                         using (var command = Command(db, "SELECT 1 FROM agent_delivery WHERE stream=$stream AND reply_to=$reply AND resolution IS NOT NULL"))
                         { command.Parameters.AddWithValue("$reply", fact.ReplyTo); if (command.ExecuteScalar() != null) throw new InvalidOperationException("Assignment already has an explicit resolution."); }
@@ -715,10 +714,15 @@ namespace RNAssistant.Core.Storage
 
     internal sealed class AgentMessageAccepted
     {
+        internal bool RepliesTo(AgentMessageAccepted request)
+        {
+            return request != null && ReplyTo == request.MessageId && (!Resolution.HasValue || request.Assignment) &&
+                Sender == request.Recipient && Recipient == request.Sender && ChainId == request.ChainId && Root == request.Root;
+        }
+
         internal bool Resolves(AgentMessageAccepted request)
         {
-            return request != null && request.Assignment && Resolution.HasValue && ReplyTo == request.MessageId &&
-                Sender == request.Recipient && Recipient == request.Sender && ChainId == request.ChainId && Root == request.Root;
+            return Resolution.HasValue && RepliesTo(request);
         }
 
         public string Sender { get; private set; }

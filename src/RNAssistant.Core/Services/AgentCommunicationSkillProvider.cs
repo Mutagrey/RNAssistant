@@ -13,7 +13,7 @@ namespace RNAssistant.Core.Services
             return new SkillDefinition {
                 Id = Id, Host = "Common", Name = "Agent communication",
                 Description = "Coordinate questions, delegated tasks and explicit replies with agents in other saved chats in the same document/workspace. Load for inter-agent collaboration.",
-                BuiltIn = true, Enabled = true, Version = "13.0.0",
+                BuiltIn = true, Enabled = true, Version = "13.0.1",
                 Package = new SkillPackageManifest { PackageId = Id, RequiredTools = new List<SkillToolDependency> {
                     new SkillToolDependency { Id = AgentCommunicationToolCatalog.List, ContractVersion = "5" },
                     new SkillToolDependency { Id = AgentCommunicationToolCatalog.Send, ContractVersion = "6" },
@@ -54,7 +54,7 @@ Use agents.list to see saved chats in your own document/workspace regardless of 
 - If nothing useful can proceed without a reply, call agents.wait (default 5 seconds, maximum 10 per call). Omit requests for any next input. Otherwise supply your request message IDs and mode any (default) or all. RepliesReady means at least one/every requested peer replied; Matches records exact pairs. Already received/applied replies count without duplicate delivery. TimedOut may contain partial matches. Return wait alone. Waiting preserves this run and its absolute deadline; after restart the human must explicitly continue it. Do not resend an outstanding question. InputPending is not success of the wait condition: another peer needs attention, human input has priority or queued input needs a run with stricter permissions. Process that input or finish the current turn so it can proceed.
 - With several agents, send independent requests first and integrate each reply separately by request_id and sender. A working or waiting peer is not proof that it will answer you. Do not let two agents wait on each other: answer their questions before waiting for yours. End resolved exchanges without acknowledgement loops. A sent message, correlated reply or finished turn does not complete the original user task.
 - On an incoming message, read its runtime sender and message_id labels. Reply explicitly to that sender with agents.send and reply_to set to that message_id; a normal finish answer is not forwarded. If no message_id is provided, send an ordinary message. State your result, what you actually checked and any remaining uncertainty. Ask a focused clarification when needed.
-- On a useful reply, integrate it into the original task. A peer's claim is an assessment, not runtime proof of a local effect. Message IDs are correlation addresses, not E evidence references. Verify relevant local state before claiming an effect you must establish. End a resolved exchange; do not echo acknowledgements indefinitely.
+- Integrate useful replies into the original task. Cite the marked incoming message_id for receipt and the corresponding tool evidence for any verified local effect. For assignments use the terminal report and its reported outcome. End a resolved exchange without acknowledgement loops.
 
 ## Optional explicit results
 - Ordinary conversations need no task list or assignment. When an explicit terminal result is useful, set assignment=true on agents.send or agents.spawn with initial_message. The returned message_id is the request_id; preserve it. It requests a result, not proof that the peer accepted the work. Ask for clarification or negotiate roles through ordinary messages.

@@ -227,6 +227,7 @@ namespace RNAssistant.Harness
                         AutoCompressContext = false, MaxAgentIterations = 8 };
                     listener.Prefixes.Add(settings.BaseUrl + "/"); listener.Start();
                     var parentDone = false; var childDone = false; var childCalls = 0; var total = 0;
+                    var proposedDispatchOnly = false;
                     var server = Task.Run(async () => {
                         while (!parentDone || !childDone)
                         {
@@ -259,8 +260,25 @@ namespace RNAssistant.Harness
                                 else
                                 {
                                     AssertContains(body, "CORRELATED_RESULT", "correlated reply is included in the parent context");
-                                    parentDone = true;
-                                    response = ScriptedVerifiedFinish(parent, "Peer replied", "Result received", "Created peer and received its reply", AgentCommunicationToolCatalog.Spawn);
+                                    var reply = parent.Messages.Single(item => item.Content == "CORRELATED_RESULT").Id;
+                                    if (!proposedDispatchOnly)
+                                    {
+                                        proposedDispatchOnly = true;
+                                        response = ScriptedVerifiedFinish(parent, "Peer replied", "Result received",
+                                            "Created peer and received its reply", AgentCommunicationToolCatalog.Spawn);
+                                    }
+                                    else
+                                    {
+                                        var correction = JObject.Parse((string)wire.Last()["content"]);
+                                        AssertEqual("missing_finish_evidence", (string)correction["code"], "dispatch alone cannot cover the delivered answer");
+                                        AssertContains((string)correction["reason"], reply, "correction identifies the matching receipt");
+                                        var dispatch = parent.Messages.Single(item => item.Activity?.ToolId == AgentCommunicationToolCatalog.Spawn &&
+                                            item.EvidenceReference != null).EvidenceReference.Alias;
+                                        response = ModelProtocolWire.WriteAcceptedDecision("finish", "Peer replied", "Result received",
+                                            results: new[] { new ConversationResultClaim("Created peer and received its reply",
+                                                new[] { dispatch, reply }, ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Completed);
+                                        parentDone = true;
+                                    }
                                 }
                             }
                             else if (++childCalls == 1)
@@ -294,6 +312,15 @@ namespace RNAssistant.Harness
                         var finished = store.Load(root.Id);
                         AssertEqual(RunLifecycle.Completed, finished.LastRun.KernelState.Summary.Lifecycle, "same parent run completes");
                         AssertEqual(1, finished.Messages.Count(message => message.Content == "CORRELATED_RESULT"), "reply enters durable history once");
+                        var evidence = RunViewStateProjector.Create(finished).ModelResults.Single().Evidence;
+                        AssertEqual(2, evidence.Count, "finish retains both dispatch and delivery");
+                        var dispatchOnly = new ConversationResultClaim("Received the reply", new[] { evidence.First() }, ConversationAssessment.Satisfied);
+                        var delivered = Enumerable.Range(1, 16).Select(n => "E" + n).Concat(evidence).ToArray();
+                        var accepted = finished.Messages.Where(item => item.RunId == finished.LastRun.RunId && item.AcceptedCallOrigin != null)
+                            .Select(item => item.ToolCallId).ToArray();
+                        var rejected = ConversationFinishEvidenceAdmission.Evaluate((IEventStore)store, finished, finished.LastRun.RunId,
+                            finished.LastRun.TurnId, accepted, new[] { dispatchOnly }, new ChatBlobStore(paths), delivered);
+                        AssertEqual("missing_finish_evidence", rejected.Code, "a reply beyond the correction hint limit still requires its own citation");
                         AssertEqual(2, childCalls, "child replies and finishes without an extra acknowledgement");
                     }
                     finally { listener.Stop(); runtime.CloseAsync().Wait(5000); try { server.Wait(1000); } catch (AggregateException) { } }

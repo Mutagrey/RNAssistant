@@ -70,7 +70,7 @@ namespace RNAssistant.Core.ModelProtocol
                     ["evidence"] = new JObject
                     {
                         ["type"] = "array", ["items"] = NonblankString(),
-                        ["description"] = "Copy delivered tool evidence (E1, E2) or the message_id of a marked assignment reply from this chat."
+                        ["description"] = "Copy delivered tool evidence (E1, E2) or the message_id of a marked incoming reply from this chat."
                     },
                     ["assessment"] = new JObject
                     {

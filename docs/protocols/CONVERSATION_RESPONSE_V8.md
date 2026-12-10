@@ -157,7 +157,7 @@ The `ref` label describes the version. Cite the delivered eligible tool result f
 ### Result claims
 
 `results[]` entries contain exactly `criterion`, `evidence` (delivered tool references
-such as `E1` or marked assignment reply IDs) and `assessment`: `satisfied`,
+such as `E1` or marked incoming reply IDs) and `assessment`: `satisfied`,
 `partially_satisfied`, `unverified` or `not_satisfied`. Criteria describe original
 user requirements; no runtime criterion registry exists. `summary` is rejected.
 Reference lookup is case-insensitive; duplicate `E1`/`e1` within one claim is invalid.
@@ -393,13 +393,29 @@ decision goes through ordinary journal, outcome and effect checks. A lone
 resource label, a different version or an E in another claim still fails
 admission. This rule applies to both response formats.
 
-A peer report marked `finish_evidence=message_id` supplies its own `m-…` ID.
-Copy that exact ID into `results[].evidence` for receipt of the report.
-The journal checks the applied inbox entry, retained message, sender, recipient,
-chain and original assignment. A fork must retain that entry within its frozen
-ancestry. Only a reported `completed` can support `satisfied`. A dispatch
-receipt covers sending the assignment. Use independent tool evidence for
-edits and verification. The model judges whether the report answers the task.
+<a id="peer-receipts"></a>
+
+A correlated peer reply marked `finish_evidence=message_id` supplies its own
+`m-…` ID. Copy that incoming ID into `results[].evidence` to cite receipt.
+The journal checks the applied inbox entry, retained message and body, sender,
+recipient, chain and original delivery. A fork must retain that entry within
+its frozen ancestry. The actual request must contain the marked reply.
+Quoted IDs, queue wakeups and summaries grant no receipt.
+
+When a satisfied criterion cites dispatch of a request with `expect_reply=true`,
+include a matching delivered reply somewhere in the results if one is present.
+For `assignment=true` this pairing applies to delivered terminal reports
+regardless of `expect_reply`.
+Correlation uses the original chat, run and call, including spawn with initial
+input. Each request must match independently, even beyond the correction
+hint limit. A missing citation triggers a correction naming the incoming ID.
+Sending alone remains a valid task when the user only requested dispatch.
+
+An ordinary reply supports receipt. Only a completed report can support
+`satisfied` for a formal assignment. Cite a refusal or interim message under
+the appropriate incomplete assessment. The model judges relevance and
+coverage of free-text criteria. Use separate evidence for external effects.
+The existing minimum E citation rule still applies.
 
 P5 admission resolves selected E against retained same-chat canonical terminal events,
 trusted eligibility and the successful request's delivered set. T/R, unknown and

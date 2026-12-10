@@ -34,7 +34,7 @@ authority.
 ## Current implementation
 
 `skills.agents.communication` (Common, `AgentCommunicationSkillProvider`) is shared
-by Office, Workspace and plugin chats. Version 13.0.0 requires `agents.list` v5,
+by Office, Workspace and plugin chats. Version 13.0.1 requires `agents.list` v5,
 `agents.send` v6, `agents.spawn` v4, `agents.wait` v5 and `agents.cancel/pause/resume/group/resolve` v1;
 the existing `core.skills.load` path exposes its complete instructions. It covers
 saved same-scope discovery with `is_self`, stable short addresses, ordinary-thread
@@ -42,6 +42,8 @@ creation without views/history copies, inherited permission ceilings, self-conta
 explicit replies, independent work after sending and bounded event-driven waiting,
 ordered batches of independent sends with separate receipts and no mixed tools,
 human authority, shared participant limits/disabled/unknown handling and stopping resolved exchanges.
+Version 13.0.1 explains how to cite a marked incoming reply for receipt and
+how to distinguish an assignment report from evidence of a local effect.
 Optional named groups are links, separate from that cap: list/create/rename/add/remove/delete,
 unique addresses with pagination, no implicit wake/history access/rights changes.
 Version 13 adds optional assignment messages, explicit terminal reports through

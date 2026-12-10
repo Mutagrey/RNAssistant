@@ -4231,9 +4231,17 @@ namespace RNAssistant.Harness
                 output.RunId = batch.RunId;
                 return output;
             }).ToList();
-            batchSession.Messages.AddRange(new[] { task, safeBatchThrough, batch });
+            ChatMessage Reply(string id, string request)
+            {
+                return new ChatMessage { Id = id, Role = "user", Content = "Peer answer", AgentCommunication = new AgentCommunicationContext {
+                    Sender = new AgentChatAddress { ChatId = "peer" }, MessageId = id, ReplyTo = request } };
+            }
+            var progressReply = Reply("m-progress", "m-first");
+            var firstReply = Reply("m-answer", "m-first");
+            var otherReply = Reply("m-other", "m-second");
+            batchSession.Messages.AddRange(new[] { task, progressReply, firstReply, otherReply, safeBatchThrough, batch });
             batchSession.Messages.AddRange(batchResults);
-            var adjacent = new List<ChatMessage> { task, safeBatchThrough };
+            var adjacent = new List<ChatMessage> { task, progressReply, firstReply, otherReply, safeBatchThrough };
             for (var index = 0; index < batch.ToolCalls.Count; index++)
             {
                 var single = HistoricalContextProjector.Project(batch);
@@ -4256,6 +4264,10 @@ namespace RNAssistant.Harness
                 "current user instruction survives verbatim even when the summary omits it");
             AssertTrue(batchReplay.Contains(batch) && batchResults.All(batchReplay.Contains),
                 "both accepted batch results retain their original call after compaction");
+
+            var replies = batchReplay.Where(ConversationInputMessage.IsPeerReply);
+            AssertTrue(replies.SequenceEqual(new[] { firstReply, otherReply }),
+                "the latest exact answer for each request survives the checkpoint without replaying every update");
 
             // Current-source filtering can fold an older exchange into a typed
             // terminal receipt. Its correlation ID does not make it a new call.

@@ -10,19 +10,36 @@ using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Core.Persistence
 {
+    internal sealed class FinishReplyReceipt
+    {
+        internal (string Chat, string Run, string Call)? RequestedBy { get; }
+        internal bool Assignment { get; }
+        internal AgentAssignmentOutcome? Outcome { get; }
+
+        internal FinishReplyReceipt(string chat, string run, string call, bool expectReply, bool assignment,
+            AgentAssignmentOutcome? outcome)
+        {
+            Assignment = assignment;
+            Outcome = outcome;
+            // Only a terminal report answers an assignment. Progress may arrive
+            // earlier, and several requests may share the same pair of chats.
+            if (assignment ? outcome.HasValue : expectReply) RequestedBy = (chat, run, call);
+        }
+    }
+
     public sealed class FinishEvidenceSnapshot
     {
         public SessionEventPosition Head { get; private set; }
         public IReadOnlyList<string> RetainedMessageIds { get; private set; }
         internal IReadOnlyList<ConversationFinishEvidenceAdmission.Fact> Facts { get; private set; }
-        internal IReadOnlyDictionary<string, AgentAssignmentOutcome> Replies { get; private set; }
+        internal IReadOnlyDictionary<string, FinishReplyReceipt> Replies { get; private set; }
         internal FinishEvidenceSnapshot(SessionEventPosition head, IReadOnlyList<ConversationFinishEvidenceAdmission.Fact> facts,
-            IReadOnlyList<string> retainedMessageIds, IReadOnlyDictionary<string, AgentAssignmentOutcome> replies = null)
+            IReadOnlyList<string> retainedMessageIds, IReadOnlyDictionary<string, FinishReplyReceipt> replies = null)
         {
             Head = head;
             Facts = facts;
             RetainedMessageIds = retainedMessageIds;
-            Replies = replies ?? new Dictionary<string, AgentAssignmentOutcome>();
+            Replies = replies ?? new Dictionary<string, FinishReplyReceipt>();
         }
     }
 
@@ -44,9 +61,10 @@ namespace RNAssistant.Core.Persistence
             if (expected.Count != acceptedCallIds.Count) throw new InvalidOperationException("Current accepted calls are ambiguous.");
             var references = results.SelectMany(item => item.Evidence).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var delivered = new HashSet<string>(deliveredReferences, StringComparer.OrdinalIgnoreCase);
-            // Bounded metadata for correction hints; unselected historical bodies
-            // and unrelated current accepted arguments are never hydrated here.
-            var selection = references.Concat(deliveredReferences.Take(16)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            // The hint limit must never hide a delivered reply from admission.
+            var selection = references.Concat(deliveredReferences.Take(16))
+                .Concat(delivered.Where(id => id.StartsWith("m-", StringComparison.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var snapshot = store.ReadFinishEvidence(session, runId, selection);
             if (snapshot?.Head == null || snapshot.Head.SessionId != session.Id || snapshot.Head.Sequence != session.Revision ||
                 snapshot.Head.Hash != session.StorageHeadHash)
@@ -62,8 +80,11 @@ namespace RNAssistant.Core.Persistence
             var current = calls.Values.Where(fact => fact.RunId == runId).ToArray();
             if (current.Length != expected.Count || current.Any(fact => fact.TurnId != turnId || !expected.Contains(fact.CallId)))
                 throw new InvalidOperationException("Durable current-run accepted calls differ from kernel state.");
-            var available = string.Join(", ", snapshot.Replies.Where(pair => delivered.Contains(pair.Key))
-                .Select(pair => pair.Key + " (assignment reply: " + pair.Value + ")")
+            var replies = snapshot.Replies.Where(pair => delivered.Contains(pair.Key)).ToArray();
+            var answers = replies.Where(pair => pair.Value.RequestedBy.HasValue)
+                .ToLookup(pair => pair.Value.RequestedBy.Value, pair => pair.Key);
+            var available = string.Join(", ", replies
+                .Select(pair => pair.Key + (pair.Value.Outcome.HasValue ? " (assignment report: " + pair.Value.Outcome + ")" : " (reply received)"))
                 .Concat(byAlias.Values.Where(fact => delivered.Contains(fact.Reference) && retained.Contains(fact.Message.Id))
                     .Select(fact => fact.Reference + " (" + fact.Message.Activity.ToolId + ": " + fact.Message.ExecutionProgress.Outcome + ")"))
                 .Take(16));
@@ -75,7 +96,7 @@ namespace RNAssistant.Core.Persistence
                     results[index].Evidence.Contains(reference, StringComparer.OrdinalIgnoreCase));
                 if (!byAlias.TryGetValue(reference, out var terminal) && !snapshot.Replies.ContainsKey(reference))
                     return FinishAdmission.Reject("unknown_evidence", "results[" + claimIndex + "].evidence: " + reference +
-                        " is not a retained eligible tool result or assignment reply of this chat. T/R are not evidence." + hint, claimIndex);
+                        " is not a retained eligible tool result or correlated reply of this chat. T/R are not evidence." + hint, claimIndex);
                 if (!delivered.Contains(reference))
                     return FinishAdmission.Reject("undelivered_evidence", "results[" + claimIndex + "].evidence: " + reference +
                         " was not delivered in this request." + hint, claimIndex);
@@ -100,9 +121,13 @@ namespace RNAssistant.Core.Persistence
                 var claim = results[index];
                 if (claim.Assessment != ConversationAssessment.Satisfied) continue;
                 foreach (var id in claim.Evidence)
-                    if (snapshot.Replies.TryGetValue(id, out var outcome) && outcome != AgentAssignmentOutcome.Completed)
-                        return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "] cites an assignment reported as " +
-                            outcome + ". Describe the limitation or cite the successful result that fulfilled the requirement.", index);
+                {
+                    if (!snapshot.Replies.TryGetValue(id, out var reply) || !reply.Assignment ||
+                        reply.Outcome == AgentAssignmentOutcome.Completed) continue;
+                    var status = reply.Outcome.HasValue ? "reported as " + reply.Outcome : "answered without a completion report";
+                    return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "] cites an assignment " +
+                        status + ". Describe the limitation or cite the successful result that fulfilled the requirement.", index);
+                }
                 var tools = claim.Evidence.Where(byAlias.ContainsKey).ToArray();
                 if (tools.Length > 0 && tools.All(id => byAlias[id].Message.ExecutionProgress.ObservedAfterInput))
                     return FinishAdmission.Reject("contradictory_assessment", "This evidence confirms completed Browser input and an observation. " +
@@ -119,6 +144,16 @@ namespace RNAssistant.Core.Persistence
                     return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "].assessment=satisfied cites " +
                         invalid + " (" + progress.Outcome + "). " + guidance +
                         " Do not repeat an accepted operation merely to change its citation.", index);
+                }
+                foreach (var id in tools)
+                {
+                    var dispatch = byAlias[id];
+                    var candidates = answers[(dispatch.ChatId, dispatch.RunId, dispatch.CallId)];
+                    if (!candidates.Any() || candidates.Any(reply => references.Contains(reply, StringComparer.OrdinalIgnoreCase))) continue;
+                    return FinishAdmission.Reject("missing_finish_evidence", "results[" + index + "] cites " + id +
+                        " for dispatch. Also account for the delivered response in results and cite its incoming message_id (" +
+                        string.Join(", ", candidates.Take(4)) +
+                        "). Check its outcome. Keep external effects separate. Do not resend or wait for an already delivered reply.", index);
                 }
             }
             return FinishAdmission.Allow();
@@ -163,7 +198,7 @@ namespace RNAssistant.Core.Persistence
 
         internal sealed class Fact
         {
-            internal string Kind, RunId, TurnId;
+            internal string Kind, ChatId, RunId, TurnId;
             internal ChatMessage Message;
             internal bool Seed;
             internal int Position;

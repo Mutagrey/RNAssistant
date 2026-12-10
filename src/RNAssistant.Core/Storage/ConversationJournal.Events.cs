@@ -11,6 +11,7 @@ using RNAssistant.Core.Llm;
 using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Persistence;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Core.Storage
@@ -243,13 +244,13 @@ namespace RNAssistant.Core.Storage
                     command.Parameters.AddWithValue("$chat", session.Id); command.Parameters.AddWithValue("$run", runId);
                     using (var reader = command.ExecuteReader()) while (reader.Read()) calls.Add(Tuple.Create(session.Id, runId, reader.GetString(0)));
                 }
-                var replies = new Dictionary<string, AgentAssignmentOutcome>(StringComparer.OrdinalIgnoreCase);
+                var replies = new Dictionary<string, FinishReplyReceipt>(StringComparer.OrdinalIgnoreCase);
                 foreach (var alias in references)
                 {
                     if (alias?.StartsWith("m-", StringComparison.OrdinalIgnoreCase) == true)
                     {
-                        var outcome = FindAssignmentReceipt(db, session.Id, alias.ToLowerInvariant());
-                        if (outcome.HasValue) replies[alias] = outcome.Value;
+                        var reply = FindReplyReceipt(db, session.Id, alias.ToLowerInvariant());
+                        if (reply != null) replies[alias] = reply;
                         continue;
                     }
                     string normalized;
@@ -266,20 +267,22 @@ namespace RNAssistant.Core.Storage
             }, CancellationToken.None);
         }
 
-        private AgentAssignmentOutcome? FindAssignmentReceipt(SqliteConnection db, string chat, string id)
+        private FinishReplyReceipt FindReplyReceipt(SqliteConnection db, string chat, string id)
         {
-            // A queued resolution can wake a waiter before its text reaches the chat.
+            // A queued reply can wake a waiter before its text reaches the chat.
             var entry = ChatEntry(db, chat, id);
-            if (entry?.Header.AgentCommunication?.Resolution == null) return null;
+            if (!ConversationInputMessage.IsPeerReply(entry?.Header)) return null;
             var reply = FindDelivery(db, "message", id)?.Fact;
             if (reply == null) return null;
             var input = InputState(db, id);
             if (input?.Status != ConversationInputStatus.Applied || input.Recipient != reply.Recipient ||
                 input.AppliedMessage == null || !InheritedFact(db, chat, input.Recipient, input.AppliedMessage.Sequence)) return null;
+            var request = FindDelivery(db, "message", entry.Header.AgentCommunication.ReplyTo)?.Fact;
             if (reply.Input == null || !SameRunValue(entry.Header.AgentCommunication, reply.Input.Header.AgentCommunication) ||
-                !SameRunValue(entry.Body, reply.Body) || !reply.Resolves(FindDelivery(db, "message", reply.ReplyTo)?.Fact))
-                throw new InvalidDataException("Assignment receipt disagrees with its canonical delivery.");
-            return reply.Resolution;
+                !SameRunValue(entry.Body, reply.Body) || !reply.RepliesTo(request))
+                throw new InvalidDataException("Reply receipt disagrees with its canonical delivery.");
+            return new FinishReplyReceipt(request.Sender, request.RunId, request.CallId,
+                request.ExpectReply, request.Assignment, reply.Resolution);
         }
 
         private ConversationResultFact FindFinishResult(SqliteConnection db, ConversationChatReceipt chat, string alias)
@@ -333,7 +336,7 @@ namespace RNAssistant.Core.Storage
                 var message = receipt.Fact.Messages.Single(item => item.Header.Id == tools.ActivityId).Header;
                 facts.Add(new ConversationFinishEvidenceAdmission.Fact {
                     Kind = tools.Terminal == null ? SessionOperationTypes.ToolExecutionStarted : SessionOperationTypes.ToolExecutionFinished,
-                    RunId = run, TurnId = receipt.Fact.Run.TurnId, Message = message, Sequence = receipt.Position.Sequence });
+                    ChatId = chat, RunId = run, TurnId = receipt.Fact.Run.TurnId, Message = message, Sequence = receipt.Position.Sequence });
             }
         }
 
