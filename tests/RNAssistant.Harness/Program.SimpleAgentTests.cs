@@ -3795,7 +3795,8 @@ namespace RNAssistant.Harness
             foreach (var failure in new[] { "empty", "unknown-source", "promotion", "transport", "refusal", "cancel" })
             foreach (var configuredLimit in new[] { 1, 3, 0, 99 })
             {
-                var expectedAttempts = configuredLimit == 0 ? 10 : configuredLimit == 99 ? 20 : configuredLimit;
+                var expectedAttempts = configuredLimit == 0 ? AppSettings.DefaultMaxAgentFormatRetries :
+                    Math.Min(configuredLimit, AppSettings.MaximumAgentFormatRetries);
                 var session = CompactionRepairSession();
                 var previous = session.ActiveContextCheckpointId;
                 var artifactCount = session.Artifacts.Count;
@@ -4098,11 +4099,11 @@ namespace RNAssistant.Harness
             AssertContains(request, "source-1",
                 "compaction retains request-local provenance aliases");
             AssertTrue(request.IndexOf("\"goals\"", StringComparison.Ordinal) < 0, "no fixed summary sections");
-            AssertContains(
-                ContextCompactionService.BuildActiveWindow(session)[0].Content,
-                "Reuse complete current skill bodies included in this request",
-                "compaction reuses restored current bodies without repeated loading");
             var activeCheckpointMessage = ContextCompactionService.BuildActiveWindow(session)[0];
+            var summary = JObject.Parse(activeCheckpointMessage.Content);
+            AssertEqual("context_summary", (string)summary["type"], "checkpoint projects structured historical context");
+            AssertContains((string)summary["notice"], "Reuse current SELECTED_SKILL bodies",
+                "compaction reuses restored current bodies without repeated loading");
             AssertTrue(activeCheckpointMessage.ResourceRefs.Any(reference => reference.Uri == compactedReference.Uri),
                 "compaction deterministically carries exact resource references into the active window");
             AssertTrue(activeCheckpointMessage.ResourceRefs.Any(reference => reference.Uri == activityReference.Uri),
@@ -4152,7 +4153,7 @@ namespace RNAssistant.Harness
             session.Messages.Add(call);
             var result = AgentJsonProtocol.CreateToolResultMessage(
                 new ToolInvocation { ToolCallId = "call_pair", ToolId = "excel.read_range" },
-                RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read"), ToolResultRoles.Developer);
+                RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read"), ToolResultRoles.User);
             result.RunId = "run_pair";
             session.Messages.Add(result);
             session.Messages.Add(new ChatMessage { Role = "assistant", Content = "Done." });
@@ -4168,10 +4169,12 @@ namespace RNAssistant.Harness
             AssertTrue(FlattenSimple(captured).IndexOf("PAIR_MISSING_ARGUMENT", StringComparison.Ordinal) < 0,
                 "multi-call envelope is not summarized with a missing result");
             var replay = ContextCompactionService.BuildActiveWindow(session);
-            var callIndex = replay.FindIndex(message => message != null && message.ToolCallId == "call_pair");
-            var resultIndex = replay.FindIndex(message => message != null &&
-                (message.Content ?? string.Empty).StartsWith("TOOL_RESULT:", StringComparison.Ordinal));
-            AssertTrue(callIndex >= 0 && resultIndex == callIndex + 1, "tool call and result remain adjacent in replay tail");
+            var callIndex = replay.FindIndex(message => message.Id == call.Id);
+            AssertTrue(callIndex >= 0 && callIndex + 1 < replay.Count, "replay retains the incomplete batch");
+            var replayResult = replay[callIndex + 1];
+            AssertEqual(result.Id, replayResult.Id, "tool call and result remain adjacent in replay tail");
+            AssertTrue(ToolResultHistoryReader.TryRead(replayResult, out var replayWire, out var replayError), replayError);
+            AssertEqual(replay[callIndex].ToolCalls[0].Id, replayWire.ToolCallId, "result belongs to the first call");
 
             IReadOnlyList<ChatMessage> danglingCaptured = null;
             LlmCompletionDelegate danglingCompletion = (settings, messages, options, stream, cancellationToken) =>

@@ -276,8 +276,8 @@ namespace RNAssistant.Harness
                     LoadToolSchemaResponse(TaskListToolCatalog.SetToolId),
                     call(TaskListToolCatalog.SetToolId, new JObject { ["action"] = "save", ["goal"] = "Restore chart appearance",
                         ["steps"] = new JArray(new[] { cssTarget, jsTarget }.Select(target => new JObject { ["text"] = target })) }),
-                    LoadSkillResponse("skills.html.workspace.authoring"),
-                    call(HtmlWorkspaceToolCatalog.WriteFileToolId, new JObject { ["path"] = "styles.css", ["content"] = "body{color:blue}" }),
+                    LoadToolSchemaResponse(ResourceMutationToolCatalog.Write),
+                    call(ResourceMutationToolCatalog.Write, new JObject { ["target"] = cssTarget, ["content"] = "body{color:blue}" }),
                     close });
                 var requests = new List<IReadOnlyList<ChatMessage>>();
                 var service = CreateConversationRunService(adapter, executor, (settings, messages, options, stream, token) => {
@@ -287,7 +287,7 @@ namespace RNAssistant.Harness
                         : ScriptedVerifiedFinish(session, "Report the completed CSS change and JS review.",
                             "Изменён CSS; JS проверен, правка не потребовалась.", "CSS updated and JS reviewed.",
                             ResourceToolCatalog.ReadToolId, ResourceToolCatalog.ReadToolId,
-                            HtmlWorkspaceToolCatalog.WriteFileToolId) });
+                            ResourceMutationToolCatalog.Write) });
                 });
                 var completed = service.ExecuteWithApprovalsAsync(ChatModes.Agent, "Проверь CSS и JS и исправь оформление графика.", session, NewContext(adapter), new AppSettings(),
                     OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
@@ -303,11 +303,11 @@ namespace RNAssistant.Harness
                 AssertEqual(8, requests.Count, "no extra read, edit or completion repair is required");
                 AssertContains(FlattenSimple(requests.Last()), "Reviewed JS; no change needed.", "assessment rationale reaches the next model request");
                 AssertTrue(string.IsNullOrEmpty(session.ActiveTaskListArtifactId), "explicit model close archives its plan");
+                var write = session.Messages.Single(message => message.Activity?.ToolId == ResourceMutationToolCatalog.Write).Activity;
+                AssertEqual("completed", write.Status, "the single planned write succeeds: " + write.ResultMessage);
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                 AssertEqual("const zoom = false;", session.HtmlWorkspace.Files.Single(f => f.Path == "app.js").Content, "JS remains unchanged");
                 AssertEqual("body{color:blue}", session.HtmlWorkspace.Files.Single(f => f.Path == "styles.css").Content, "CSS change was actually applied");
-                var writes = session.Messages.Where(message => message.Activity?.ToolId == HtmlWorkspaceToolCatalog.WriteFileToolId).ToList();
-                AssertEqual(1, writes.Count, "task assessment does not invent a second file operation");
-
             });
         }
 
@@ -321,10 +321,9 @@ namespace RNAssistant.Harness
                 var body = "alpha\r\nbeta\rgamma\ndelta\n" + new string('z', 40000);
                 var evidence = PublishContinuitySource(store, payloads, scope, "lines", body);
                 var snapshot = new ModelAuthoritySnapshot(authority.CaptureMany(new[] { scope }), "pack", new SkillCatalogSnapshot(null), null, 0);
-                foreach (var role in new[] { "user", "developer", "tool" })
                 {
                     var result = ContinuityResult("large", "core.read", ToolResult.Ok("Read", JsonConvert.SerializeObject(new {
-                        kind = "resource-read", target = "Source lines", text = body, complete = true })), role);
+                        kind = "resource-read", target = "Source lines", text = body, complete = true })), ToolResultRoles.User);
                     result.ResourceEvidence.Add(evidence);
                     result.ResultPayload = PayloadRef.FromBlob(payloads.StoreText(result.Content, "application/json"));
                     var compiled = new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance).Compile(snapshot, new ChatMessage[0], new[] { ContinuityCall(result), result }, null, new ToolCatalogEntry[0], new AppSettings(), 1000);
@@ -333,7 +332,7 @@ namespace RNAssistant.Harness
                     ToolResultWireReadResult wire; string error;
                     AssertTrue(ToolResultHistoryReader.TryRead(receipt, out wire, out error), "omitted source is a valid terminal result");
                     AssertEqual(ToolResultStatus.Ok, wire.Result.Status, "oversized read keeps its actual outcome");
-                    AssertEqual(role, receipt.Role, "source omission keeps the chosen result role");
+                    AssertEqual(ToolResultRoles.User, receipt.Role, "source omission keeps the user transport role");
                     AssertEqual("large", receipt.ToolCallId, "source omission keeps call correlation");
                     AssertContains(receipt.Content, "startLine/lineCount", "model can recover using bounded lines");
                     AssertTrue(compiled.Messages.All(m => m.ResourceEvidence.Count == 0), "omitted body gives no overwrite authority");

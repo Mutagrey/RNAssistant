@@ -2597,7 +2597,7 @@ namespace RNAssistant.Harness
             AssertContains(ChatResourcePromptIndex.Build(authored, 1000), "read=structure", "HTML root routes to its actual structure representation");
             note.Title = new string('x', 12000);
             var bounded = ChatResourcePromptIndex.Build(authored, 240);
-            AssertContains(bounded, "HTML workspace: Dashboard", "an oversized target does not starve another useful resource");
+            AssertContains(bounded, "HTML snapshot: Dashboard", "an oversized target does not starve another useful resource");
             AssertTrue(!bounded.Contains(new string('x', 10)), "exact targets are omitted whole rather than clipped");
         }
 

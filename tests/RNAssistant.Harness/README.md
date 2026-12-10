@@ -2751,7 +2751,7 @@ boundaries. It also checks actual source-bound compaction schemas, both explicit
 response modes, schema budget, mixed provenance and unknown-source rejection.
 `context: compaction repairs` covers the shared `MaxAgentFormatRetries` limit:
 1 disables repair, valid responses on attempts 3 and 20 succeed, unset/oversized
-limits normalize to 10/20, and exhausted replies preserve the prior checkpoint.
+limits normalize to 3/20, and exhausted replies preserve the prior checkpoint.
 Both modes keep frozen sources/schema and only the latest correction, preserve
 accepted history, and do not retry refusal, transport errors or cancellation.
 Kind-mismatch repair names the supplied source and allowed kinds without copying
@@ -3289,8 +3289,9 @@ that a changed message cannot inherit a `Full` compiler label.
 `agent continuity:` checks retained read counts above the 8192/32768-character UI
 thresholds after save/reload, exact CAS preview and missing bodies; revised plan
 state and explanations after persistence/compaction; native open/blocked finals
-across two runs; CSS-only repair with a reasoned no-op for JS and no forced extra
-edit; oversized-source recovery through exact mixed-newline excerpts. Use
+across two runs; CSS-only repair through the discovered target and `core.write`
+with a reasoned no-op for JS, verified against the published workspace;
+oversized-source recovery through exact mixed-newline excerpts. Use
 `task lists:`, `context continuity:`, `resources:`, current-source carry-forward,
 prompt/schema and R61 inventory checks for the affected contracts. UI checks are
 `completion-guard.test.js`, `task-list-continuity.test.js` and `plan-document.test.js`.
@@ -3313,14 +3314,15 @@ It also retains stale-source notices through model projection; the diagnostic
 payload fixture uses the supported `details` field of the current VBA envelope.
 The omitted-read CLI smoke checks the actual mutation refusal and preserved bytes.
 
-`shared context:` checks automatic compaction publication, competing generations,
+`shared context:` uses the document and resource journals to check automatic
+compaction publication, competing generations,
 second-chat discovery/native paged reads, externalized archive projection with a
 model stub, per-claim invalidation, raw archive masking, alternate-view refusal,
 lineage unlink, inherited source republication and origin deletion with CAS GC.
 Use `storage: CAS` for fail-closed reachability regression after checksum handling.
 
-`context: compaction` includes typed claim/source-role admission, Tool Result
-envelope-role isolation, exact evidence preservation, per-claim invalidation after
+`context: compaction` includes typed claim/source-role admission, replay of an
+incomplete batch with its exact correlated result, evidence preservation, per-claim invalidation after
 source changes, interpretation-promotion refusal, persistence and old-version skip.
 
 `artifacts: prompt preserves decision context` and `resource cutover: correctness

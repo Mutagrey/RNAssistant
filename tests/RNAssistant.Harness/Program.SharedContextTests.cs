@@ -26,7 +26,7 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
             {
                 var a = NewSession(adapter); a.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var authority = new ResourceAuthorityStore(FixturePaths.Value);
+                var authority = executor.ResourceAuthority.Store;
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(a.DocumentAuthorityId));
                 Action append = () => { for (var i = 0; i < 8; i++) a.Messages.Add(new ChatMessage {
                     Role = i % 2 == 0 ? "user" : "assistant", Content = "Keep the layout and document the findings." }); };
@@ -62,9 +62,10 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var chats = new ChatStore(paths);
-                var authority = new ResourceAuthorityStore(paths);
                 var a = NewSession(adapter); a.DocumentAuthorityId = DocumentAuthorityId.Create().Id; a.Title = "Research";
+                var fixture = new WorkingSetFixture(paths, a);
+                var authority = fixture.Resources;
+                var artifacts = fixture.Artifacts;
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(a.DocumentAuthorityId));
                 var source = new ResourceRef("rna://vba/" + a.DocumentAuthorityId + "/module", "r1");
                 var body = PayloadRef.FromBlob(executor.Payloads.StoreText("Exact observed source", "text/plain"));
@@ -72,15 +73,17 @@ namespace RNAssistant.Harness
                 authority.Publish(ResourceAuthorityCommit.Create(scope, 0, null, new[] {
                     new ResourceHeadChange(source.Identity, null, ResourceHeadState.Known(source, 1)) }, AuthorityCommitReason.DerivedPublication));
                 var user = new ChatMessage { Role = "user", Content = "Keep the original layout." + new string('x', 12000) };
-                var observed = new ChatMessage { Role = "tool", Content = "Exact observed source" };
-                a.Messages.AddRange(new[] { user, observed });
+                var observed = new ContextClaimSource { MessageId = "retained-read", Role = "tool", Text = "Exact observed source" };
+                a.Messages.Add(user);
+                fixture.Chats.Commit(a, ConversationCommit.UserInput(user));
                 var checkpoint = new ContextCheckpoint { Claims = new List<StructuredContextClaim> {
                     new StructuredContextClaim { ClaimId = "constraint", Kind = "constraint", Text = "Preserve layout.",
                         SourceRoles = new List<string> { "user" }, SourceMessageIds = new List<string> { user.Id } },
                     new StructuredContextClaim { ClaimId = "observed", Kind = "observation", Text = "Observed source conclusion.",
-                        SourceRoles = new List<string> { "tool" }, SourceMessageIds = new List<string> { observed.Id },
+                        SourceRoles = new List<string> { observed.Role }, SourceMessageIds = new List<string> { observed.MessageId },
+                        SourceSnapshots = new List<ContextClaimSource> { observed },
                         Evidence = new List<ResourceEvidence> { new ResourceEvidence("source-evidence", scope, source, "text", ResourceCoverage.Whole(), true, 1, body) } } } };
-                var artifact = chats.DocumentArtifacts.PublishContext(a, checkpoint, 1);
+                var artifact = artifacts.PublishContext(a, checkpoint, 1);
                 var exact = ChatResourceUri.CreateArtifactRevision(a, artifact);
                 var b = NewSession(adapter); b.DocumentAuthorityId = a.DocumentAuthorityId;
                 var found = executor.ResourceGateway.Find(b, "Shared context", "document").Items.Single();
@@ -99,7 +102,7 @@ namespace RNAssistant.Harness
                         new ConversationToolCall { Name = tool.Id, Arguments = JObject.Parse(call.ArgumentsJson) }) });
                 var requests = new List<IReadOnlyList<ChatMessage>>();
                 b.Mode = ChatModes.Agent;
-                var runService = CreateConversationRunService(adapter, executor, (settings, messages, options, stream, cancellationToken) => {
+                var runService = new ConversationRunService(adapter, executor, fixture.Chats, fixture.Journal, (settings, messages, options, stream, cancellationToken) => {
                     requests.Add(messages.ToList()); return Task.FromResult(new LlmCompletionResult { Content = replies.Count > 0
                         ? replies.Dequeue()
                         : ScriptedVerifiedFinish(b, "Report the shared context read.", "Shared context read.",
@@ -122,16 +125,17 @@ namespace RNAssistant.Harness
                 AssertContains(current.Messages.Single().Content, "source-", "projection carries source citations without durable ids");
                 AssertTrue(!current.Messages.Single().Content.Contains(source.Uri) && !current.Messages.Single().Content.Contains(user.Id), "runtime provenance stays private to runtime");
                 var blobPath = Path.Combine(paths.ChatBlobDirectory, body.Sha256.Substring(0, 2), body.Sha256 + ".blob");
-                var corrupt = File.ReadAllBytes(blobPath);
+                var originalBytes = File.ReadAllBytes(blobPath);
+                var corrupt = originalBytes.ToArray();
                 corrupt[corrupt.Length - 1] ^= 1;
                 File.WriteAllBytes(blobPath, corrupt);
                 var priorGeneration = authority.Capture(scope).Generation;
-                var revisionFiles = Directory.GetFiles(paths.ResourceAuthorityDirectory, "*.revisions.jsonl");
-                var priorRevisions = revisionFiles.ToDictionary(path => path, File.ReadAllText);
-                RuntimeThrows<InvalidDataException>(() => chats.DocumentArtifacts.PublishContext(a,
+                string JournalHash() => authority.Journal.Scan((entry, cursor) => { }, CancellationToken.None).Hash;
+                var priorJournal = JournalHash();
+                RuntimeThrows<InvalidDataException>(() => artifacts.PublishContext(a,
                     new ContextCheckpoint { Claims = checkpoint.Claims }, priorGeneration));
                 AssertEqual(priorGeneration, authority.Capture(scope).Generation, "corrupt claim source cannot advance publication");
-                AssertTrue(priorRevisions.All(pair => pair.Value == File.ReadAllText(pair.Key)),
+                AssertEqual(priorJournal, JournalHash(),
                     "corrupt claim source leaves retained revisions unchanged");
                 foreach (var input in new[] { message, current.Messages.Single() })
                 {
@@ -139,7 +143,7 @@ namespace RNAssistant.Harness
                     AssertTrue(!filtered.Contains("Observed source conclusion"), "raw and projected claims require intact CAS evidence");
                     AssertContains(filtered, "Preserve layout", "corrupt evidence does not discard independent user constraints");
                 }
-                executor.Payloads.StoreText("Exact observed source", "text/plain");
+                File.WriteAllBytes(blobPath, originalBytes);
                 var before = authority.Capture(scope);
                 authority.RegisterRevision(scope, new ResourceRevisionMetadata(new ResourceRef(source.Uri, "r2"), body.Sha256, body));
                 authority.Publish(ResourceAuthorityCommit.Create(scope, before.Generation, null, new[] {
@@ -152,23 +156,24 @@ namespace RNAssistant.Harness
                 }
                 RuntimeThrows<ResourceRequestException>(() => executor.ResourceGateway.Read(b, new ResourceReadRequest { Reference = exact, Representation = "records" }));
                 var generation = authority.Capture(scope).Generation;
-                RuntimeThrows<ResourceAuthorityConflictException>(() => chats.DocumentArtifacts.PublishContext(a, new ContextCheckpoint { Claims = checkpoint.Claims }, generation - 1));
-                AssertEqual(1, chats.DocumentArtifacts.InspectCurrentMetadata(b).Items.Count, "failed publication leaves one current lineage");
-                var newer = chats.DocumentArtifacts.PublishContext(a, new ContextCheckpoint { Claims = checkpoint.Claims }, generation);
-                AssertEqual(1, chats.DocumentArtifacts.InspectCurrentMetadata(b).Items.Count, "new snapshot replaces only its current discovery head");
+                RuntimeThrows<ResourceAuthorityConflictException>(() => artifacts.PublishContext(a, new ContextCheckpoint { Claims = checkpoint.Claims }, generation - 1));
+                AssertEqual(1, artifacts.InspectCurrentMetadata(b).Items.Count, "failed publication leaves one current lineage");
+                var newer = artifacts.PublishContext(a, new ContextCheckpoint { Claims = checkpoint.Claims }, generation);
+                AssertEqual(1, artifacts.InspectCurrentMetadata(b).Items.Count, "new snapshot replaces only its current discovery head");
                 AssertTrue(newer.Id != artifact.Id, "history keeps exact distinct revisions");
                 ArtifactWorkingSet.Set(b, artifact, true);
                 AssertTrue(ArtifactWorkingSet.IsDetached(b, newer), "unlink follows the shared context lineage across revisions");
                 var imported = compile(message).Messages.Single().ContextClaims;
-                var copied = chats.DocumentArtifacts.PublishContext(b, new ContextCheckpoint { Claims = imported }, authority.Capture(scope).Generation);
-                AssertEqual(2, chats.DocumentArtifacts.InspectCurrentMetadata(b).Items.Count, "another chat publishes its own lineage without overwriting the origin");
-                chats.Save(a); chats.Delete(a.Host, a.DocumentKey, a.Id);
-                var gc = CasService(paths, new ChatStore(paths), new VbaJournalStore(paths), () => StorageProtector.None).Collect();
+                var copied = artifacts.PublishContext(b, new ContextCheckpoint { Claims = imported }, authority.Capture(scope).Generation);
+                AssertEqual(2, artifacts.InspectCurrentMetadata(b).Items.Count, "another chat publishes its own lineage without overwriting the origin");
+                AssertTrue(fixture.Chats.Delete(a.Host, a.DocumentKey, a.Id), "origin chat deleted");
+                var gc = JournalCasService(paths, StorageProtector.None).Collect();
                 AssertTrue(gc.Completed && gc.Health.MissingBlobCount == 0, "document roots retain source revisions and bodies through GC: " + Newtonsoft.Json.JsonConvert.SerializeObject(gc));
-                var retained = new ChatStore(paths).DocumentArtifacts.Read(ConversationMetadata.From(b), exact);
+                var reopened = new ResourceJournal(paths);
+                var retained = new DocumentArtifactStore(reopened, reopened, executor.Payloads).Read(ConversationMetadata.From(b), exact);
                 AssertContains(retained.InlineText, "Keep the original layout", "source transcript survives origin deletion and CAS collection");
                 AssertTrue(executor.Payloads.HasVerifiedReference(body.ToBlobReference()), "exact source evidence payload remains retained");
-                AssertContains(chats.DocumentArtifacts.Read(ConversationMetadata.From(b), ChatResourceUri.CreateArtifactRevision(b, copied)).InlineText, "Keep the original layout", "republication preserves inherited source transcript");
+                AssertContains(artifacts.Read(ConversationMetadata.From(b), ChatResourceUri.CreateArtifactRevision(b, copied)).InlineText, "Keep the original layout", "republication preserves inherited source transcript");
             });
         }
     }

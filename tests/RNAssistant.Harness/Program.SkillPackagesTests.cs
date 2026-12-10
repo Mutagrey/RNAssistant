@@ -35,20 +35,19 @@ namespace RNAssistant.Harness
             SkillTaskService.Select(session, skill.Id, skills, pack, "load");
             var surface = SkillTaskService.Compile(session, skills, pack, catalog, catalog, "step", new AppSettings());
             var authority = new ModelAuthoritySnapshot(resources, pack.Generation, skills, null, 1);
-            foreach (var role in new[] { "tool", "user", "developer" })
             foreach (var variant in new[] { "exact", "partial", "other", "different-text", "not-selected" })
             {
                 var body = variant == "different-text" ? skill.BodyMarkdown + "additional data" : skill.BodyMarkdown;
                 var result = ContinuityResult("read-skill", "core.read", RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read skill",
                     new JObject { ["type"] = "skill", ["target"] = skill.Id, ["representation"] = "text", ["text"] = body,
                         ["complete"] = variant != "partial", ["coverage"] = JObject.FromObject(variant == "partial" ?
-                            new ResourceCoverage(ResourceCoverageKinds.LineRange, start: 1, end: 2) : ResourceCoverage.Whole()) }.ToString()), role);
+                            new ResourceCoverage(ResourceCoverageKinds.LineRange, start: 1, end: 2) : ResourceCoverage.Whole()) }.ToString()), ToolResultRoles.User);
                 result.ResourceEvidence.Add(new ResourceEvidence("skill-read", scope, variant == "other" ? other : exact,
                     ResourceRepresentations.Text, variant == "partial" ? new ResourceCoverage(ResourceCoverageKinds.LineRange, start: 1, end: 2) : ResourceCoverage.Whole(),
                     variant != "partial", 1, dependencies: new[] { new ResourceDependency(skill.Publication,
                         ResourceRepresentations.Text, ResourceCoverage.Whole(), "catalog-publication") }, immutable: true));
                 var call = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall { Id = "read-skill", Name = "core.read",
-                    Arguments = new Dictionary<string, object> { ["target"] = skill.Id } }, "Read", "Read the skill source.", null, role, FixtureCallOrigin("read-skill"));
+                    Arguments = new Dictionary<string, object> { ["target"] = skill.Id } }, "Read", "Read the skill source.", null, ToolResultRoles.User, FixtureCallOrigin("read-skill"));
                 var durable = result.Content;
                 var snapshot = new ModelContextCompiler().Compile(authority, new ChatMessage[0], new[] { call, result }, null,
                     catalog, new AppSettings(), 20000, skillSurface: variant == "not-selected" ? null : surface);
@@ -56,7 +55,8 @@ namespace RNAssistant.Harness
                 ToolResultWireReadResult wire; string error;
                 AssertTrue(ToolResultHistoryReader.TryRead(visible, out wire, out error), "causal result stays valid: " + error);
                 AssertEqual(durable, result.Content, "durable skill read is unchanged");
-                AssertEqual(role, visible.Role, "result role remains paired");
+                AssertEqual(ToolResultRoles.User, visible.Role, "skill result uses the current history transport");
+                AssertEqual("read-skill", wire.ToolCallId, "skill result stays paired with its call");
                 if (variant == "exact")
                 {
                     AssertTrue(wire.Data["text"] == null && (bool?)wire.Data["bodyIncluded"] == false, "only the repeated full body is removed");
