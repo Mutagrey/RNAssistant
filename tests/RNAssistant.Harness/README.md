@@ -3173,8 +3173,9 @@ Both pass; the broader `browser-views` focus assertion remains an open gap.
 ambiguous/missing live targets and read-only capabilities through the actual catalog.
 Pair it with `html editor: exact source` and `HTML project import:` (5 checks total).
 The isolated baseline + P2b passes; controller/Office delivery remains unqualified.
-`html import: inert preview` reaches the new typed raw-source assertions but fails
-later on read accounting, also with the original f918a56f reader/fixture.
+`html import:` covers inert preview, bounded reads and integrity checks, plus
+import of a linked document original through the mutation journal. It checks
+path conflicts, retry and source provenance after editing and reopening the chat.
 
 Sequential `browser-saved-views.test.js`, `html-editor-views.test.js` and
 `html-project-import.test.js` preserve bounds/caches/dirty/lifetime and test foreign

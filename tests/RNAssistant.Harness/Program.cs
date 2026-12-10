@@ -1028,6 +1028,7 @@ namespace RNAssistant.Harness
                 Test("storage: chart activity projects from artifact", ChartActivityProjectsFromArtifact),
                 Test("storage: compaction projects from artifact", CompactionProjectsFromArtifact),
                 Test("html import: inert preview and exact provenance", UploadedHtmlImportPreservesExactSource),
+                Test("html import: linked document original survives restart", UploadedHtmlDocumentImport),
                 Test("html export: exact data-plane capture and failure cleanup", HtmlExportDataPlaneCapture),
                 Test("html lineage: branches use unique monotonic revisions", HtmlWorkspaceBranchesUseUniqueMonotonicRevisions),
                 Test("storage: html navigation projects from artifacts", HtmlNavigationProjectsFromArtifacts),

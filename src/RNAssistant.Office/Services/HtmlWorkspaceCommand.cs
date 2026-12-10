@@ -107,8 +107,9 @@ namespace RNAssistant.Office.Services
             var maximum = _fromEditor && Artifacts.Count == 0
                 ? HtmlWorkspaceArtifactService.MutableRevisionMaximum(Actor)
                 : Snapshot?.Revision ?? 0;
-            var body = JsonConvert.SerializeObject(new HtmlWorkspaceSnapshot {
-                ActiveFileId = Workspace.ActiveFileId, Files = Workspace.Files, DataSources = Workspace.DataSources });
+            var snapshot = new HtmlWorkspaceSnapshot {
+                ActiveFileId = Workspace.ActiveFileId, Files = Workspace.Files, DataSources = Workspace.DataSources };
+            var body = JsonConvert.SerializeObject(snapshot);
             var parent = Snapshot;
             // Compare domain state; snapshot timestamps and labels are not effects.
             if (parent != null)
@@ -123,9 +124,7 @@ namespace RNAssistant.Office.Services
                 Id = ChatResourceUri.CreateSnapshotId(LogicalId, revision), DocumentAuthorityId = Actor.DocumentAuthorityId,
                 Kind = ChatArtifactKinds.HtmlWorkspace, Title = Title, Revision = revision,
                 MimeType = "application/vnd.rnassistant.html-workspace+json", ParentArtifactId = parent?.Id,
-                InlineText = body, MetadataJson = new JObject {
-                    ["activeFileId"] = Workspace.ActiveFileId, ["fileCount"] = Workspace.Files.Count,
-                    ["dataSourceCount"] = Workspace.DataSources.Count, ["operationLabel"] = label }.ToString(Formatting.None) };
+                InlineText = body, MetadataJson = HtmlWorkspaceArtifactService.Metadata(snapshot, parent, label) };
             Artifacts.Add(Snapshot);
         }
     }

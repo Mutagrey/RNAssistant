@@ -145,9 +145,8 @@ namespace RNAssistant.Office
         {
             return WithHtmlWorkspaceAction(request, session =>
             {
-                var imported = MutateHtmlWorkspaceAction(session, request, "html.workspace.import",
-                    new Dictionary<string, object> { ["source"] = request.SourceResourceUri, ["expected"] = request.ExpectedActiveHtmlArtifactId, ["path"] = request.TargetPath },
-                    () => _uploadedHtmlResources.Import(session, request.SourceResourceUri, request.ExpectedActiveHtmlArtifactId, request.TargetPath));
+                var imported = UploadedHtmlResourceService.Import(_toolExecutor, session, request,
+                    () => ValidateHtmlWorkspaceAction(session, request));
                 SaveSessionChanges(session);
                 var response = HtmlWorkspaceState(session);
                 response.ImportedPath = imported.ImportedPath;

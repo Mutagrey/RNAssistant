@@ -37,6 +37,76 @@ namespace RNAssistant.Harness
                 throw new InvalidOperationException("The fixture branch is unavailable.");
         }
 
+        private static void UploadedHtmlDocumentImport()
+        {
+            WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
+            {
+                var paths = FixturePaths.Value;
+                var author = NewSession(adapter);
+                executor.BindResourceAuthority(author);
+                var fixture = new WorkingSetFixture(paths, author);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), fixture.Artifacts);
+                var text = "<main>Пример🙂</main>\r\n" + new string('x', 33000);
+                var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(text)).ToArray();
+                var draft = ingestion.Stage(ConversationMetadata.From(author), "landing.html", "text/html", bytes);
+                var message = new ChatMessage { Role = "user", Content = "Original",
+                    Attachments = ingestion.LoadDrafts(author, new[] { draft.Id }).ToList() };
+                author.Messages.Add(message);
+                ingestion.CommitAndLink(author, message, 0);
+                fixture.Chats.Commit(author, ConversationCommit.UserInput(message));
+                var original = message.ResourceRefs.Single();
+                var reader = NewSession(adapter);
+                reader.DocumentAuthorityId = author.DocumentAuthorityId;
+                fixture.Links.Change(reader, LinkRequest(reader, original.Uri, false), fixture.SaveLinks);
+                reader = fixture.Chats.Load(reader.Id);
+                AssertEqual(0, reader.Messages.Count, "the linked chat has no copy of the upload message");
+                var request = new HtmlWorkspaceImportPayload { ChatId = reader.Id, ExpectedSessionRevision = reader.Revision,
+                    ExpectedActiveHtmlArtifactId = "", SourceResourceUri = original.Uri, TargetPath = "index.html" };
+                UploadedHtmlImportResult Import(ChatSession chat)
+                {
+                    return UploadedHtmlResourceService.Import(executor, chat, request, () =>
+                    {
+                        HtmlWorkspaceEditorResourceService.RefreshSelected(chat, fixture.Artifacts);
+                        HtmlWorkspaceActionGuard.Validate(chat, request);
+                    });
+                }
+                var imported = Import(reader);
+                fixture.SaveLinks(reader);
+                var reopened = OpenDocumentJournal(paths, reader).Load(reader.Id);
+                AssertEqual(imported.RevisionArtifactId, reopened.ActiveHtmlArtifactId, "the imported revision is published");
+                AssertEqual(text, reopened.HtmlWorkspace.Files.Single().Content, "exact decoded HTML survives restart");
+                var head = ArtifactLibraryProjectionService.Project(reopened).Heads.Single(item => item.Kind == ChatArtifactKinds.HtmlWorkspace);
+                AssertEqual(original.Uri, head.DerivedFromResourceUri, "the published project retains the exact upload reference");
+
+                var metadata = ConversationMetadata.From(reopened);
+                var logical = HtmlWorkspaceIdentity.LogicalId(reopened.ActiveHtmlArtifactId);
+                var beforeConflict = fixture.Artifacts.CurrentHtmlSnapshot(metadata, logical);
+                request.ExpectedSessionRevision = reopened.Revision;
+                request.ExpectedActiveHtmlArtifactId = reopened.ActiveHtmlArtifactId;
+                var conflict = RuntimeThrows<InvalidOperationException>(() => Import(reopened));
+                AssertTrue(conflict.Message.Contains("already contains this path"), conflict.Message);
+                AssertEqual(beforeConflict.Uri, fixture.Artifacts.CurrentHtmlSnapshot(metadata, logical).Uri, "collision preserves the published revision");
+                AssertEqual(0, fixture.Resources.Unresolved().Count, "rejected import leaves no pending mutation");
+
+                var edit = WriteSharedHtmlFixture(executor, reopened, "<h1>edited</h1>");
+                AssertTrue(edit.Success, edit.Message);
+                fixture.SaveLinks(reopened);
+                var edited = OpenDocumentJournal(paths, reopened).Load(reopened.Id);
+                AssertEqual("<h1>edited</h1>", edited.HtmlWorkspace.Files.Single().Content, "edit survives restart");
+                var editedHead = ArtifactLibraryProjectionService.Project(edited).Heads.Single(item => item.Kind == ChatArtifactKinds.HtmlWorkspace);
+                AssertEqual(original.Uri, editedHead.DerivedFromResourceUri, "edited project retains the original upload after restart");
+
+                request.ExpectedSessionRevision = edited.Revision;
+                request.ExpectedActiveHtmlArtifactId = edited.ActiveHtmlArtifactId;
+                request.TargetPath = "copy.html";
+                Import(edited);
+                AssertEqual(logical, HtmlWorkspaceIdentity.LogicalId(edited.ActiveHtmlArtifactId), "retry adds to the selected project");
+                AssertEqual("<h1>edited</h1>", edited.HtmlWorkspace.Files.Single(file => file.Path == "index.html").Content, "existing edit survives import");
+                AssertEqual(text, edited.HtmlWorkspace.Files.Single(file => file.Path == "copy.html").Content, "new path receives the original");
+                AssertTrue(fixture.Artifacts.ExportBytes(author, original).SequenceEqual(bytes), "original bytes retain their BOM");
+            });
+        }
+
         private static void UploadedHtmlImportPreservesExactSource()
         {
             WithTempPaths(paths =>
@@ -71,7 +141,8 @@ namespace RNAssistant.Harness
                     reads++;
                     return replacement ?? attachmentStore.ReadExtractedText(item, max);
                 });
-                var service = new UploadedHtmlResourceService(gateway);
+                Func<string, string, UploadedHtmlImportResult> import = (expected, path) =>
+                    UploadedHtmlResourceService.Prepare(gateway, session, sourceUri, expected, path)();
                 var viewer = new ArtifactViewerService(gateway);
                 using (var plane = new ResourceDataPlaneService(gateway))
                 {
@@ -101,27 +172,29 @@ namespace RNAssistant.Harness
 
                 var beforeRejected = reads;
                 attachment.TextTruncated = true;
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "truncated.html"));
+                RuntimeThrows<InvalidOperationException>(() => import("", "truncated.html"));
                 attachment.TextTruncated = false;
-                attachment.ExtractedCharCount = 300001;
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "oversized.html"));
-                attachment.ExtractedCharCount = sourceText.Length;
                 var textBytes = attachment.ExtractedTextByteLength;
+                attachment.ExtractedCharCount = checked((int)textBytes.Value + 1);
+                RuntimeThrows<InvalidOperationException>(() => import("", "inconsistent-count.html"));
+                attachment.ExtractedCharCount = sourceText.Length;
                 attachment.ExtractedTextByteLength = 2L * 1024 * 1024;
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "oversized-payload.html"));
+                RuntimeThrows<InvalidOperationException>(() => import("", "oversized-payload.html"));
                 attachment.ExtractedTextByteLength = null;
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "unretained.html"));
+                RuntimeThrows<InvalidOperationException>(() => import("", "unretained.html"));
+                AssertEqual(beforeRejected, reads, "truncated, inconsistent and unretained sources fail before body hydration");
+                attachment.ExtractedTextByteLength = textBytes + 1;
+                RuntimeThrows<InvalidOperationException>(() => import("", "wrong-length.html"));
                 attachment.ExtractedTextByteLength = textBytes;
-                AssertEqual(beforeRejected, reads, "truncated, oversized and unretained sources fail before body hydration");
                 replacement = sourceText.Substring(0, sourceText.Length - 1) + "!";
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "corrupt.html"));
+                RuntimeThrows<InvalidOperationException>(() => import("", "corrupt.html"));
                 replacement = string.Empty;
-                RuntimeThrows<InvalidOperationException>(() => service.Import(session, sourceUri, "", "missing.html"));
+                RuntimeThrows<InvalidOperationException>(() => import("", "missing.html"));
                 replacement = null;
                 AssertEqual(sourceArtifactCount, session.Artifacts.Count, "failed text integrity appends no revision");
                 AssertEqual(0, session.HtmlWorkspace.Files.Count, "failed text integrity mutates no workspace file");
                 var beforeImport = reads;
-                var imported = service.Import(session, sourceUri, string.Empty, "pages/landing.html");
+                var imported = import(string.Empty, "pages/landing.html");
                 AssertEqual(2, reads - beforeImport, "import consumes exact bounded Gateway pages, not an attachment callback");
                 AssertEqual("pages/landing.html", imported.ImportedPath, "explicit import target path");
                 AssertEqual(sourceUri, imported.ImportedFromResourceUri, "import result retains exact provenance");
@@ -150,11 +223,11 @@ namespace RNAssistant.Harness
                 var artifactCount = session.Artifacts.Count;
                 var fileCount = session.HtmlWorkspace.Files.Count;
                 RuntimeThrows<InvalidOperationException>(() =>
-                    service.Import(session, sourceUri, "stale-active", "pages/other.html"));
+                    import("stale-active", "pages/other.html"));
                 AssertEqual(artifactCount, session.Artifacts.Count, "stale import appends no revision");
                 AssertEqual(fileCount, session.HtmlWorkspace.Files.Count, "stale import mutates no file");
                 RuntimeThrows<InvalidOperationException>(() =>
-                    service.Import(session, sourceUri, session.ActiveHtmlArtifactId, "pages/landing.html"));
+                    import(session.ActiveHtmlArtifactId, "pages/landing.html"));
                 AssertEqual(artifactCount, session.Artifacts.Count, "path collision appends no revision");
             });
         }

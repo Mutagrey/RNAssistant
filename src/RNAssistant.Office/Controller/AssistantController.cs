@@ -40,7 +40,6 @@ namespace RNAssistant.Office
         private readonly ModelTracePersistenceService _modelTracePersistence;
         private readonly AttachmentStore _attachmentStore;
         private readonly ChatResourceIngestionService _chatResourceIngestion;
-        private readonly UploadedHtmlResourceService _uploadedHtmlResources;
         private readonly ArtifactViewerService _artifactViewer;
         private readonly ToolStore _toolStore;
         private readonly VbaJournalStore _vbaJournalStore;
@@ -141,7 +140,6 @@ namespace RNAssistant.Office
             _toolExecutor.ResourceGateway.PowerQueryOperationResolutions = _eventStore as IToolOperationResolutionStore;
             _resourceData = new ResourceDataPlaneService(_toolExecutor.ResourceGateway, ResourceOwnerIsActive);
             _resourceDataRouter = new ResourceDataRouter(_resourceData);
-            _uploadedHtmlResources = new UploadedHtmlResourceService(_toolExecutor.ResourceGateway);
             _artifactViewer = new ArtifactViewerService(
                 _toolExecutor.ResourceGateway,
                 attachment => _attachmentStore.ReadBytes(attachment));

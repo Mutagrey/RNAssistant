@@ -1397,6 +1397,13 @@ file bytes without requiring a source-message attachment. They do not expose the
 uploaded-original import action. Uploaded HTML keeps its exact attachment checks
 and explicit workspace import; authored source is never executed in the main DOM.
 
+A linked chat can import the document-owned original without a copy of the upload
+message. Under the document lease, import checks the destination and reads the
+exact decoded source through the Gateway before dispatch. It verifies the character
+count, UTF-8 byte length and digest. A path collision leaves the published version
+available for another attempt. Subsequent edits carry the import URI, source ID,
+hash and path into the new snapshot.
+
 ### Collections, thumbnails and sequences
 
 Collection cards load media lazily near the viewport. Image thumbnails use a

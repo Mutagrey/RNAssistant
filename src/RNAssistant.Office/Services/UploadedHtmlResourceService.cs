@@ -8,21 +8,34 @@ using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
+using RNAssistant.Office.Contracts;
 using RNAssistant.Office.Tools;
 
 namespace RNAssistant.Office.Services
 {
-    internal sealed class UploadedHtmlResourceService
+    internal static class UploadedHtmlResourceService
     {
-
-        private readonly ResourceGatewayService _gateway;
-
-        public UploadedHtmlResourceService(ResourceGatewayService gateway)
+        internal static UploadedHtmlImportResult Import(OfficeToolExecutor executor, ChatSession session,
+            HtmlWorkspaceImportPayload request, Action validate)
         {
-            _gateway = gateway ?? throw new ArgumentNullException("gateway");
+            var arguments = new Dictionary<string, object> {
+                ["source"] = request.SourceResourceUri, ["path"] = request.TargetPath,
+                ["expected"] = request.ExpectedActiveHtmlArtifactId,
+                ["expectedActiveHtmlArtifactId"] = request.ExpectedActiveHtmlArtifactId,
+                ["expectedSessionRevision"] = request.ExpectedSessionRevision.Value
+            };
+            // Gateway reads must finish under the document lease before dispatch
+            // makes this workspace mutation an unresolved publication.
+            Func<UploadedHtmlImportResult> apply = null;
+            return executor.MutateLocalResources(session, "html.workspace.import", arguments, () => apply(),
+                validateBeforeDispatch: () => {
+                    validate();
+                    apply = Prepare(executor.ResourceGateway, session, request.SourceResourceUri,
+                        request.ExpectedActiveHtmlArtifactId, request.TargetPath);
+                });
         }
 
-        public UploadedHtmlImportResult Import(
+        internal static Func<UploadedHtmlImportResult> Prepare(ResourceGatewayService gateway,
             ChatSession session,
             string sourceResourceUri,
             string expectedActiveHtmlArtifactId,
@@ -37,7 +50,7 @@ namespace RNAssistant.Office.Services
                 throw new InvalidOperationException("HTML workspace changed; reload it before importing the upload.");
             }
             HtmlWorkspaceArtifactService.EnsureMutable(session);
-            var source = Resolve(session, sourceResourceUri);
+            var source = Resolve(gateway, session, sourceResourceUri);
             var normalizedPath = HtmlWorkspaceToolService.NormalizeWorkspacePath(targetPath);
             if (!normalizedPath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) &&
                 !normalizedPath.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))
@@ -55,7 +68,13 @@ namespace RNAssistant.Office.Services
             {
                 throw new InvalidOperationException("HTML workspace already contains this path; choose a new import path.");
             }
-            var content = ReadSource(session, source);
+            var content = ReadSource(gateway, session, source);
+            HtmlWorkspaceToolService.ValidateFileWrite(session, normalizedPath, "html", content);
+            return () => Apply(session, source, normalizedPath, content);
+        }
+
+        private static UploadedHtmlImportResult Apply(ChatSession session, UploadedHtmlSource source, string normalizedPath, string content)
+        {
             var imported = HtmlWorkspaceToolService.UpsertFile(
                 session,
                 normalizedPath,
@@ -85,23 +104,23 @@ namespace RNAssistant.Office.Services
             };
         }
 
-        private string ReadSource(ChatSession session, UploadedHtmlSource source)
+        private static string ReadSource(ResourceGatewayService gateway, ChatSession session, UploadedHtmlSource source)
         {
             var expectedLength = source.Attachment.ExtractedCharCount;
             var expectedHash = source.Attachment.ExtractedTextSha256;
             if (source.Attachment.TextTruncated || expectedLength < 0 || string.IsNullOrWhiteSpace(expectedHash) ||
                 !source.Attachment.ExtractedTextByteLength.HasValue)
                 throw new InvalidOperationException("Complete uploaded HTML text evidence is required for import.");
-            if (source.Attachment.ExtractedTextByteLength.Value < 0 ||
-                source.Attachment.ExtractedTextByteLength.Value > (long)expectedLength * 4)
-                throw new InvalidOperationException("Uploaded HTML text byte evidence exceeds its character bound.");
+            if (source.Attachment.ExtractedTextByteLength.Value < expectedLength ||
+                source.Attachment.ExtractedTextByteLength.Value > (long)expectedLength * 3)
+                throw new InvalidOperationException("Uploaded HTML byte and character counts are inconsistent.");
 
             var reference = ChatResourceUri.CreateArtifactRevision(session, source.Artifact);
-            var text = new StringBuilder(expectedLength);
+            var text = new StringBuilder(Math.Min(expectedLength, 32000));
             string cursor = null;
             do
             {
-                var read = _gateway.Read(session, new ResourceReadRequest
+                var read = gateway.Read(session, new ResourceReadRequest
                 {
                     Reference = reference, Representation = ResourceRepresentations.Text,
                     MaxChars = 32000, Cursor = cursor
@@ -126,18 +145,19 @@ namespace RNAssistant.Office.Services
                 cursor = read.NextCursor;
             } while (true);
             var content = text.ToString();
-            if (!string.Equals(TextPatternEngine.Sha256(content), expectedHash, StringComparison.OrdinalIgnoreCase))
+            if (Encoding.UTF8.GetByteCount(content) != source.Attachment.ExtractedTextByteLength ||
+                !string.Equals(TextPatternEngine.Sha256(content), expectedHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("RESOURCE_SNAPSHOT_UNAVAILABLE: uploaded HTML text failed integrity verification.");
             return content;
         }
 
-        private UploadedHtmlSource Resolve(ChatSession session, string sourceResourceUri)
+        private static UploadedHtmlSource Resolve(ResourceGatewayService gateway, ChatSession session, string sourceResourceUri)
         {
             if (session == null || string.IsNullOrWhiteSpace(session.Id))
                 throw new InvalidOperationException("A persisted chat session is required.");
             if (string.IsNullOrWhiteSpace(sourceResourceUri))
                 throw new InvalidOperationException("An exact uploaded HTML resource URI is required.");
-            var resolved = _gateway.Resolve(session, sourceResourceUri);
+            var resolved = gateway.Resolve(session, sourceResourceUri);
             var descriptor = resolved == null ? null : resolved.Resource;
             var canonicalUri = descriptor == null || descriptor.Reference == null
                 ? null
@@ -146,39 +166,22 @@ namespace RNAssistant.Office.Services
                 throw new InvalidOperationException("The uploaded HTML URI is not the exact canonical revision.");
 
             string artifactId;
-            int revision;
-            if (!ChatResourceUri.TryParseArtifactRevision(
-                session.Id,
-                new ResourceRef(sourceResourceUri),
-                out artifactId,
-                out revision))
-            {
-                throw new InvalidOperationException("The uploaded HTML URI is invalid for this chat.");
-            }
-            var artifacts = (session.Artifacts ?? new List<ChatArtifact>()).Where(item =>
-                item != null && string.Equals(item.Id, artifactId, StringComparison.OrdinalIgnoreCase) &&
-                item.Revision == revision).ToList();
-            if (artifacts.Count != 1) throw new InvalidOperationException("Uploaded HTML artifact identity is ambiguous.");
-            var artifact = artifacts[0];
+            if (!ChatResourceUri.TryGetCurrentArtifactId(session, descriptor.Reference, out artifactId))
+                throw new InvalidOperationException("The uploaded HTML revision is unavailable in this chat.");
+            var artifact = session.Artifacts.Single(item =>
+                string.Equals(item?.Id, artifactId, StringComparison.OrdinalIgnoreCase));
+            if (ChatResourceUri.CreateArtifactRevisionUri(session, artifact) != sourceResourceUri)
+                throw new InvalidOperationException("An exact uploaded HTML original is required.");
             if (!string.Equals(artifact.Kind, ChatArtifactKinds.Attachment, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(artifact.Kind, ChatArtifactKinds.File, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Only an immutable uploaded HTML original can be imported.");
             }
 
-            var attachmentId = MetadataText(artifact, "attachmentId");
-            var messages = (session.Messages ?? new List<ChatMessage>()).Where(message =>
-                message != null && string.Equals(message.Id, artifact.SourceMessageId, StringComparison.OrdinalIgnoreCase)).ToList();
-            var attachments = messages.SelectMany(message => message.Attachments ?? new List<ChatAttachment>())
-                .Where(item => item != null && string.Equals(item.Id, attachmentId, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (messages.Count != 1 || attachments.Count != 1)
-                throw new InvalidOperationException("Uploaded HTML attachment identity is unavailable or ambiguous.");
-            var attachment = attachments[0];
-            if (!string.Equals(attachment.Kind, "text", StringComparison.OrdinalIgnoreCase) ||
+            var attachment = ChatArtifactResourceProvider.FindExactAttachment(session, artifact);
+            if (attachment == null || !string.Equals(attachment.Kind, "text", StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(artifact.ContentSha256) ||
-                !string.Equals(attachment.ContentSha256, artifact.ContentSha256, StringComparison.OrdinalIgnoreCase) ||
-                attachment.ContentByteLength != artifact.ContentByteLength ||
+                !artifact.ContentByteLength.HasValue ||
                 string.Equals(attachment.Status, "error", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(attachment.Status, "missing", StringComparison.OrdinalIgnoreCase))
             {
@@ -204,13 +207,6 @@ namespace RNAssistant.Office.Services
         {
             try { return JObject.Parse(json ?? "{}"); }
             catch (JsonException) { return new JObject(); }
-        }
-
-        private static string MetadataText(ChatArtifact artifact, string name)
-        {
-            var metadata = ParseMetadata(artifact == null ? null : artifact.MetadataJson);
-            var value = metadata.GetValue(name, StringComparison.OrdinalIgnoreCase);
-            return value == null ? null : (string)value;
         }
 
         private sealed class UploadedHtmlSource

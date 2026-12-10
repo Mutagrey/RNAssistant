@@ -291,7 +291,7 @@ namespace RNAssistant.Office.Services
             return maximum + 1;
         }
 
-        private static string Metadata(HtmlWorkspaceSnapshot snapshot, ChatArtifact parent)
+        internal static string Metadata(HtmlWorkspaceSnapshot snapshot, ChatArtifact parent, string operationLabel = null)
         {
             var metadata = new JObject
             {
@@ -299,6 +299,7 @@ namespace RNAssistant.Office.Services
                 ["fileCount"] = snapshot == null ? 0 : snapshot.Files.Count,
                 ["dataSourceCount"] = snapshot == null ? 0 : snapshot.DataSources.Count
             };
+            if (operationLabel != null) metadata["operationLabel"] = operationLabel;
             if (parent != null && !string.IsNullOrWhiteSpace(parent.MetadataJson))
             {
                 try

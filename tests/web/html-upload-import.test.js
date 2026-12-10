@@ -18,7 +18,7 @@ vm.runInContext(viewerActions, context, { filename: "app-artifact-viewer-actions
 vm.runInContext(source, context, { filename: "app-html-workspace-actions.js" });
 
 (async function () {
-  const uri = "rna://chat/chat-c/artifact/upload-html/revision/1";
+  const uri = "rna://chat/document-a/artifact/upload-html/revision/1";
   const calls = [];
   const renders = [];
   const logs = [];
@@ -29,8 +29,6 @@ vm.runInContext(source, context, { filename: "app-html-workspace-actions.js" });
     bridgeUnavailable: false,
     htmlWorkspaceDirty: false
   };
-  const editorCalls = [];
-  context.RNAssistantArtifactCatalog = { editor: () => editorCalls.push(state.htmlWorkspaceSelection.id) };
   let mismatchedPreview = false;
   let switchChatDuringPreview = false;
   let readUri;
@@ -73,9 +71,16 @@ vm.runInContext(source, context, { filename: "app-html-workspace-actions.js" });
         view: "text", offset: 0, nextOffset: text.length, text
       }) };
     },
-    applyWorkspaceResponse: () => true,
+    applyWorkspaceResponse: (response, chatId) => {
+      assert.equal(chatId, state.activeChatId);
+      state.htmlWorkspace = response.workspace;
+      return true;
+    },
     log: (message, level) => logs.push({ message, level }),
-    render: () => renders.push(true)
+    render: () => renders.push({
+      file: state.htmlWorkspaceSelection?.id,
+      mode: state.htmlWorkspaceMode
+    })
   });
 
   assert.equal(await actions.loadArtifactViewer({ resourceUri: uri }), true);
@@ -126,22 +131,24 @@ vm.runInContext(source, context, { filename: "app-html-workspace-actions.js" });
   });
   assert.equal(state.htmlWorkspaceSelection.type, "file");
   assert.equal(state.htmlWorkspaceSelection.id, "pages/imported.html");
-  assert.deepEqual(editorCalls, ["pages/imported.html"],
-    "import reveals the authored HTML editor where annotation is available");
+  assert.equal(state.htmlWorkspace.files[0].id, state.htmlWorkspaceSelection.id);
+  assert.deepEqual(renders.at(-1), { file: "pages/imported.html", mode: "preview" },
+    "the current workspace renders the imported file in preview mode");
   assert.match(confirmations[0], /Оригинал останется неизменным и инертным/);
   console.log("PASS HTML upload import: explicit import sends source, head guard and target path");
 
   assert.doesNotMatch(source, /getUploadedHtmlSourcePreview|loadUploadedHtmlSource|uploadedHtmlSourcePreviews/);
 
   const index = fs.readFileSync(path.join(root, "web/index.html"), "utf8");
-  assert.ok(index.includes("app-artifact-viewer-actions.js?v=binary-chunks-20260906-1"));
-  assert.ok(index.includes("app-html-workspace-actions.js?v=html-action-guard-20260908-1"));
-  assert.ok(index.includes("app-html-workspace-editor.js?v=html-memory-20261002-1"));
-  assert.ok(index.includes(
-    "app-html-workspace-artifacts.js?v=authored-html-viewer-20261014-1"));
-  assert.match(index, /app-html-workspace\.js\?v=[^"\s]+/);
-  assert.match(index, /app-html-workspace\.css\?v=[^"\s]+/);
-  console.log("PASS HTML upload import: changed UI graph uses one cache key");
+  const assets = Array.from(index.matchAll(/(?:src|href)="([^"?]+)\?v=([^"\s]+)"/g), match => match[1]);
+  for (const asset of [
+    "js/app-artifact-viewer-actions.js", "js/app-html-workspace-actions.js",
+    "js/app-html-workspace-editor.js", "js/app-html-workspace-artifacts.js",
+    "js/app-html-workspace.js", "css/app-html-workspace.css"
+  ]) {
+    assert.equal(assets.filter(item => item === asset).length, 1, asset + " loads once with a cache key");
+  }
+  console.log("PASS HTML upload import: the page loads each versioned asset once");
   console.log("OK 5/5");
 }()).catch(error => {
   console.error(error.stack || error);
