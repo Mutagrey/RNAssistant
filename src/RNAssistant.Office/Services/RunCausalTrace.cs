@@ -36,6 +36,13 @@ namespace RNAssistant.Office.Services
             return scope;
         }
 
+        public static void Started(ChatSession session)
+        {
+            var scope = Current.Value;
+            if (scope == null || !ReferenceEquals(scope._session, session) || scope._runId != session.LastRun?.RunId) return;
+            Record(new CausalTraceRecord(SessionEventKind.RunStartedObservation) { Status = "running" });
+        }
+
         public static void Record(CausalTraceRecord record)
         {
             var scope = Current.Value;

@@ -751,6 +751,7 @@ namespace RNAssistant.Harness
                 Test("journal mutation: Workspace file lifecycle lost terminal", () => JournalWorkspaceFileLifecycle(false, true)),
                 Test("native tools: macro normal return and repeated invocation", NativeToolsMacroNormalReturn),
                 Test("native tools: opaque completion retains exact current producer", NativeToolsOpaqueCompletionFences),
+                Test("native tools: accepted run start observation", NativeRunStartObservation),
                 Test("native tools: Excel verified writes and confirmation", NativeToolsExcelVerified),
                 Test("native tools: Excel unknown effect is not replayed", NativeToolsExcelUnknownNoReplay),
                 Test("native tools: routed VBA replacement", NativeToolsVbaReplace),

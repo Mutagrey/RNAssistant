@@ -215,6 +215,8 @@ namespace RNAssistant.Office.Services
                 else new ConversationRunCommit(_session, fact, appended, activity,
                     resultProjection, _pendingMessageUpdates).Persist(_conversations.CommitRun, _session);
                 _pendingMessageUpdates.Clear();
+                // The journal admits observations only after the first kernel checkpoint.
+                if (fact?.Kind == AgentRunEventKind.Started) RunCausalTrace.Started(_session);
             }
             if (notify) _saved?.Invoke(_session);
         }

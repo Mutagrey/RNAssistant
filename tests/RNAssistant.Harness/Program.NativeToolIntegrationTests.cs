@@ -8,6 +8,7 @@ using RNAssistant.Core.Llm;
 using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.Persistence;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Services;
@@ -74,6 +75,24 @@ namespace RNAssistant.Harness
                     }
                     throw;
                 }
+            });
+        }
+
+        private static void NativeRunStartObservation()
+        {
+            WithNativeToolFixture(fixture => {
+                var chat = fixture.Session;
+                var id = Guid.NewGuid().ToString("N");
+                chat.LastRun = new ChatRunRecord { RunId = id, TurnId = id, StartedUtc = DateTime.UtcNow,
+                    ModelConfiguration = ChatSettingsResolver.CaptureRunConfiguration(fixture.Settings, chat) };
+                using (RunCausalTrace.Begin(fixture.Router, chat))
+                    RunNativeToolScript(fixture, Array.Empty<string>(), () =>
+                        ModelProtocolWire.WriteAcceptedDecision("finish", "Direct answer.", "Done.",
+                            results: Array.Empty<ConversationResultClaim>(), outcome: ConversationOutcome.Completed));
+                var history = ((IEventStore)fixture.Router).Read(ConversationMetadata.From(chat), SessionEventReadMode.RequireComplete);
+                AssertEqual(id, history.Single(item => item.Type == SessionEventTypes.RunStartedObservation).RunId,
+                    "one start observation persisted against the accepted checkpoint");
+                AssertEqual(RunLifecycle.Completed, chat.LastRun.KernelState.Summary.Lifecycle, "observation preserves the kernel cursor");
             });
         }
 

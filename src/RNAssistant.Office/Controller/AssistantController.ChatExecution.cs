@@ -475,10 +475,6 @@ namespace RNAssistant.Office
                     preparedTurnPersisted = true;
                     if (input.InputId != null) _inbox.Applied(session, input.InputId);
                     causalTrace = RunCausalTrace.Begin(_eventStore, session);
-                    RunCausalTrace.Record(new CausalTraceRecord(SessionEventKind.RunStartedObservation)
-                    {
-                        Status = "running"
-                    });
                     _chatSessions.NotifySaved(session);
                     // The committed turn and exact resource revisions must reach the UI queue
                     // before attachment helpers or the primary model can start transport.
