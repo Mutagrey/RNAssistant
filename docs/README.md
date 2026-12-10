@@ -62,6 +62,11 @@
 контракт остаётся у владельца выше. Непроверенные Windows/Office/WebView2 сценарии
 остаются открытыми независимо от локальных проверок.
 
+- Живое сравнение чата, агента и команды (проект стенда) —
+  [план реализации](testing/LIVE_BENCHMARK_PLAN.md), [семь задач](testing/SCENARIOS.md),
+  [первый опыт «Промысел за год»](testing/FIELD_SIMULATOR.md),
+  [методика оценки](testing/EVALUATION.md), [видеозапись](testing/VIDEO_CAPTURE.md)
+  и [границы Fake Office](testing/FAKE_OFFICE.md).
 - Режим работы и слои: [master plan](stabilization/STABILIZATION_MASTER_PLAN.md),
   [рабочий baseline / ADR-0011](decisions/ADR-0011-working-baseline-and-trunk-development.md),
   [SQLite-проекция / ADR-0012](decisions/ADR-0012-chat-sqlite-projection.md),

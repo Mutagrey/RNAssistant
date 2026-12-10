@@ -3,6 +3,7 @@
 ## Системная проверка без Office
 
 Порядок по риску и [результаты пилота](../../docs/audits/skills-tools-model-comparison.md#deepseek-pilot).
+Для будущего сравнения чата, одного агента и команды см. [проект стенда с записью всех чатов](../../docs/testing/LIVE_BENCHMARK_PLAN.md).
 Команды выполняются из корня репозитория. Нужны .NET 8, Python 3, для браузера
 Node с доступным `playwright` и Chromium. Если браузер установлен отдельно,
 задайте `BROWSER_EXECUTABLE` для Node и `RNA_BROWSER_EXECUTABLE` для CLI.
