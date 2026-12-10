@@ -4,6 +4,7 @@ using System.Linq;
 using Newtonsoft.Json;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.ModelProtocol;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Contracts;
@@ -13,6 +14,13 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
+        private static ChatMessage PresentationRead(ChatBlobStore payloads, ResourceReadProjection data, ResourceRef reference)
+        {
+            var result = RNAssistant.Core.Tools.Contracts.ToolResult.OkRead("Read.", data, new[] { reference });
+            return ToolResultPersistence.Create("read", "core.read", "step",
+                new ToolResultMaterialization(result), payloads, "run");
+        }
+
         private static void ToolPresentationPdfMedia()
         {
             WithTempPaths(paths => {
@@ -35,13 +43,9 @@ namespace RNAssistant.Harness
                     Target = "photo.png", Representation = "media", Coverage = ResourceCoverage.Whole(),
                     Complete = true, HydratedForNextModelStep = true, RawContentIncluded = false } })
                 {
-                    var terminal = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolCallId = "read", ToolId = "core.read" },
-                        RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read.", JsonConvert.SerializeObject(data)), ToolResultRoles.User);
-                    terminal.RunId = "run";
+                    var terminal = PresentationRead(payloads, data, reference);
                     terminal.ResourceEvidence.Add(new ResourceEvidence("observation", scope, reference, data.Representation, data.Coverage, false, 1));
                     terminal.ResourceModelReferences.Add(new ModelResourceReference(scope, reference, ModelReference.Create(ModelReferenceKind.Resource, 5), 1));
-                    terminal.ResultPayload = PayloadRef.FromBlob(payloads.StoreText(terminal.Content, "application/json"));
-                    terminal.Content = "Retained in CAS.";
                     var session = new ChatSession { Messages = new List<ChatMessage> { terminal, new ChatMessage { RunId = "run",
                         Activity = new ChatActivity { ToolId = terminal.ToolName, ToolCallId = terminal.ToolCallId } } } };
                     var before = JsonConvert.SerializeObject(session);
@@ -93,37 +97,32 @@ namespace RNAssistant.Harness
                     new ModelResourceReference(new ResourceAuthorityScopeId("workspace", "foreign"), resource,
                         ModelReference.Create(ModelReferenceKind.Resource, 8), 2),
                     new ModelResourceReference(scope, resource, ModelReference.Create(ModelReferenceKind.Resource, 3), 1) };
-                foreach (var role in new[] { ToolResultRoles.User, ToolResultRoles.Developer, ToolResultRoles.Tool })
-                {
-                    var data = JsonConvert.SerializeObject(new ResourceReadProjection { Target = "src/A.cs", Representation = "text",
-                        Coverage = coverage, Text = "искомый текст 日本語 <script>literal</script>", Complete = false, SelectionComplete = true });
-                    var terminal = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolCallId = "read", ToolId = "core.read" },
-                        RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read.", data), role);
-                    terminal.RunId = "run"; terminal.ResourceEvidence.Add(evidence); terminal.ResourceModelReferences = references;
-                    terminal.ToolCallReference = ModelReference.Create(ModelReferenceKind.ToolCall, 7);
-                    terminal.ResultPayload = PayloadRef.FromBlob(payloads.StoreText(terminal.Content, "application/json"));
-                    terminal.Content = "Body retained in CAS.";
-                    var session = new ChatSession { Messages = new List<ChatMessage> { terminal, new ChatMessage { RunId = "run",
-                        Activity = new ChatActivity { ToolId = "core.read", ToolCallId = "read",
-                            DataJson = "{\"kind\":\"resource-read\",\"target\":\"src/A.cs\",\"text\":\"unrelated preview\",\"ref\":\"R999\"}" } } } };
-                    var before = JsonConvert.SerializeObject(session);
-                    var service = new ToolResultPresentationService(null, payloads);
-                    var result = service.Read(session, "run", "read");
-                    var block = result.Blocks.OfType<ToolTextBlockDto>().Single();
-                    AssertEqual("T7", result.ToolCallReference, "all result roles use the saved execution alias");
-                    AssertEqual("R3@v1", block.Source.Reference, "source label resolves scope/revision instead of list order");
-                    AssertEqual("src/A.cs", block.Source.Target, "semantic path is a display label");
-                    AssertEqual(42L, block.Source.Coverage.Start.Value, "caption retains actual line coordinates");
-                    AssertEqual("искомый текст 日本語 <script>literal</script>", block.Text,
-                        "caption and body come from the same canonical CAS result, never a similar activity preview");
-                    AssertEqual(before, JsonConvert.SerializeObject(session), "UI does not rewrite storage or model messages");
-                    terminal.ResourceEvidence.Add(new ResourceEvidence("foreign", references[0].Scope, resource, "text", coverage, false, 1));
-                    AssertTrue(service.Read(session, "run", "read").Blocks.Single().Source.Reference == null, "ambiguous observations get no invented alias");
-                    terminal.ResourceEvidence.RemoveAt(1);
-                    System.IO.File.Delete(payloads.PathFor(terminal.ResultPayload.Sha256));
-                    AssertTrue(service.Read(session, "run", "read").Blocks.All(b => b.Source == null),
-                        "missing exact payload cannot fall back to the activity body with a trusted citation");
-                }
+                var data = new ResourceReadProjection { Target = "src/A.cs", Representation = "text",
+                    Coverage = coverage, Text = "искомый текст 日本語 <script>literal</script>", Complete = false, SelectionComplete = true };
+                var read = PresentationRead(payloads, data, resource);
+                read.ResourceEvidence.Add(evidence);
+                read.ResourceModelReferences = references;
+                read.ToolCallReference = ModelReference.Create(ModelReferenceKind.ToolCall, 7);
+                var sourceSession = new ChatSession { Messages = new List<ChatMessage> { read, new ChatMessage { RunId = "run",
+                    Activity = new ChatActivity { ToolId = "core.read", ToolCallId = "read",
+                        DataJson = "{\"kind\":\"resource-read\",\"target\":\"src/A.cs\",\"text\":\"unrelated preview\",\"ref\":\"R999\"}" } } } };
+                var before = JsonConvert.SerializeObject(sourceSession);
+                var service = new ToolResultPresentationService(null, payloads);
+                var result = service.Read(sourceSession, "run", "read");
+                var block = result.Blocks.OfType<ToolTextBlockDto>().Single();
+                AssertEqual("T7", result.ToolCallReference, "the retained result uses the saved execution alias");
+                AssertEqual("R3@v1", block.Source.Reference, "source label resolves scope/revision instead of list order");
+                AssertEqual("src/A.cs", block.Source.Target, "semantic path is a display label");
+                AssertEqual(42L, block.Source.Coverage.Start.Value, "caption retains actual line coordinates");
+                AssertEqual("искомый текст 日本語 <script>literal</script>", block.Text,
+                    "caption and body come from the same canonical CAS result, never a similar activity preview");
+                AssertEqual(before, JsonConvert.SerializeObject(sourceSession), "UI does not rewrite storage or model messages");
+                read.ResourceEvidence.Add(new ResourceEvidence("foreign", references[0].Scope, resource, "text", coverage, false, 1));
+                AssertTrue(service.Read(sourceSession, "run", "read").Blocks.Single().Source.Reference == null, "ambiguous observations get no invented alias");
+                read.ResourceEvidence.RemoveAt(1);
+                System.IO.File.Delete(payloads.PathFor(read.ResultPayload.Sha256));
+                AssertTrue(service.Read(sourceSession, "run", "read").Blocks.All(b => b.Source == null),
+                    "missing exact payload cannot fall back to the activity body with a trusted citation");
                 foreach (var status in new[] { RNAssistant.Core.Tools.Contracts.ToolResultStatus.Error, RNAssistant.Core.Tools.Contracts.ToolResultStatus.Unknown })
                 {
                     var terminal = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolCallId = "failed", ToolId = "core.read" },

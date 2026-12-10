@@ -7,6 +7,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
 using RNAssistant.Core.ModelProtocol;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
@@ -24,7 +25,8 @@ namespace RNAssistant.Office.Services
         internal ToolResultPresentationService(Func<string, RunChangesDto> changes, ChatBlobStore payloads = null)
         { _changes = changes; _payloads = payloads; }
 
-        internal ToolResultPresentationDto Read(ChatSession session, string runId, string toolCallId)
+        internal ToolResultPresentationDto Read(ChatSession session, string runId, string toolCallId,
+            ConversationJournalRouter journals = null)
         {
             if (session == null || string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(toolCallId))
                 throw new ArgumentException("An exact chat/run/call is required.");
@@ -39,7 +41,13 @@ namespace RNAssistant.Office.Services
                 Action = activity.Display?.Action ?? activity.ToolId, Target = activity.Subtitle };
             var terminals = session.Messages.Where(m => m != null && m.RunId == runId && m.ToolCallId == toolCallId &&
                 m.ToolResultProtocolVersion == ToolResultWire.CurrentVersion && m.Activity == null && m.AcceptedCallOrigin == null).ToArray();
-            var terminal = terminals.Length == 1 && terminals[0].ToolName == activity.ToolId ? terminals[0] : null;
+            // Completion is durable before the model-facing message is projected. An interrupted run
+            // can have the activity and its exact journal result without that message.
+            var terminal = terminals.Length == 1 ? terminals[0] : null;
+            if (terminals.Length == 0 && activity.DataJson == null && activity.ResultPayload == null)
+                terminal = journals?.ForAddress(ConversationMetadata.From(session))
+                    .ReadActivitySource(session.Id, runId, toolCallId, candidates[0].Id);
+            if (terminal?.ToolName != activity.ToolId) terminal = null;
             result.ToolCallReference = terminal?.ToolCallReference?.Kind == ModelReferenceKind.ToolCall
                 ? terminal.ToolCallReference.Alias : null;
             result.EvidenceReference = terminal?.EvidenceReference?.Kind == ModelReferenceKind.Evidence
@@ -84,7 +92,7 @@ namespace RNAssistant.Office.Services
                     }
                     else Unavailable(result.Blocks);
                 }
-                catch (Exception ex) when (ex is IOException || ex is System.Security.Cryptography.CryptographicException || ex is UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is System.Security.Cryptography.CryptographicException || ex is UnauthorizedAccessException)
                 { Unavailable(result.Blocks); }
                 return result;
             }

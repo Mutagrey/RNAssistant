@@ -16,6 +16,20 @@ namespace RNAssistant.Core.Storage
 {
     internal sealed partial class ConversationJournal
     {
+        internal ChatMessage ReadActivitySource(string chat, string run, string call, string activityId)
+        {
+            return Access((db, cursor) => {
+                var operation = TerminalOperation(db, chat, run, call) as string;
+                if (operation == null) return null;
+                var tools = FindChatWrite(db, operation, chat)?.Fact.Tools;
+                var terminal = tools?.Terminal;
+                if (terminal == null || terminal.ChatId != chat || tools.ActivityId != activityId) return null;
+                var result = terminal.Result;
+                return result.RunId == run && result.ToolCallId == call && result.ResultBody?.Kind == ToolResultBodyKind.ResourceText
+                    ? result : null;
+            }, System.Threading.CancellationToken.None);
+        }
+
         private ConversationRuntimeTools PrepareChatTools(ChatSession session, ConversationRunCommit command,
             out IReadOnlyList<ResourceJournalReceipt> outcomes)
         {

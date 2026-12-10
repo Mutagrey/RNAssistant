@@ -189,7 +189,7 @@ namespace RNAssistant.Office
                 id => _vbaJournalStore.GetMutationDetail(session.Host, session.DocumentKey, id, RunChangesService.MaximumSourceCharacters),
                 _toolExecutor.ResourceGateway.Authority);
             return new ToolResultPresentationService(call => changes.Read(session, request.RunId, call), _toolExecutor.Payloads)
-                .Read(session, request.RunId, request.ToolCallId);
+                .Read(session, request.RunId, request.ToolCallId, _conversationRouter);
         }
 
         public MarkdownGraphSnapshot ReadArtifactMarkdownGraph(string chatId, string documentId, string resourceUri, CancellationToken token)

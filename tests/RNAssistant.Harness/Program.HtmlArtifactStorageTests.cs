@@ -6,6 +6,7 @@ using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
@@ -227,60 +228,93 @@ namespace RNAssistant.Harness
 
         private static void HtmlResourceReferencesSurviveArchivalAndBoundedReads()
         {
-            WithTempPaths(paths =>
+            WithNativeToolFixture(fixture =>
             {
-                var adapter = FakeOfficeAdapter.ForHost("Excel");
-                var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths), new ToolStore(paths));
-                var session = NewSession(adapter);
-                var runtime = executor.CreateNativeRuntime(session, OfficeToolCatalog.ForHost(adapter.HostName)
-                    .Concat(executor.GetControllerTools()).ToList(), new AppSettings { AutoConfirmToolActions = true }, "agent", false, manualRun: true);
+                var executor = fixture.Executor;
+                var session = fixture.Session;
+                IConversationStore store = fixture.Router;
+                var owner = HtmlFixtureOwner(executor);
+                var skill = LoadSkillResponse("skills.html.workspace.authoring");
+                var created = RunNativeToolScript(fixture, new[] {
+                    skill, NativeCall("html.workspace.create", new JObject { ["title"] = "Archive" })
+                }, () => ScriptedVerifiedFinish(session, "Create the workspace.", "Created.", "Workspace created.", "html.workspace.create"));
+                AssertEqual(RunViewLifecycles.Completed, created.RunViewState.Lifecycle, "Create workspace: " + created.AssistantText);
+                var root = owner.List(ConversationMetadata.From(session)).Single(item => item.Kind == ChatArtifactKinds.HtmlWorkspace);
+                new ArtifactWorkingSetService(owner, executor.ResourceMutations).Change(session,
+                    LinkRequest(session, ChatResourceUri.CreateArtifactRevisionUri(session, root), false),
+                    chat => store.Commit(chat, new ConversationCommit()));
+                var target = "HTML file: index.html in " + HtmlWorkspaceTargets.Workspace(owner, session, root);
                 const string prefix = "<!doctype html><html><body>before";
                 var source = prefix + new string('x', 32000 - prefix.Length - "</body>".Length) + "</body></html>\r\n";
-                var expectedReferences = new Dictionary<string, string[]>();
-                Action<ToolExecutionRecord> recordActivity = record =>
-                {
-                    AssertEqual(ToolExecutionOutcome.Ok, record.Outcome, "HTML operation succeeds");
-                    var command = new ToolInvocation { ToolId = record.Context.Call.Name, ToolCallId = record.Context.Call.Id };
-                    var message = RNAssistant.Office.AgentTranscript.CreateRunningToolMessage(session, command, "step", "HTML");
-                    RNAssistant.Office.AgentTranscript.CompleteToolActivityMessage(session, message, command,
-                        ToolRunResultFactory.Create(record), "step", "HTML");
-                    expectedReferences[message.Id] = message.ResourceRefs.Select(item => item.Uri + "@" + item.Revision).ToArray();
-                    AssertTrue(expectedReferences[message.Id].Length > 0, "runtime supplies exact resource links");
-                    session.Messages.Add(message);
-                };
-                recordActivity(ExecuteHtmlNative(runtime, "core.write",
-                    new JObject { ["target"] = "HTML file: index.html", ["content"] = source }));
                 var gateway = executor.ResourceGateway;
-                var member = gateway.List(session, "chat", ChatHtmlResourceCatalog.FileKind, null, 10).Items.Single();
-                var first = gateway.Read(session, new ResourceReadRequest { Reference = member.Reference,
+                var written = RunNativeToolScript(fixture, new[] {
+                    skill, NativeCall("core.write", new JObject { ["target"] = target, ["content"] = source })
+                }, () => ScriptedVerifiedFinish(session, "Save the source.", "Saved.", "File created.", "core.write"));
+                AssertEqual(RunViewLifecycles.Completed, written.RunViewState.Lifecycle, "Write HTML: " + written.AssistantText);
+
+                var published = gateway.Find(session, "index.html", "html").Items.Single(item => item.Type == "HTML file").Target;
+                var original = gateway.ResolveIntentTarget(session, published).Reference;
+                var first = gateway.Read(session, new ResourceReadRequest { Reference = original,
                     Representation = "source", MaxChars = 32000 }).Result;
-                var tail = gateway.Read(session, new ResourceReadRequest { Reference = member.Reference,
+                var tail = gateway.Read(session, new ResourceReadRequest { Reference = original,
                     Representation = "source", MaxChars = 32000, Cursor = first.NextCursor }).Result;
                 AssertEqual(9, tail.ReturnedCharacters, "the final page contains nine characters");
                 AssertEqual(source, first.Text + tail.Text, "a nine-character page does not replace the complete source");
                 AssertEqual(ResourceCoverageKinds.CharacterRange, gateway.Evidence(session, tail).Single().Coverage.Kind,
                     "the final page is not whole-source evidence");
-                var target = gateway.Find(session, "index.html", "html").Items.Single(item => item.Type == "HTML file").Target;
-                recordActivity(ExecuteHtmlNative(runtime, ResourceToolCatalog.ReadToolId,
-                    new JObject { ["target"] = target, ["representation"] = "source" }));
-                recordActivity(ExecuteHtmlNative(runtime, "core.patch", PatchArguments("HTML file: index.html", EditSet(Edit("before", "after!")))));
 
-                var store = new ChatStore(paths);
-                store.Save(session);
-                AssertTrue(session.Messages[1].Activity.ResultPayload != null && session.Messages[1].Activity.DataJson == null,
-                    "large read activity is archived without an inline result body");
-                foreach (var current in new[] { session, store.Load(session.Id) })
+                var result = RunNativeToolScript(fixture, new[] {
+                    skill,
+                    NativeCall("core.read", new JObject { ["target"] = published, ["representation"] = "source" }),
+                    NativeCall("core.patch", PatchArguments(published, EditSet(Edit("before", "after!"))))
+                }, () => ScriptedVerifiedFinish(session, "Report the HTML edit.", "Updated index.html.",
+                    "HTML source updated.", "core.read", "core.patch"));
+                AssertEqual(RunViewLifecycles.Completed, result.RunViewState.Lifecycle, "Read and patch HTML: " + result.AssistantText);
+                var tools = new[] { "core.write", "core.read", "core.patch" };
+                var activities = session.Messages.Where(item => tools.Contains(item.Activity?.ToolId)).ToArray();
+                AssertEqual(3, activities.Length, "all three tool activities are recorded");
+                var expectedReferences = activities.ToDictionary(item => item.Id, item =>
+                    item.ResourceRefs.Select(reference => reference.Uri + "@" + reference.Revision).ToArray());
+                AssertTrue(activities.All(item => item.ResourceRefs.Any() && item.ResourceRefs.All(reference => reference.IsExact)),
+                    "runtime supplies exact resource links");
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
+                store.Commit(session, new ConversationCommit());
+                var reopened = OpenDocumentJournal(fixture.Paths, session).Load(session.Id);
+                foreach (var current in new[] { session, reopened })
                 {
+                    var read = current.Messages.Single(item => item.ToolName == "core.read" && item.ExecutionProgress != null);
+                    AssertTrue(read.ResultPayload != null && read.ResultBody?.Kind == ToolResultBodyKind.ResourceText,
+                        "the journal retains the exact read body in CAS");
+                    AssertEqual(source, executor.Payloads.ReadText(read.ResultPayload.ToBlobReference()),
+                        "the archived read retains the original HTML");
+                    var activity = current.Messages.Single(item => item.Activity?.ToolId == "core.read").Activity;
+                    AssertTrue(activity.DataJson == null && !read.Content.Contains(prefix),
+                        "the activity and terminal metadata omit the inline source");
+                    var presentation = new ToolResultPresentationService(null, executor.Payloads)
+                        .Read(current, read.RunId, read.ToolCallId);
+                    AssertContains(presentation.RawJson, prefix, "details load the original source from the retained read");
                     ChatResourceReferenceService.LinkMessageResources(current, 0);
                     ChatResourceReferenceService.LinkMessageResources(current, 0);
-                    foreach (var message in current.Messages)
-                        AssertTrue(expectedReferences[message.Id].SequenceEqual(message.ResourceRefs.Select(item => item.Uri + "@" + item.Revision)),
+                    foreach (var expected in expectedReferences)
+                    {
+                        var message = current.Messages.Single(item => item.Id == expected.Key);
+                        AssertTrue(expected.Value.SequenceEqual(message.ResourceRefs.Select(item => item.Uri + "@" + item.Revision)),
                             "relink preserves exact write/read/patch references without duplication or body hydration");
+                    }
                     AssertEqual(source.Replace("before", "after!"), current.HtmlWorkspace.Files.Single().Content,
                         "save and replay preserve the complete HTML after a bounded read and patch");
-                    var historical = gateway.ReadWhole(current, member.Reference, "source").Result;
+                    var historical = gateway.ReadWhole(current, original, "source").Result;
                     AssertEqual(source, historical.Text, "historical reference still reads the complete original source");
                 }
+
+                // Simulate the interval after terminal commit and before the model-facing message is projected.
+                var terminal = reopened.Messages.Single(item => item.ToolName == "core.read" && item.ExecutionProgress != null);
+                reopened.Messages.Remove(terminal);
+                var interrupted = new ToolResultPresentationService(null, executor.Payloads)
+                    .Read(reopened, terminal.RunId, terminal.ToolCallId, fixture.Router);
+                AssertContains(interrupted.RawJson, prefix, "the exact journal result remains available after interrupted projection");
+                AssertTrue(fixture.Journal.ReadActivitySource(reopened.Id, terminal.RunId, terminal.ToolCallId, "other") == null,
+                    "another activity cannot claim the retained source");
             });
         }
 

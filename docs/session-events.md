@@ -1377,8 +1377,15 @@ Missing or incompatible terminal bodies fail explicitly; no legacy payload reade
 or data migration is introduced. Other typed context-note payloads keep their own
 contract. Historical cloning preserves the header; body-omission projections clear it.
 
-The new generation is still isolated from production storage. `StorageJournal` /
-`ConversationJournal` exercise accepted calls/results, runtime T/E allocation,
+Since 17.12.39-dev, both Office completion checkpoints omit typed source text from the activity.
+The details view reads the exact terminal body. If execution stops between the
+terminal commit and message projection, the view resolves that committed result
+by document scope, chat, run, call, activity ID and tool name. It reads the same
+CAS payload even when the live file has changed. The Harness exercises this
+interval by removing only the projected message from an in-memory replay.
+
+The original isolation checks covered `StorageJournal` and `ConversationJournal`
+accepted calls/results, runtime T/E allocation,
 bounded keyset windows, exact receipts, source hydration and shared-index repair.
 Only eligible terminals receive E. One reducer serves append, suffix catch-up and
 streaming rebuild; index failure cannot undo accepted JSONL. Repair drains short

@@ -13,6 +13,7 @@ using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
 using RNAssistant.Core.Tools.Contracts;
+using RNAssistant.Office.Contracts;
 using TerminalResult = RNAssistant.Core.Tools.Contracts.ToolResult;
 
 namespace RNAssistant.Office.Services
@@ -228,9 +229,7 @@ namespace RNAssistant.Office.Services
                 _session, command, record.Context.StepId, _stepMessage);
             if (!_session.Messages.Contains(activity)) _session.Messages.Add(activity);
             activity.RunId = _session.LastRun.RunId;
-            AgentTranscript.CompleteToolActivityMessage(_session, activity, command, result, record.Context.StepId, _stepMessage);
-            activity.Activity.ExecutionEvidence = record.Evidence;
-            activity.Activity.RunId = _session.LastRun.RunId;
+            CompleteActivity(activity, command, result, record);
             activity.ExecutionProgress = ToolExecutionProgress.Capture(record);
             return activity;
         }
@@ -278,10 +277,17 @@ namespace RNAssistant.Office.Services
             }
             var uiResult = ToolRunResultFactory.Create(record, result);
             var activity = FindActivity(record.Context.Call.Id);
-            AgentTranscript.CompleteToolActivityMessage(_session, activity, command, uiResult, record.Context.StepId, _stepMessage);
+            CompleteActivity(activity, command, uiResult, record);
+            _projectedResults.Add(AgentTranscript.DescribeResult(command, uiResult));
+        }
+
+        private void CompleteActivity(ChatMessage activity, ToolInvocation command, ToolRunResult result, ToolExecutionRecord record)
+        {
+            AgentTranscript.CompleteToolActivityMessage(_session, activity, command, result, record.Context.StepId, _stepMessage);
             activity.Activity.ExecutionEvidence = record.Evidence;
             activity.Activity.RunId = _session.LastRun.RunId;
-            _projectedResults.Add(AgentTranscript.DescribeResult(command, uiResult));
+            // Both completion commits share the exact source body retained by the terminal fact.
+            if (record.Result?.SourceRead != null) activity.Activity.DataJson = null;
         }
 
         private ToolResultMaterialization TerminalMaterialization(ToolExecutionRecord record)
