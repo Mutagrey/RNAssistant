@@ -1126,14 +1126,9 @@ namespace RNAssistant.Runtime
                 var required = new List<ChatMessage>
                 { new ChatMessage { Role = _settings.SystemPromptRole, Content = RuntimeContextPrompt.AgentHeader + Prompt() } };
                 AppendRuntimeContext(required, request, authority.Resources, surface);
-                if (_mode.Mode == ChatModes.Agent && _acceptance?.RequireChangedFileReads != true)
-                    required.Add(new ChatMessage { Role = _settings.SystemPromptRole, Content =
-                        "Workspace execute contract. Decide from the user's wording which checks are required. " +
-                        "For a requested separate reread of changed files, declare it on the first execute, alongside tool_calls. " +
-                        "Use \"after_change\":\"read\" for rereading, or \"after_change\":\"read_then_verify\" if browser verification must follow. " +
-                        "Example for the latter: {\"action\":\"execute\",\"after_change\":\"read_then_verify\",\"reason\":\"Inspect the project.\",\"tool_calls\":[{\"name\":\"core.find\",\"arguments\":{\"type\":\"file\"}}]}. " +
-                        "Use the actual next calls. Omit after_change for ordinary edits. A verified automatic observation usually suffices. " +
-                        "A separate read requires core.read even when the current text is visible. The declaration persists across steps." });
+                var fileChecks = FileCheckGuidance();
+                if (fileChecks != null)
+                    required.Add(new ChatMessage { Role = _settings.SystemPromptRole, Content = fileChecks });
                 var state = packState ?? _packState ?? _callable?.RestorationStateMessage;
                 if (state != null) required.Add(state);
                 var budget = preparation.MessageBudget(required);
@@ -1144,6 +1139,32 @@ namespace RNAssistant.Runtime
                     : window.Restored.ForBudget(budget / 3);
                 return _compiler.Compile(authority, required, facts, _session.Context?.Notes, _catalog, _settings,
                     budget, skillSurface: surface, workingSet: workingSet, token: token);
+            }
+
+            private string FileCheckGuidance()
+            {
+                if (_mode.Mode != ChatModes.Agent || _acceptance?.AfterChange == ChangedFileCheck.ReadThenVerify) return null;
+
+                // Show the decision example when taking a task or new instructions.
+                // A peer's progress or result does not restart that choice.
+                var latest = _session.Messages.FindLast(item => item.RunId == _session.LastRun.RunId &&
+                    (item.AcceptedCallOrigin != null || ConversationInputMessage.IsUserInput(item) &&
+                        (item.AgentCommunication == null || item.AgentCommunication.Assignment)));
+                if (_acceptance?.RequireChangedFileReads == true)
+                    return latest?.AcceptedCallOrigin != null ? null :
+                        "A separate read is already required. If the user now requires a browser check after it, add \"after_change\":\"read_then_verify\" beside tool_calls.";
+                if (latest?.AcceptedCallOrigin != null)
+                    return "No separate read has been declared. For ordinary verification, omit after_change and check the result directly. " +
+                        "If a user-required reread is still undeclared, set after_change to read, or read_then_verify for a required browser check after that reread.";
+
+                return "Workspace first execute. Does the user require a separate reading of the saved file contents? " +
+                    "If so, identify that instruction in reason and declare after_change now. It commits the task to core.read after the final edit of every changed file. " +
+                    "Use the matching shape with your actual next calls and reason:\n" +
+                    "{\"action\":\"execute\",\"reason\":\"The user asks to reread saved files.\",\"after_change\":\"read\",\"tool_calls\":[{\"name\":\"TOOL_NAME\",\"arguments\":{}}]}\n" +
+                    "{\"action\":\"execute\",\"reason\":\"The user asks to reread saved files and only then test the page.\",\"after_change\":\"read_then_verify\",\"tool_calls\":[{\"name\":\"TOOL_NAME\",\"arguments\":{}}]}\n" +
+                    "The second order requires web.verify after the reads. For ordinary edits, checking results, or testing in a browser, omit after_change. " +
+                    "You can still inspect files and test the result as needed.\n" +
+                    "{\"action\":\"execute\",\"reason\":\"Inspect the project before making and checking the change.\",\"tool_calls\":[{\"name\":\"TOOL_NAME\",\"arguments\":{}}]}";
             }
 
             private void AppendRuntimeContext(List<ChatMessage> required, AgentModelRequest request, ResourceAuthoritySnapshotSet frozen,

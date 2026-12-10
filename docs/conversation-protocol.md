@@ -1026,6 +1026,11 @@ task cannot borrow these write counts. While waiting for questions, plain model
 
 ### Workspace application requests and reconnect
 
+Workspace chat and CLI share the same prompt for interpreting requested
+post-edit checks. The model chooses the requirement from the task. The runtime
+checks accepted reads, versions and order and reports outstanding work.
+See [ordered checks](protocols/CONVERSATION_RESPONSE_V8.md#ordered-checks-for-changed-workspace-files).
+
 CLI `run` and `answer` use one typed `WorkspaceSubmitInputRequest` and
 `SubmitInputAsync`; the former separate application entry points are removed.
 For retryable client delivery, create a session before submitting input:

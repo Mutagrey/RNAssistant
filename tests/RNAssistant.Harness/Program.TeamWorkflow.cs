@@ -68,6 +68,9 @@ namespace RNAssistant.Harness
                 var completed = chats.All(chat => chat.LastRun?.KernelState?.Summary.Lifecycle == RunLifecycle.Completed &&
                     chat.LastRun.KernelState.Summary.ToolCounts.WriteUnknown == 0 &&
                     RunViewStateProjector.Create(chat).ModelOutcome == "completed");
+                // The report task asks for verification. A voluntary read is
+                // allowed, but declaring it mandatory changes the user's task.
+                var noExtraReadRequirement = parent.LastRun?.WorkspaceAcceptance?.AfterChange == ChangedFileCheck.None;
                 var readers = chats.Where(chat => participants == 1 || chat.Id != parentId);
                 var readSource = readers.All(chat => {
                     var deadline = chat.Id == parentId ? firstEdit : chat.Messages.FindIndex(message =>
@@ -83,10 +86,10 @@ namespace RNAssistant.Harness
                 var sourcePreserved = File.ReadAllBytes(Path.Combine(project, "sales.csv"))
                     .SequenceEqual(System.Text.Encoding.UTF8.GetBytes(TeamSalesCsv()));
                 var passed = sameRun && chats.Length == participants && replies.Length == participants - 1 &&
-                    completed && correlated && citedReplies && waitedForReplies && sourcePreserved && readSource && onlyCoordinatorEdited;
+                    completed && noExtraReadRequirement && correlated && citedReplies && waitedForReplies && sourcePreserved && readSource && onlyCoordinatorEdited;
                 File.WriteAllText(Path.Combine(root, "sessions.json"), JsonConvert.SerializeObject(chats, Formatting.Indented));
                 File.WriteAllText(Path.Combine(root, "delivery.json"), JsonConvert.SerializeObject(new {
-                    passed, sameRun, completed, correlated, citedReplies, waitedForReplies, sourcePreserved, readSource, onlyCoordinatorEdited,
+                    passed, sameRun, completed, noExtraReadRequirement, correlated, citedReplies, waitedForReplies, sourcePreserved, readSource, onlyCoordinatorEdited,
                     participants = chats.Length, replies = replies.Length
                 }));
                 return passed ? 0 : 1;

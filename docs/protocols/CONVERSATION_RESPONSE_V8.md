@@ -103,6 +103,15 @@ In Workspace Agent mode an `execute` decision can include the optional root
 field `after_change`. The model selects it from the user's request, alongside
 the actual calls. Both transports support the same two values.
 
+A request to verify the result or test a page allows the model to choose its
+checks. It declares a separate read only when the user requires that step.
+A voluntary read creates no obligation to repeat it after another edit.
+
+Workspace shows the three decision shapes together at intake and when new
+instructions arrive. After an accepted call it reports the declaration state.
+A peer report does not restart the choice. If a separate read is already
+required, new instructions can add the ordered browser check.
+
 | Value | Required observations before claiming completion |
 |---|---|
 | Omitted on all steps | Ordinary task checks apply. A verified automatic snapshot can suffice. |

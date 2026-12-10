@@ -55,6 +55,7 @@ namespace RNAssistant.Harness
                     var workspace = new WorkspaceStore(paths).OpenConnected(workspaceId);
                     var chat = application.CreateProjectChat(new ProjectChatRequest { WorkspaceId = workspaceId });
                     JObject lastRequest = null;
+                    var fileCheckExamples = new System.Collections.Generic.List<bool>();
                     var requests = 0;
                     var expectedRequests = scenario == "model" ? 2 : 3;
                     listener.Prefixes.Add("http://127.0.0.1:" + port + "/"); listener.Start();
@@ -66,6 +67,8 @@ namespace RNAssistant.Harness
                             var context = await listener.GetContextAsync().ConfigureAwait(false);
                             using (var reader = new StreamReader(context.Request.InputStream))
                                 lastRequest = JObject.Parse(await reader.ReadToEndAsync().ConfigureAwait(false));
+                            fileCheckExamples.Add(lastRequest["messages"].Any(message =>
+                                ((string)message["content"])?.Contains("\"after_change\":\"read_then_verify\"") == true));
                             Interlocked.Increment(ref requests);
                             if (index == 0)
                             {
@@ -183,7 +186,12 @@ namespace RNAssistant.Harness
                             AssertTrue((bool)lateRetry["ok"] &&
                                 (string)lateRetry["payload"]["inputReceipt"]["InputId"] == receipt.InputId,
                                 "duplicate steer after completion returns the original receipt without a new run");
-                            if (scenario == "tool") fixtures["completed"] = JObject.FromObject(application.ProjectChat(request));
+                            if (scenario == "tool")
+                            {
+                                AssertTrue(fileCheckExamples.SequenceEqual(new[] { true, false, true }),
+                                    "show the ordered check example on intake and new instructions, once per decision");
+                                fixtures["completed"] = JObject.FromObject(application.ProjectChat(request));
+                            }
                         }
                         AssertTrue(server.Wait(5000), "scripted provider drains");
                         var contentText = lastRequest["messages"].ToString(Formatting.None);

@@ -64,7 +64,7 @@ node tests/web/plugin-browser.test.js
 
 ```bash
 python3 tests/cli/system_pilot_smoke.py
-python3 tests/cli/system_pilot.py "$run_dir/pilot" edit counter patch reread copy extract
+python3 tests/cli/system_pilot.py "$run_dir/pilot" edit verify ordered counter patch reread copy extract
 python3 tests/cli/system_pilot.py "$run_dir/pilot" protocol demo excel
 python3 tests/cli/system_pilot.py "$run_dir/teams-live" solo agents team4 --limit 32
 python3 tests/cli/system_pilot.py "$run_dir/pilot" --report
@@ -105,8 +105,14 @@ CLI для независимой проверки HTML и доступного 
 `BROWSER_EXECUTABLE` и `RNA_BROWSER_EXECUTABLE`. Драйвер открывает production UI,
 пишет в обычный чат с автоподтверждением разрешённых операций и проверяет
 тот же ответ после перезагрузки. Сверяйте `profile.json`, `checks-result.json`,
-`demo/outcome.json` и фактические сообщения. В `counter` проверяется порядок
-«правка → чтение → браузер», в `reread` требуется чтение текстового файла.
+`demo/outcome.json` и фактические сообщения.
+
+Для проверки интерпретации задания сравните `verify` и `ordered` на одном
+счётчике. Обе задачи требуют проверить загрузку исправленной страницы.
+Только во второй пользователь просит сначала открыть сохранённый файл
+и прочитать его целиком. Стенд сверяет объявленное условие и фактические
+действия. В `verify` добровольное чтение допустимо. В `counter` дополнительно
+нужна проверка до правки. В `reread` требуется чтение текстового файла.
 `edit` и `patch` проверяют обычную правку. `copy` и `extract` проверяют точные
 байты результата и сохранность исходника. Внешний проверяющий запускает
 девять шагов счётчика вне чата. `html` остаётся отдельной проверкой заданного
@@ -120,6 +126,8 @@ CLI для независимой проверки HTML и доступного 
 После перезагрузки чата Harness открывает журнал, связывает ответы с поручениями
 и проверяет, что координатор сослался на каждый полученный отчёт в финале.
 Эта проверка относится к заданию с явным требованием дождаться всех ответов.
+Поле `noExtraReadRequirement` проверяет, что просьба проверить отчёт сохранила
+за агентом выбор способа проверки.
 Harness также сверяет чтение CSV, порядок ответов и правок, автора изменений
 и исходные байты. См. `delivery.json`, `sessions.json` и `checks-result.json`. Отдельный
 клик проверяет отчёт, скопированный без CSV. Для оценки смысла ответов

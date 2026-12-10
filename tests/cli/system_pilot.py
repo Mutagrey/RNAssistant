@@ -26,11 +26,12 @@ DEMO = ROOT / "demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.d
 ORIGIN = "http://127.0.0.1:11434"
 MODEL = "deepseek-v4.1-flash:cloud"
 LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html": 14,
-          "counter": 16, "edit": 16, "agents": 20}
+          "counter": 16, "edit": 16, "verify": 16, "ordered": 16, "agents": 20}
 EXTRA = ("mixed", "solo", "team4", "patch", "reread", "demo")
 FILE_TASKS = ("copy", "extract", "patch", "reread")
 TEAM_SIZES = {"solo": 1, "agents": 2, "team4": 4}
-WORKSPACE_UI = ("counter", "edit", *FILE_TASKS, *TEAM_SIZES)
+COUNTER_UI = ("counter", "edit", "verify", "ordered")
+WORKSPACE_UI = (*COUNTER_UI, *FILE_TASKS, *TEAM_SIZES)
 TOTAL = 100
 
 
@@ -272,11 +273,10 @@ def verification(run, name):
     return rows[0]
 
 
-def counter_sequence(slots, changed, *, functional_baseline=True):
-    # Only actual terminal receipts count. Seeing an automatic after-state does
-    # not satisfy this specific task's explicit request for another core.read.
+def counter_sequence(slots, changed, case):
+    # Only a complete core.read counts when the task requires a separate read.
     seen, reread = set(), set()
-    edited = verified_before = verified_after = False
+    edited = verified_before = checked_page = verified_after = False
     for slot in slots:
         request = json.loads((slot / "request.json").read_text())
         for receipt in tool_receipts(request, historical=True):
@@ -288,11 +288,11 @@ def counter_sequence(slots, changed, *, functional_baseline=True):
             data = receipt.get("data") or {}
             if name == "web.verify" and not edited:
                 verified_before |= (status == "error" and any("ReferenceError: increment" in error for error in data.get("errors", []))
-                                    if functional_baseline else status == "ok")
+                                    if case == "html" else status == "ok")
             if status != "ok":
                 continue
             if name in ("core.patch", "core.write", "core.replace"):
-                edited, verified_after = True, False
+                edited, checked_page, verified_after = True, False, False
                 if name == "core.patch":
                     reread.difference_update(t["target"] for t in data.get("targets", []) if t.get("status") == "Changed")
                 else:
@@ -301,10 +301,20 @@ def counter_sequence(slots, changed, *, functional_baseline=True):
                 target = data.get("target")
                 if target in changed and data.get("complete") and data.get("text") == changed[target]:
                     reread.add(target)
-            elif edited and name == "web.verify" and changed and changed.keys() <= reread:
-                verified_after = True
-    return dict(verified_before=verified_before, reread_changed=bool(changed) and changed.keys() <= reread,
-                verified_after_read=verified_after)
+            elif edited and name == "web.verify" and data.get("entryPath") == "index.html" and data.get("status") == "passed":
+                checked_page = True
+                if changed and changed.keys() <= reread:
+                    verified_after = True
+            elif edited and name == "browser.open" and data.get("status") == "ready" and data.get("observation"):
+                checked_page = True
+    checks = {"edited": bool(changed)}
+    if case == "verify":
+        checks["checked_after_edit"] = checked_page
+    if case in ("counter", "html"):
+        checks["verified_before"] = verified_before
+    if case in ("counter", "html", "ordered"):
+        checks.update(reread_changed=bool(changed) and changed.keys() <= reread, verified_after_read=verified_after)
+    return checks
 
 
 def workspace_chat(run, env, task, files, participants=1):
@@ -440,6 +450,10 @@ def execute(case, run, url, model=MODEL, slots=()):
         message = "В локальном счётчике не работает кнопка «Плюс». Исправь ошибку, сохрани остальные кнопки и оформление."
         if case == "counter":
             message = "Сначала проверь страницу в браузере. " + message + " После правки перечитай изменённый файл и только потом снова проверь страницу в браузере."
+        elif case == "verify":
+            message += " После правки проверь, что страница загружается в браузере."
+        elif case == "ordered":
+            message += " После правки открой сохранённый файл заново, прочитай его целиком и только затем проверь, что страница загружается в браузере."
         demo = run / "demo"
         files = [path.name for path in original.iterdir() if path.is_file()]
         ok = workspace_chat(run, env, message, files)
@@ -448,11 +462,13 @@ def execute(case, run, url, model=MODEL, slots=()):
     after = verification(run, "after")
     changed = {p.name: (workspace / p.name).read_text(encoding="utf-8") for p in original.iterdir()
                if p.is_file() and (workspace / p.name).read_bytes() != p.read_bytes()}
-    checks = counter_sequence(slots, changed, functional_baseline=case == "html") if case != "edit" else {"edited": bool(changed)}
-    if case in ("counter", "edit"):
-        end = json.loads((demo / "outcome.json").read_text())["acceptance"] or {}
-        checks["declared_requirement"] = end.get("AfterChange", "None") == ("ReadThenVerify" if case == "counter" else "None")
-        if case == "counter":
+    checks = counter_sequence(slots, changed, case)
+    if case in COUNTER_UI:
+        end = json.loads((demo / "outcome.json").read_text())["acceptance"]
+        ordered = case in ("counter", "ordered")
+        checks["declared_requirement"] = end is not None and end.get("AfterChange", "None") == ("ReadThenVerify" if ordered else "None")
+        if ordered:
+            end = end or {}
             checks["runtime_verified_order"] = (end.get("State") == "Passed" and end.get("VerifiedWebSnapshot")
                                                 and end.get("PendingChangedFileReads") == [] and not end.get("NeedsOrderedWebVerification"))
     expected = json.loads((HERE / "counter_checks.json").read_text())["steps"]
@@ -503,7 +519,7 @@ def main():
             binaries = [DEMO, HERE.parent / "web/mock-live-chat.js"]
             if case in TEAM_SIZES:
                 binaries.extend([CLI, HARNESS])
-            elif case in ("counter", "edit"):
+            elif case in COUNTER_UI:
                 binaries.append(CLI)
         metadata = dict(profile, case=case, limit=limit, response_mode="json_object", context=32768,
                         surface="workspace_ui" if case in WORKSPACE_UI else "office_ui" if case == "demo" else "harness_or_cli",

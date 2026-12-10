@@ -138,7 +138,7 @@ namespace RNAssistant.Core.ModelProtocol
             {
                 withMessage["properties"]["after_change"] = new JObject {
                     ["type"] = "string", ["enum"] = new JArray("read", "read_then_verify"),
-                    ["description"] = "Only when the user requires a separate read of changed Workspace files, optionally followed by web.verify."
+                    ["description"] = "Omit for ordinary verification. Use read only for a user-required separate reading of saved changes. Use read_then_verify only for that reading followed by a required browser check."
                 };
                 ((JArray)withMessage["required"]).Add("after_change");
             }
