@@ -306,9 +306,9 @@ def counter_sequence(slots, changed, *, functional_baseline=True):
                 verified_after_read=verified_after)
 
 
-def workspace_chat(run, env, task, files, writable):
-    # Only task enters the composer. The runner uses these names for setup and approval.
-    save(run / "task.json", dict(task=task, files=sorted(files), writable=sorted(writable)))
+def workspace_chat(run, env, task, files):
+    # Only task enters the composer. The runner uses these names for setup.
+    save(run / "task.json", dict(task=task, files=sorted(files)))
     demo = run / "demo"
     with (run / "output.log").open("w") as out:
         result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
@@ -331,7 +331,7 @@ def file_task(case, run, env, slots):
     message = task["prompt"]
     if case == "reread":
         message += " Когда сохранишь правку, открой файл заново и прочитай его целиком."
-    ok = workspace_chat(run, env, message, task["initial"], task["expected"])
+    ok = workspace_chat(run, env, message, task["initial"])
     workspace = run / "demo/workspace"
     expected = {**task["initial"], **task["expected"]}
     successful, invalid = set(), set()
@@ -431,7 +431,7 @@ def execute(case, run, url, model=MODEL, slots=()):
             message = "Сначала проверь страницу в браузере. " + message + " После правки перечитай изменённый файл и только потом снова проверь страницу в браузере."
         demo = run / "demo"
         files = [path.name for path in original.iterdir() if path.is_file()]
-        ok = workspace_chat(run, env, message, files, files)
+        ok = workspace_chat(run, env, message, files)
         workspace = demo / "workspace"
     verified = invoke([*verify, workspace], run, env, "after")
     after = verification(run, "after")

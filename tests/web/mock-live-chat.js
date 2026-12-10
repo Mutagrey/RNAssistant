@@ -5,6 +5,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { startRecording } = require('./mock-recording');
 
 async function freePort() {
   const listener = net.createServer();
@@ -14,45 +15,26 @@ async function freePort() {
   return port;
 }
 
-async function runWorkspace(page, panel, root, fixture) {
-  const { task, files, writable } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
+async function runWorkspace(page, panel, root, fixture, submit, finish) {
+  const { task, files } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
   const workspace = path.join(root, 'workspace');
   for (const name of files)
     fs.copyFileSync(path.join(fixture, 'workspace', name), path.join(workspace, name));
   await page.waitForFunction(() => window.RNAssistantProjectChats?.snapshot()?.state);
   await panel.locator('[data-chat-node=chatInput]').fill(task);
-  await panel.locator('[data-chat-node=sendButton]').click();
-  let lastApproval = null;
-  let result;
-  for (;;) {
-    const change = await page.waitForFunction(previous => {
-      const chat = window.RNAssistantProjectChats.snapshot();
-      if (!chat) return false;
-      if (chat.pendingId && chat.pendingId !== previous)
-        return { id: chat.pendingId, tool: chat.pendingTool, args: chat.pendingArguments };
-      const view = chat.state.runViewState;
-      if (!view || !['completed', 'failed', 'cancelled'].includes(String(view.Lifecycle).toLowerCase())) return false;
-      const answer = chat.messages.filter(item => item.Role === 'assistant' && item.Content).at(-1);
-      return { session: chat.sessionId, run: view.RunId, outcome: view.ModelOutcome, answer: answer?.Content,
-        reason: view.Reason, acceptance: chat.state.acceptance };
-    }, lastApproval, { timeout: 120000, polling: 150 });
-    result = await change.jsonValue();
-    if (!result.id) break;
-    const args = JSON.parse(result.args);
-    const targets = result.tool === 'core.patch' ? args.targets.map(item => item.target) : [args.target];
-    const html = writable.includes('index.html');
-    // The live Workspace renderer only mounts the isolated local project.
-    const browserAction = result.tool === 'web.verify' && args.entryPath === 'index.html' ||
-      result.tool === 'html.project.register' && args.entryPath === 'index.html' &&
-        Array.isArray(args.members) && args.members.every(member => writable.includes(member)) ||
-      ['browser.open', 'browser.click', 'browser.reload'].includes(result.tool);
-    const fileAction = ['core.patch', 'core.write', 'core.replace'].includes(result.tool) &&
-      targets.every(target => writable.includes(target)) ||
-      result.tool === 'resources.copy' && args.target === 'source.txt' && writable.includes(args.destination);
-    assert(fileAction || html && browserAction, 'Unexpected fixture confirmation: ' + result.tool);
-    lastApproval = result.id;
-    await panel.getByRole('button', { name: 'Подтвердить', exact: true }).click();
-  }
+  await submit();
+  const terminal = await page.waitForFunction(() => {
+    const chat = window.RNAssistantProjectChats.snapshot();
+    if (!chat) return false;
+    if (chat.pendingId) throw Error('Unexpected manual confirmation for ' + chat.pendingTool);
+    const view = chat.state.runViewState;
+    if (!view || !['completed', 'failed', 'cancelled'].includes(String(view.Lifecycle).toLowerCase())) return false;
+    const answer = chat.messages.filter(item => item.Role === 'assistant' && item.Content).at(-1);
+    return { session: chat.sessionId, run: view.RunId, outcome: view.ModelOutcome, answer: answer?.Content,
+      reason: view.Reason, acceptance: chat.state.acceptance };
+  }, null, { timeout: 120000, polling: 150 });
+  const result = await terminal.jsonValue();
+  await finish();
   fs.writeFileSync(path.join(root, 'outcome.json'), JSON.stringify(result, null, 2));
   assert.equal(result.reason, 'model_finish');
   assert.equal(result.outcome, 'completed');
@@ -68,11 +50,10 @@ async function runWorkspace(page, panel, root, fixture) {
   console.log('PASS Workspace chat through MockDemo and reload');
 }
 
-async function run() {
+async function withMockDemo(root, flags, env, exercise) {
   const port = await freePort();
-  const fixture = process.argv[3];
   const server = spawn('dotnet', ['demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll',
-    fixture ? '--live-workspace' : '--live', '--port', String(port), '--data-root', process.argv[2]], { stdio: ['ignore', 'pipe', 'inherit'] });
+    ...flags, '--port', String(port), '--data-root', root], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   let browser;
   try {
     await new Promise((resolve, reject) => {
@@ -88,25 +69,45 @@ async function run() {
       });
     });
     browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined });
-    const page = await browser.newPage();
+    await exercise(browser, 'http://127.0.0.1:' + port + '/');
+  } finally {
+    try { if (browser) await browser.close(); }
+    finally { server.kill('SIGINT'); }
+  }
+}
+
+async function run() {
+  const fixture = process.argv[3];
+  await withMockDemo(process.argv[2], [fixture ? '--live-workspace' : '--live'], process.env, async (browser, url) => {
+    const record = process.env.RNA_RECORD_VIDEO === '1';
+    const page = await browser.newPage(record ? {
+      viewport: { width: 1536, height: 864 }, deviceScaleFactor: 1.25
+    } : {});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(15000);
-    await page.goto('http://127.0.0.1:' + port + '/');
+    await page.goto(url);
     const panel = page.locator('.conversation-panel:visible');
+    let stopRecording;
+    async function submit() {
+      if (record) stopRecording = await startRecording(page, process.argv[2]);
+      await panel.locator('[data-chat-node=sendButton]').click();
+    }
+    const finish = () => stopRecording?.();
     try {
       if (fixture) {
-        await runWorkspace(page, panel, process.argv[2], fixture);
+        await runWorkspace(page, panel, process.argv[2], fixture, submit, finish);
         assert.deepEqual(errors, []);
         return;
       }
       await panel.locator('[data-chat-node=chatInput]').fill('Вычисли 173 + 246. Ответь только числом.');
-      await panel.locator('[data-chat-node=sendButton]').click();
+      await submit();
       const answer = panel.locator('[data-chat-node=messages]').getByText('419', { exact: true });
       await answer.waitFor({ timeout: 35000 });
       // Reload only after the terminal run has reached the composer and its
       // separate follow-up request has finished.
       await panel.locator('[data-chat-node=chatFollowUpText]').waitFor({ timeout: 20000 });
+      await finish();
       await page.reload();
       await answer.waitFor();
       assert.deepEqual(errors, []);
@@ -115,12 +116,12 @@ async function run() {
     } catch (error) {
       console.error(errors, (await page.locator('body').innerText()).slice(0, 1200));
       throw error;
+    } finally {
+      await finish();
     }
     console.log('PASS Office chat through MockDemo and reload');
-  } finally {
-    server.kill();
-    if (browser) await browser.close();
-  }
+  });
 }
 
-run().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { withMockDemo };
+if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });

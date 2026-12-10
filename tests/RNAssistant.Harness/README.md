@@ -68,11 +68,39 @@ python3 tests/cli/system_pilot.py "$run_dir/pilot" --report
 python3 tests/cli/system_pilot.py "$run_dir/pilot" --replay "$recorded_run"
 ```
 
+<a id="mock-workspace"></a>
+
+**Живой Workspace в MockDemo.** Запускайте из корня репозитория после сборки
+MockDemo. Нужны Node с доступным модулем Playwright и Chromium. Укажите путь
+к браузеру в `RNA_BROWSER_EXECUTABLE` и `BROWSER_EXECUTABLE`. Ниже пример
+для уже запущенного локального ретранслятора с отдельным лимитом запросов.
+
+```bash
+RNA_MODEL=deepseek-v4.1-flash:cloud RNA_BASE_URL=http://127.0.0.1:11435/v1 dotnet demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll --live-workspace --port 5179 --data-root "$run_dir/new-profile"
+```
+
+Откройте напечатанный URL. Профиль должен быть новым. Рабочие файлы лежат
+в `workspace/`. Используйте синтетические данные. Стенд проверяет запуск
+Chromium до первого запроса. Вкладка Browser показывает кадры отдельной
+страницы с зарегистрированными файлами проекта. Размер страницы задаёт
+первое окно. Доступны чтение, одиночный клик по имени, ручные клики и прокрутка.
+Для проверки используйте `node tests/web/mock-workspace-browser.test.js`.
+Локальный ответчик позволяет проверить доставку в два окна, перезагрузку,
+повторную регистрацию, нажатие, отмену и отказ связи без обращения к модели.
+
+В новых профилях MockDemo, включая `--live` и `--live-workspace`, действует
+автоподтверждение. Сохранённый выбор в существующем профиле учитывается.
+Для проверки ручного режима добавьте `--manual-confirm`. В изолированных
+CLI-прогонах задавайте `--auto-confirm on`. Для `compaction_resume_live.py`
+это значение по умолчанию. Флаг `--auto-confirm off` включает ручную проверку.
+Для [записи окна](../../docs/testing/VIDEO_CAPTURE.md) в `system_pilot.py`
+задайте `RNA_RECORD_VIDEO=1`. Файл появится в `demo/run.mp4` у сценариев UI.
+
 Для пользовательских задач начинайте с [правил сквозной проверки](../../docs/development-rules.md#product-scenarios).
 Шесть сценариев Workspace выше требуют сборки MockDemo с `--live-workspace`,
 CLI для независимой проверки HTML и доступного Chromium. Укажите
 `BROWSER_EXECUTABLE` и `RNA_BROWSER_EXECUTABLE`. Драйвер открывает production UI,
-пишет в обычный чат, подтверждает разрешённые операции на фикстуре и проверяет
+пишет в обычный чат с автоподтверждением разрешённых операций и проверяет
 тот же ответ после перезагрузки. Сверяйте `profile.json`, `checks-result.json`,
 `demo/outcome.json` и фактические сообщения. В `counter` проверяется порядок
 «правка → чтение → браузер», в `reread` требуется чтение текстового файла.
