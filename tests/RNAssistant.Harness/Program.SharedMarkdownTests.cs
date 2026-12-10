@@ -109,9 +109,8 @@ namespace RNAssistant.Harness
                     "the same-title note did not receive the stale edit");
                 var collisionTarget = executor.ResourceGateway.Find(b, "Architecture", "document").Items
                     .Single(item => item.Reference.Uri == ChatResourceUri.CreateArtifactRevisionUri(b, collision)).Target;
-                AssertEqual(ChatResourceUri.CreateArtifactRevisionUri(b, collision),
-                    executor.ResourceGateway.ResolveIntentTarget(b, collisionTarget).Reference.Uri,
-                    "the same-title note remains addressable by its full target");
+                var recovered = save(b, collisionTarget, "# Recovered");
+                AssertTrue(recovered.Success, "the same-title note remains editable by its full target: " + recovered.Message);
 
                 var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), artifacts);
                 var original = ingestion.Stage(ConversationMetadata.From(b), "uploaded.md", "text/markdown", System.Text.Encoding.UTF8.GetBytes("# Immutable original"));
@@ -145,6 +144,40 @@ namespace RNAssistant.Harness
                 links.Change(c, LinkRequest(c, restoredRef.Uri, true), persist);
                 AssertTrue(ArtifactWorkingSet.IsDetached(c, restoredArtifact), "missing MD bytes never prevent unlinking the chat reference");
                 AssertEqual(0, resources.Unresolved().Count, "all MD effects and refusals are terminal");
+            });
+        }
+
+        private static void SharedMarkdownImportedRevision()
+        {
+            WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
+            {
+                var session = NewSession(adapter);
+                executor.BindResourceAuthority(session);
+                var resources = new ResourceJournal(FixturePaths.Value);
+                var artifacts = new DocumentArtifactStore(resources, resources, executor.Payloads);
+                var library = new ArtifactCatalogService(new DocumentAuthorityRegistry(FixturePaths.Value), artifacts,
+                    new ArtifactWorkingSetService(artifacts, resources), resources, executor.Payloads);
+                const string original = "# Imported\r\n\r\nИсходный текст\r\n";
+                var imported = library.Import(session, System.Text.Encoding.UTF8.GetBytes(original), "Guide.md",
+                    "text/markdown", Guid.NewGuid().ToString("N"));
+                var logical = MarkdownDocumentIdentity.Identity(session, MarkdownDocumentIdentity.LogicalId(imported.Id));
+                var tools = executor.GetControllerTools().ToList();
+                var target = executor.ResourceGateway.Find(session, imported.Title, "document").Items.Single().Target;
+                var edit = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write, "target", target, "content", "# Edited"),
+                    tools, new AppSettings(), false, true, session);
+                AssertTrue(edit.Success, "an imported note can be edited without a description: " + edit.Message);
+                var edited = executor.ResourceGateway.Find(session, imported.Title, "document").Items.Single();
+                AssertEqual(imported.Title, edited.Description, "the first edit uses the title as the description");
+
+                var restore = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Restore, "target", edited.Target, "version", 1),
+                    tools, new AppSettings(), false, true, session);
+                AssertTrue(restore.Success, "restore the original import: " + restore.Message);
+                var restored = artifacts.Read(ConversationMetadata.From(session), artifacts.CurrentSnapshot(session, logical));
+                AssertEqual(original, restored.InlineText, "restore preserves the imported text and line endings");
+                var again = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write,
+                    "target", (string)JObject.Parse(restore.DataJson)["target"], "content", "# Revised"),
+                    tools, new AppSettings(), false, true, session);
+                AssertTrue(again.Success, "the restored import remains editable: " + again.Message);
             });
         }
 

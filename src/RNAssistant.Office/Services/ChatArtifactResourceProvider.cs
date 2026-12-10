@@ -851,7 +851,10 @@ namespace RNAssistant.Office.Services
             if (artifact.Kind == ChatArtifactKinds.HtmlWorkspace && HtmlWorkspaceTargets.IsCurrent(_documentArtifacts, session, artifact))
                 result.CurrentTarget = HtmlWorkspaceTargets.Workspace(_documentArtifacts, session, artifact);
             if (MarkdownDocumentIdentity.LogicalId(artifact.Id) != null)
-                result.Metadata["description"] = (string)JObject.Parse(artifact.MetadataJson ?? "{}")["description"];
+            {
+                var description = ArtifactDescription(artifact);
+                if (description != null) result.Metadata["description"] = description;
+            }
             if (_payloads != null)
             {
                 result.ViewCapabilities.AddRange(ArtifactViewerService.BinaryViewCapabilities(artifact, FindExactAttachment(session, artifact), _readAttachmentBytes != null));
@@ -981,8 +984,10 @@ namespace RNAssistant.Office.Services
 
         private static string ArtifactDescription(ChatArtifact artifact)
         {
-            return artifact.Kind == ChatArtifactKinds.Markdown
-                ? (string)JObject.Parse(artifact.MetadataJson ?? "{}")["description"] : null;
+            if (artifact.Kind != ChatArtifactKinds.Markdown) return null;
+            var description = (string)JObject.Parse(artifact.MetadataJson ?? "{}")["description"];
+            // Imports can omit the description. Its absence lets the writer use the title.
+            return string.IsNullOrWhiteSpace(description) ? null : description;
         }
 
         private static bool HasTextHint(ChatArtifact artifact, ChatAttachment attachment)

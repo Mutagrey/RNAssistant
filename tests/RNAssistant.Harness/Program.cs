@@ -1491,6 +1491,7 @@ namespace RNAssistant.Harness
                 Test("prompt editor: uploaded changes and guarded save", PromptEditorUploadAndGuardedSave),
                 Test("prompt editor: invalid uploads fail closed", PromptEditorRejectsInvalidUploads),
                 Test("shared Markdown: lifecycle and competing chats", SharedMarkdownLifecycle),
+                Test("shared Markdown: edit and restore imported notes", SharedMarkdownImportedRevision),
                 Test("authored file: 10 MiB copy and guarded patch", AuthoredFileLargeCopyPatch),
                 Test("authored file: HTML viewer and revision history", AuthoredHtmlViewerReadsRetainedRevisions),
                 Test("authored file: streamed encodings and observation guards", AuthoredFilePatchEncodingsAndGuards),

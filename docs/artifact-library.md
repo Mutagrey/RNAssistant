@@ -206,7 +206,9 @@ if attaching fails after publication, the complete copy remains in the document 
 Markdown/JSON export preserves the authored text; originals preserve their bytes.
 Importing `.md`/`.markdown` creates an authored Markdown document, `.json` an authored
 JSON resource, `.html`/`.htm` a new HTML workspace; other files become immutable
-originals. Only `*.rna-html.zip` is interpreted as a project package. No rename,
+originals. An imported Markdown document can omit its description. In that case
+the next edit uses the title as the description. This also applies after restoring
+the imported revision. Only `*.rna-html.zip` is interpreted as a project package. No rename,
 bulk operation, automatic source refresh or new model tool is added.
 
 Transfer filenames preserve their extension (including `.rna-html.zip`) within the
