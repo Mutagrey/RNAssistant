@@ -40,6 +40,21 @@ namespace RNAssistant.Harness
             return target;
         }
 
+        private static HtmlWorkspaceDataBinding BindOfficeSourceToHtml(OfficeToolExecutor executor, ChatSession session,
+            string name, string target, string view)
+        {
+            var workspace = CreateHtmlToolWorkspace(executor, session);
+            var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId,
+                "workspace", workspace, "name", name, "target", target, "view", view, "policy", "head");
+            var bound = executor.ExecuteManual(bind, executor.GetControllerTools().ToList(), new AppSettings(), false, false, session);
+            AssertTrue(bound.Success, "HTML binds " + target + ": " + bound.Message);
+            HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
+            var binding = session.HtmlWorkspace.DataSources.Single(item => item.Name == name).Binding;
+            AssertEqual("head", binding.Policy, "the saved binding follows the live source");
+            AssertEqual(view, binding.View, "the saved binding uses the requested view");
+            return binding;
+        }
+
         private static ToolExecutionRecord ExecuteHtmlViewFixture(OfficeToolExecutor executor, ChatSession session,
             RNAssistant.Office.Runtime.NativeToolRuntimeAdapter runtime, string toolId, JObject arguments)
         {

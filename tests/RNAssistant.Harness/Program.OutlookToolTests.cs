@@ -309,9 +309,7 @@ namespace RNAssistant.Harness
                     AssertEqual("Renewal follow-up", (string)readData["message"]["subject"], "source contains message metadata");
                     AssertEqual(1, ((JArray)readData["attachments"]).Count, "source contains attachment metadata");
                     var reads = adapter.OutlookBodyMaterializationCount;
-                    var bound = executor.ExecuteManual(Command(HtmlWorkspaceToolCatalog.BindDataToolId,
-                        "name", "outlook_mail", "target", target, "view", "source"), tools, new AppSettings(), false, false, session);
-                    AssertTrue(bound.Success, "HTML uses the same exact Outlook resource");
+                    BindOfficeSourceToHtml(executor, session, "outlook_mail", target, "source");
                     AssertEqual(reads + 1, adapter.OutlookBodyMaterializationCount, "HTML captures once via Gateway");
 
                     var drafts = adapter.OutlookBackendCalls.Count(operation =>

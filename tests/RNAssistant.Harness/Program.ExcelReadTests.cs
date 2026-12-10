@@ -967,18 +967,10 @@ namespace RNAssistant.Harness
 
         private static void CheckExcelHtmlBinding(OfficeToolExecutor executor, ChatSession session, FakeOfficeAdapter adapter)
         {
-            var workspace = CreateHtmlToolWorkspace(executor, session);
-            var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId,
-                "workspace", workspace, "name", "sales",
-                "target", "Excel range: Data!A1:B4", "view", "table", "policy", "head");
-            var bound = executor.ExecuteManual(bind, executor.GetControllerTools().ToList(), new AppSettings(), false, false, session);
-            AssertTrue(bound.Success, "HTML binds the Excel range: " + bound.Message);
+            var binding = BindOfficeSourceToHtml(executor, session, "sales", "Excel range: Data!A1:B4", "table");
             AssertEqual(1, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelRangeReadOperation),
                 "binding captures the range once");
 
-            HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
-            var binding = session.HtmlWorkspace.DataSources.Single(item => item.Name == "sales").Binding;
-            AssertEqual("head", binding.Policy, "the saved binding follows the live range");
             adapter.SetExcelCellForTest("Data", "B2", 987);
             using (var data = new ResourceDataPlaneService(executor.ResourceGateway))
             {

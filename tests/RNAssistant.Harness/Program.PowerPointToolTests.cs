@@ -262,11 +262,7 @@ namespace RNAssistant.Harness
 
                     var reads = adapter.PowerPointBackendCalls.Count(operation =>
                         operation == FakeOfficeAdapter.PowerPointReadSlidesOperation);
-                    var bound = executor.ExecuteManual(Command(
-                        HtmlWorkspaceToolCatalog.BindDataToolId,
-                        "name", "powerpoint_slides", "target", "PowerPoint slide: 1", "view", "source"),
-                        tools, new AppSettings(), false, false, session);
-                    AssertTrue(bound.Success, "PowerPoint HTML binding shares the resource capture");
+                    BindOfficeSourceToHtml(executor, session, "powerpoint_slides", "PowerPoint slide: 1", "source");
                     AssertEqual(reads + 1,
                         adapter.PowerPointBackendCalls.Count(operation =>
                             operation == FakeOfficeAdapter.PowerPointReadSlidesOperation),

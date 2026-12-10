@@ -72,11 +72,7 @@ namespace RNAssistant.Harness
 
                     var htmlReads = adapter.WordBackendCalls.Count(operation =>
                         operation == FakeOfficeAdapter.WordReadTextOperation);
-                    var bound = executor.ExecuteManual(Command(
-                        HtmlWorkspaceToolCatalog.BindDataToolId,
-                        "name", "word_text", "target", "Word range: 0:24", "view", "text"), tools, new AppSettings(), false, false, session);
-                    AssertTrue(bound.Success,
-                        "Word HTML binding shares the typed read route");
+                    BindOfficeSourceToHtml(executor, session, "word_text", "Word range: 0:24", "text");
                     AssertEqual(htmlReads + 1,
                         adapter.WordBackendCalls.Count(operation =>
                             operation == FakeOfficeAdapter.WordReadTextOperation),
