@@ -253,11 +253,18 @@ New `llm.response` events keep compact actual token usage inline beside the immu
 
 ## Visibility projection
 
-- `current`: the session seed, or a `session.commit` that still supplies at least one final projection target.
-- `shadowed`: a `session.commit` whose message, artifact, order, metadata, context, run or active-reference targets were all superseded by later commits.
-- `log-only`: lifecycle/model trace/rejection events that are intentionally excluded from `ChatSession` replay.
+The query assigns visibility against the full chat snapshot, including events
+outside the requested range and page. The same rule applies to native
+`chat.committed` and legacy `session.commit` events.
 
-A commit containing multiple operations is `current` while any one of its targets remains current. Visibility is reconstructed from the complete stream on each query; it is not persisted into JSONL.
+- `current` marks the session seed or a commit that still supplies at least one
+  current message, artifact, run or other projection target.
+- `shadowed` marks a commit with no remaining current targets.
+- `log-only` marks other events, including model traces and lifecycle notices.
+
+Indexed raw pages use the latest sequence for each target in the disposable
+journal index to label the returned rows. An explicit visibility filter still
+reconstructs those targets from the full history before selecting the page.
 
 ## Export
 
