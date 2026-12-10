@@ -78,6 +78,46 @@ namespace RNAssistant.OfficeHosts
             }
         }
 
+        internal Excel.Workbook RequireWorkbook(Func<string, string, bool, Exception> failure)
+        {
+            if (!StaDispatcher.CheckAccess)
+                throw failure(
+                    "Excel backend was called outside its owner STA.",
+                    "document_session_thread_mismatch", false);
+            if (!IsAlive)
+                throw failure(
+                    "The bound Excel workbook is closed.",
+                    "active_document_changed", false);
+            return _workbook;
+        }
+
+        internal static Excel.Worksheet ResolveSheet(
+            Excel.Workbook workbook, string name, Func<string, string, bool, Exception> failure)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                try
+                {
+                    var active = workbook.ActiveSheet as Excel.Worksheet;
+                    if (active != null) return active;
+                }
+                catch
+                {
+                }
+                foreach (Excel.Worksheet sheet in workbook.Worksheets) return sheet;
+                throw failure(
+                    "Workbook has no worksheets.",
+                    "excel_sheet_not_found", false);
+            }
+            foreach (Excel.Worksheet sheet in workbook.Worksheets)
+                if (string.Equals(
+                    sheet.Name, name, StringComparison.OrdinalIgnoreCase))
+                    return sheet;
+            throw failure(
+                "Worksheet not found: " + name,
+                "excel_sheet_not_found", false);
+        }
+
         public bool? ProbeDocumentClosed()
         {
             RequireOwnerAccess();

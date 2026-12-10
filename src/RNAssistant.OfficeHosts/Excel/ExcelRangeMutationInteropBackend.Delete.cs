@@ -13,7 +13,7 @@ namespace RNAssistant.OfficeHosts
         {
             ExcelDeleteRowsColumnsService.ValidateRequest(request?.Selection);
             var selection = request.Selection;
-            var sheet = ResolveSheet(RequireWorkbook(), selection.Sheet);
+            var sheet = ExcelDocumentSession.ResolveSheet(_session.RequireWorkbook(Failure), selection.Sheet, Failure);
             var snapshot = new ExcelDeletionSnapshot { Sheet = sheet.Name, Table = selection.Table };
             if (selection.Scope == ExcelDeletionScope.Table)
             {
@@ -63,7 +63,7 @@ namespace RNAssistant.OfficeHosts
             if (!string.Equals(ExcelDeleteRowsColumnsService.StateToken(before), request.ExpectedStateToken, StringComparison.Ordinal))
                 throw Failure("The deletion target changed before dispatch.", "excel_delete_target_changed", false);
             ExcelDeleteRowsColumnsService.ValidateSelection(selection, before);
-            var sheet = ResolveSheet(RequireWorkbook(), before.Sheet);
+            var sheet = ExcelDocumentSession.ResolveSheet(_session.RequireWorkbook(Failure), before.Sheet, Failure);
             if (selection.Scope == ExcelDeletionScope.Table)
             {
                 var table = ResolveDeletionTable(sheet, before.Table);

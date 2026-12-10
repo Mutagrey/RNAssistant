@@ -26,7 +26,7 @@ namespace RNAssistant.OfficeHosts
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (visit == null) throw new ArgumentNullException(nameof(visit));
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             var ranges = ResolveScopeRanges(workbook, request);
             if (request.MaxCells > 0)
             {
@@ -60,7 +60,7 @@ namespace RNAssistant.OfficeHosts
             if (string.IsNullOrEmpty(request.Query) || request.Query.Length > 255)
                 throw Failure("Excel Find requires a literal query of at most 255 characters.",
                     "invalid_arguments", false);
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             var what = request.Query.Replace("~", "~~").Replace("*", "~*").Replace("?", "~?");
             foreach (var range in ResolveScopeRanges(workbook, new ExcelCellScopeRequest {
                 Scope = request.Scope, Sheet = request.Sheet, Address = request.Address }))
@@ -103,7 +103,7 @@ namespace RNAssistant.OfficeHosts
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (markDispatchPossible == null)
                 throw new ArgumentNullException(nameof(markDispatchPossible));
-            RequireWorkbook();
+            _session.RequireWorkbook(Failure);
             var replacements = request.Replacements;
             if (replacements == null)
                 throw Failure(
@@ -212,19 +212,6 @@ namespace RNAssistant.OfficeHosts
                 Formula = Convert.ToString(cell.Formula) ?? string.Empty,
                 HasFormula = Convert.ToBoolean(cell.HasFormula)
             };
-        }
-
-        private Excel.Workbook RequireWorkbook()
-        {
-            if (!_session.StaDispatcher.CheckAccess)
-                throw Failure(
-                    "Excel backend was called outside its owner STA.",
-                    "document_session_thread_mismatch", false);
-            if (!_session.IsAlive)
-                throw Failure(
-                    "The bound Excel workbook is closed.",
-                    "active_document_changed", false);
-            return _workbook;
         }
 
         private bool BelongsToSession(Excel.Worksheet sheet)

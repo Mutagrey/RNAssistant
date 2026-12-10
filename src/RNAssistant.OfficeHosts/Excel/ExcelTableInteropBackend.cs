@@ -156,12 +156,12 @@ namespace RNAssistant.OfficeHosts
             if (string.IsNullOrWhiteSpace(sourceRange))
                 throw Failure("An explicit Excel table sourceRange is required.",
                     "excel_table_source_required", false);
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             if (maxCells < 1 || maxCells > ExcelTableService.MaxTableCells)
                 throw Failure(
                     "Excel table cell ceiling is invalid.",
                     "excel_table_bound_invalid", false);
-            sheet = ResolveSheet(workbook, sheetName);
+            sheet = ExcelDocumentSession.ResolveSheet(workbook, sheetName, Failure);
             var range = sheet.Range[sourceRange];
             if (range == null || range.Areas.Count != 1)
                 throw Failure(
@@ -231,46 +231,6 @@ namespace RNAssistant.OfficeHosts
                 }
             }
             return result;
-        }
-
-        private Excel.Workbook RequireWorkbook()
-        {
-            if (!_session.StaDispatcher.CheckAccess)
-                throw Failure(
-                    "Excel backend was called outside its owner STA.",
-                    "document_session_thread_mismatch", false);
-            if (!_session.IsAlive)
-                throw Failure(
-                    "The bound Excel workbook is closed.",
-                    "active_document_changed", false);
-            return _workbook;
-        }
-
-        private static Excel.Worksheet ResolveSheet(
-            Excel.Workbook workbook, string name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                try
-                {
-                    var active = workbook.ActiveSheet as Excel.Worksheet;
-                    if (active != null) return active;
-                }
-                catch
-                {
-                }
-                foreach (Excel.Worksheet sheet in workbook.Worksheets) return sheet;
-                throw Failure(
-                    "Workbook has no worksheets.",
-                    "excel_sheet_not_found", false);
-            }
-            foreach (Excel.Worksheet sheet in workbook.Worksheets)
-                if (string.Equals(
-                    sheet.Name, name, StringComparison.OrdinalIgnoreCase))
-                    return sheet;
-            throw Failure(
-                "Worksheet not found: " + name,
-                "excel_sheet_not_found", false);
         }
 
         private bool BelongsToSession(Excel.Worksheet sheet)

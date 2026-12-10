@@ -23,7 +23,7 @@ namespace RNAssistant.OfficeHosts
 
         public ExcelSheetCollectionSnapshot Read()
         {
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             var names = ReadNames(workbook);
             var activeName = string.Empty;
             try
@@ -50,7 +50,7 @@ namespace RNAssistant.OfficeHosts
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (markDispatchPossible == null)
                 throw new ArgumentNullException(nameof(markDispatchPossible));
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             ValidateExpected(workbook, request.ExpectedSheetNames);
             ValidateName(workbook, request.Name, null);
 
@@ -79,7 +79,7 @@ namespace RNAssistant.OfficeHosts
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (markDispatchPossible == null)
                 throw new ArgumentNullException(nameof(markDispatchPossible));
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             ValidateExpected(workbook, request.ExpectedSheetNames);
             var sheet = FindWorksheet(workbook, request.Sheet);
             if (sheet == null)
@@ -89,19 +89,6 @@ namespace RNAssistant.OfficeHosts
             ValidateName(workbook, request.NewName, sheet.Name);
             markDispatchPossible();
             sheet.Name = request.NewName;
-        }
-
-        private Excel.Workbook RequireWorkbook()
-        {
-            if (!_session.StaDispatcher.CheckAccess)
-                throw Failure(
-                    "Excel backend was called outside its owner STA.",
-                    "document_session_thread_mismatch", false);
-            if (!_session.IsAlive)
-                throw Failure(
-                    "The bound Excel workbook is closed.",
-                    "active_document_changed", false);
-            return _workbook;
         }
 
         private List<string> ReadNames(Excel.Workbook workbook)

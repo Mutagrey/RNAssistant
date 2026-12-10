@@ -20,13 +20,11 @@ namespace RNAssistant.OfficeHosts
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private readonly ExcelDocumentSession _session;
-        private readonly Excel.Workbook _workbook;
 
         internal ExcelChartInteropBackend(ExcelDocumentSession session)
         {
             _session = session ?? throw new ArgumentNullException(nameof(session));
-            _workbook = session.BoundDocumentObject as Excel.Workbook;
-            if (_workbook == null)
+            if (!(session.BoundDocumentObject is Excel.Workbook))
                 throw new InvalidOperationException(
                     "The bound Excel workbook is unavailable.");
         }
@@ -37,12 +35,12 @@ namespace RNAssistant.OfficeHosts
             try
             {
                 if (request == null) throw new ArgumentNullException(nameof(request));
-                var workbook = RequireWorkbook();
+                var workbook = _session.RequireWorkbook(Failure);
                 Excel.Range range;
                 var sourceMode = "selection";
                 if (!string.IsNullOrWhiteSpace(request.Address))
                 {
-                    var sheet = ResolveSheet(workbook, request.Sheet);
+                    var sheet = ExcelDocumentSession.ResolveSheet(workbook, request.Sheet, Failure);
                     range = sheet.Range[request.Address];
                     sourceMode = "range";
                 }
@@ -117,7 +115,7 @@ namespace RNAssistant.OfficeHosts
                     throw Failure(
                         "Excel chart target or source changed before dispatch.",
                         "excel_chart_target_changed", false);
-                var workbook = RequireWorkbook();
+                var workbook = _session.RequireWorkbook(Failure);
                 var plan = request.Plan;
                 if (plan.Kind == ExcelChartMutationKind.Create &&
                     (!plan.HasSourceRange ||
@@ -135,7 +133,7 @@ namespace RNAssistant.OfficeHosts
                     return;
                 }
 
-                var sheet = ResolveSheet(workbook, plan.Sheet);
+                var sheet = ExcelDocumentSession.ResolveSheet(workbook, plan.Sheet, Failure);
                 var source = plan.HasSourceRange
                     ? ResolveRange(
                         sheet, plan.SourceRange,
@@ -212,13 +210,13 @@ namespace RNAssistant.OfficeHosts
                 throw Failure(
                     "Excel chart bounds are invalid.",
                     "excel_chart_bound_invalid", false);
-            var workbook = RequireWorkbook();
+            var workbook = _session.RequireWorkbook(Failure);
             Excel.Range source = null;
             Excel.Range labels = null;
             var plan = request.Plan;
             if (plan != null && plan.Kind != ExcelChartMutationKind.Delete)
             {
-                var planSheet = ResolveSheet(workbook, plan.Sheet);
+                var planSheet = ExcelDocumentSession.ResolveSheet(workbook, plan.Sheet, Failure);
                 if (plan.HasSourceRange)
                     source = ResolveRange(
                         planSheet, plan.SourceRange,
@@ -248,7 +246,7 @@ namespace RNAssistant.OfficeHosts
                         plan, source, labels));
                 }
             }
-            var activeSheet = ResolveSheet(workbook, null).Name;
+            var activeSheet = ExcelDocumentSession.ResolveSheet(workbook, null, Failure).Name;
             var observation = new JObject
             {
                 ["activeSheet"] = activeSheet,
@@ -431,7 +429,7 @@ namespace RNAssistant.OfficeHosts
                     "chartName is required.", "invalid_arguments", false);
             resolvedSheet = null;
             Excel.ChartObject found = null;
-            foreach (Excel.Worksheet sheet in RequireWorkbook().Worksheets)
+            foreach (Excel.Worksheet sheet in _session.RequireWorkbook(Failure).Worksheets)
             {
                 if (!string.IsNullOrWhiteSpace(sheetName) &&
                     !string.Equals(
@@ -502,46 +500,6 @@ namespace RNAssistant.OfficeHosts
                     "Excel " + purpose + " is too large: " + cells +
                     " cells. Limit is " + maxCells + ".",
                     "excel_chart_source_too_large", false);
-        }
-
-        private Excel.Workbook RequireWorkbook()
-        {
-            if (!_session.StaDispatcher.CheckAccess)
-                throw Failure(
-                    "Excel backend was called outside its owner STA.",
-                    "document_session_thread_mismatch", false);
-            if (!_session.IsAlive)
-                throw Failure(
-                    "The bound Excel workbook is closed.",
-                    "active_document_changed", false);
-            return _workbook;
-        }
-
-        private static Excel.Worksheet ResolveSheet(
-            Excel.Workbook workbook, string name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                try
-                {
-                    var active = workbook.ActiveSheet as Excel.Worksheet;
-                    if (active != null) return active;
-                }
-                catch
-                {
-                }
-                foreach (Excel.Worksheet sheet in workbook.Worksheets) return sheet;
-                throw Failure(
-                    "Workbook has no worksheets.",
-                    "excel_sheet_not_found", false);
-            }
-            foreach (Excel.Worksheet sheet in workbook.Worksheets)
-                if (string.Equals(
-                    sheet.Name, name, StringComparison.OrdinalIgnoreCase))
-                    return sheet;
-            throw Failure(
-                "Worksheet not found: " + name,
-                "excel_sheet_not_found", false);
         }
 
         private Excel.Range ResolveSelectionRange(Excel.Workbook workbook)
