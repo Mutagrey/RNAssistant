@@ -8,6 +8,10 @@
     <UseSystemDrawing>true</UseSystemDrawing>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/RNAssistant.BrowserHost/RNAssistant.BrowserHost.csproj" />
+    <Compile Include="../../src/RNAssistant.Runtime/WorkspaceWebVerifier*.cs" Link="Runtime/%(Filename)%(Extension)" />
+    <Compile Include="../../tests/RNAssistant.Testing/ChromiumReportRenderer.cs" Link="Testing/ChromiumReportRenderer.cs" />
+    <EmbeddedResource Include="mock-browser.js" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>..\..\packages\Newtonsoft.Json.13.0.3\lib\net6.0\Newtonsoft.Json.dll</HintPath>
       <Private>true</Private>

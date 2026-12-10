@@ -11,6 +11,8 @@ namespace RNAssistant.MockDemo
         public bool Reset { get; set; }
         public string LiveModel { get; private set; }
         public string LiveEndpoint { get; private set; }
+        public bool LiveWorkspace { get; private set; }
+        public bool AutoConfirm { get; private set; } = true;
         public bool SelfTest { get; set; }
         public bool UnifiedAgentTest { get; set; }
         public bool ArtifactCommitTest { get; set; }
@@ -48,6 +50,12 @@ namespace RNAssistant.MockDemo
                     explicitRoot = true;
                 }
                 else if (arg == "--live") live = true;
+                else if (arg == "--manual-confirm") options.AutoConfirm = false;
+                else if (arg == "--live-workspace")
+                {
+                    live = true;
+                    options.LiveWorkspace = true;
+                }
                 else if (string.Equals(arg, "--reset", StringComparison.OrdinalIgnoreCase))
                 {
                     options.Reset = true;

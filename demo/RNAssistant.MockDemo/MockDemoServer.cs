@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using RNAssistant.Harness;
 
 namespace RNAssistant.MockDemo
 {
@@ -14,6 +15,7 @@ namespace RNAssistant.MockDemo
         private readonly MockBridgeHost _bridgeHost;
         private readonly string _webRoot;
         private HttpListener _listener;
+        private readonly string _instance = Guid.NewGuid().ToString("N");
 
         public MockDemoServer(DemoOptions options, MockBridgeHost bridgeHost, string webRoot)
         {
@@ -29,7 +31,7 @@ namespace RNAssistant.MockDemo
             _listener.Start();
 
             Console.WriteLine("RNAssistant mock demo");
-            Console.WriteLine("Host: " + _options.Host);
+            Console.WriteLine("Host: " + (_options.LiveWorkspace ? "Workspace / Chromium" : _options.Host));
             Console.WriteLine("Data: " + _options.DataRoot);
             Console.WriteLine("URL:  " + _options.BaseUrl + "/");
             Console.WriteLine("Models: " + (_options.LiveModel ?? string.Join(", ", ScriptedDemoLlm.ModelIds)));
@@ -53,7 +55,7 @@ namespace RNAssistant.MockDemo
                         break;
                     }
 
-                    _ = Task.Run(delegate { HandleContext(context); });
+                    _ = Task.Run(() => HandleContextAsync(context, cancellationToken));
                 }
             }
         }
@@ -79,16 +81,45 @@ namespace RNAssistant.MockDemo
             }
         }
 
-        private void HandleContext(HttpListenerContext context)
+        private async Task HandleContextAsync(HttpListenerContext context, CancellationToken token)
         {
             try
             {
                 var method = context.Request.HttpMethod ?? "GET";
                 var path = context.Request.Url == null ? "/" : context.Request.Url.AbsolutePath;
+                var origin = context.Request.Headers["Origin"];
+                if (context.Request.Url?.GetLeftPart(UriPartial.Authority) != _options.BaseUrl ||
+                    (origin != null && origin != _options.BaseUrl) ||
+                    (method == "POST" && context.Request.Headers["X-Mock-Instance"] != _instance))
+                {
+                    WriteText(context, 403, "Forbidden", "text/plain");
+                    return;
+                }
+                context.Response.Headers["X-Frame-Options"] = "DENY";
+                context.Response.Headers["Cache-Control"] = "no-store";
+                if (method == "GET" && path == "/events/" + _instance)
+                {
+                    try { await _bridgeHost.Events.ServeAsync(context, token); }
+                    catch (IOException) { context.Response.Abort(); }
+                    return;
+                }
+                if (method == "POST" && path == "/preview" && _bridgeHost.Renderer != null)
+                {
+                    using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
+                    {
+                        var request = JsonConvert.DeserializeObject<ChromiumPreviewRequest>(await reader.ReadToEndAsync());
+                        var image = await _bridgeHost.Renderer.PreviewAsync(request, token);
+                        context.Response.ContentType = "image/png";
+                        context.Response.ContentLength64 = image.Length;
+                        await context.Response.OutputStream.WriteAsync(image, token);
+                        context.Response.Close();
+                    }
+                    return;
+                }
                 if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(path, "/bridge", StringComparison.OrdinalIgnoreCase))
                 {
-                    HandleBridgeAsync(context).GetAwaiter().GetResult();
+                    await HandleBridgeAsync(context).ConfigureAwait(false);
                     return;
                 }
 
@@ -110,6 +141,14 @@ namespace RNAssistant.MockDemo
                     return;
                 }
 
+                if (path == "/mock-browser.js" && _options.LiveWorkspace)
+                {
+                    using (var reader = new StreamReader(typeof(MockDemoServer).Assembly
+                        .GetManifestResourceStream("RNAssistant.MockDemo.mock-browser.js")))
+                        WriteText(context, 200, reader.ReadToEnd(), "application/javascript");
+                    return;
+                }
+
                 if (string.Equals(path, "/v1/models", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(path, "/config/models.json", StringComparison.OrdinalIgnoreCase))
                 {
@@ -125,10 +164,22 @@ namespace RNAssistant.MockDemo
 
                 WriteStatic(context, path);
             }
+            catch (Exception ex) when (ex is HttpListenerException || ex is ObjectDisposedException || token.IsCancellationRequested)
+            {
+                Abort(context);
+            }
             catch (Exception ex)
             {
-                WriteText(context, 500, ex.ToString(), "text/plain");
+                try { WriteText(context, 500, ex.Message, "text/plain"); }
+                catch (Exception sendError) when (sendError is HttpListenerException || sendError is IOException ||
+                    sendError is InvalidOperationException) { Abort(context); }
             }
+        }
+
+        private static void Abort(HttpListenerContext context)
+        {
+            try { context.Response.Abort(); }
+            catch (ObjectDisposedException) { }
         }
 
         private async Task HandleBridgeAsync(HttpListenerContext context)
@@ -148,9 +199,14 @@ namespace RNAssistant.MockDemo
             var indexPath = Path.Combine(_webRoot, "index.html");
             var html = File.ReadAllText(indexPath);
             html = html.Replace("connect-src https://rnassistant.local-resource/v1/;", "connect-src 'self' https://rnassistant.local-resource/v1/;");
+            var scripts = "<script src=\"/mock-bridge.js\" data-instance=\"" + _instance +
+                "\" data-cursor=\"" + _bridgeHost.Events.Cursor + "\"></script>\n";
+            if (_options.LiveWorkspace)
+                scripts += "<script src=\"/mock-browser.js\" data-workspace=\"" + WebUtility.HtmlEncode(_bridgeHost.WorkspaceId) +
+                    "\" data-chat=\"" + WebUtility.HtmlEncode(_bridgeHost.ChatId) + "\"></script>\n";
             html = html.Replace(
                 "<script src=\"js/app-core.js",
-                "<script src=\"/mock-bridge.js\"></script>\n  <script src=\"js/app-core.js");
+                scripts + "  <script src=\"js/app-core.js");
             WriteText(context, 200, html, "text/html; charset=utf-8");
         }
 

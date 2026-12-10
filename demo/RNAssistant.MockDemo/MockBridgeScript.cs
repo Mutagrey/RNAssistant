@@ -5,6 +5,30 @@ namespace RNAssistant.MockDemo
         public const string Script =
 @"(function () {
   var listeners = [];
+  var config = document.currentScript.dataset;
+  var cursor = Number(config.cursor);
+  var waiting = [];
+  var events = new EventSource(""/events/"" + config.instance + ""?after="" + cursor);
+  function resync() {
+    events.close();
+    location.reload();
+  }
+  events.addEventListener(""resync"", resync);
+  events.onmessage = function (event) {
+    var position = Number(event.lastEventId);
+    if (position <= cursor) return;
+    if (position !== cursor + 1) return resync();
+    cursor = position;
+    dispatch(parseJson(event.data));
+    var ready = waiting.filter(function (packet) { return packet.cursor <= cursor; });
+    waiting = waiting.filter(function (packet) { return packet.cursor > cursor; });
+    ready.forEach(deliver);
+  };
+  window.addEventListener(""pagehide"", function () { events.close(); });
+  window.addEventListener(""pageshow"", function (event) { if (event.persisted) resync(); });
+  function deliver(packet) {
+    if (packet.response) dispatch(parseJson(packet.response));
+  }
   function dispatch(data) {
     listeners.slice().forEach(function (listener) {
       listener({ data: data });
@@ -26,7 +50,7 @@ namespace RNAssistant.MockDemo
       }
       fetch(""/bridge"", {
         method: ""POST"",
-        headers: { ""Content-Type"": ""application/json"" },
+        headers: { ""Content-Type"": ""application/json"", ""X-Mock-Instance"": config.instance },
         body: JSON.stringify(message || {})
       }).then(function (response) {
         if (!response.ok) {
@@ -34,12 +58,8 @@ namespace RNAssistant.MockDemo
         }
         return response.json();
       }).then(function (packet) {
-        (packet.events || []).forEach(function (eventJson) {
-          dispatch(parseJson(eventJson));
-        });
-        if (packet.response) {
-          dispatch(parseJson(packet.response));
-        }
+        if (packet.cursor > cursor) waiting.push(packet);
+        else deliver(packet);
       }).catch(function (error) {
         dispatch({ id: message && message.id, ok: false, error: error.message || String(error) });
       });

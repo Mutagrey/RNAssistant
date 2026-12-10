@@ -1,6 +1,6 @@
 'use strict';
 
-// One isolated Chromium page per Harness process. Only the captured members
+// One isolated Chromium page per worker. Only the captured members
 // are served. The production observation and action script runs in a CDP world.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,13 +10,20 @@ const automation = fs.readFileSync(path.join(__dirname,
   '../../src/RNAssistant.Office/WebView/LocalBrowserAutomation.js'), 'utf8');
 
 async function run() {
+  // The parent can close its pipe while a final preview frame is in flight.
+  // End the command loop so the browser is disposed through the normal path.
+  process.stdout.on('error', error => {
+    if (error.code !== 'EPIPE') throw error;
+    process.stdin.destroy();
+  });
   const browser = await chromium.launch({
-    executablePath: process.env.BROWSER_EXECUTABLE || undefined,
+    executablePath: process.env.BROWSER_EXECUTABLE || process.env.RNA_BROWSER_EXECUTABLE || undefined,
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND']
   });
   try {
     const context = await browser.newContext({ serviceWorkers: 'block', offline: true });
     const page = await context.newPage();
+    context.on('page', popup => { if (popup !== page) popup.close().catch(() => {}); });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const cdp = await context.newCDPSession(page);
@@ -37,21 +44,26 @@ async function run() {
         case 'open': {
           await context.route('**/*', route => {
             const url = route.request().url();
-            if (!Object.hasOwn(input.members, url)) {
+            if (route.request().method() !== 'GET' || !Object.hasOwn(input.members, url)) {
               errors.push('Unexpected resource ' + url);
               return route.abort();
             }
-            const mime = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html';
-            return route.fulfill({ contentType: mime + '; charset=utf-8',
-              headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'" },
-              body: Buffer.from(input.members[url], 'base64') });
+            const member = input.members[url];
+            return route.fulfill({ headers: member.headers, body: Buffer.from(member.body, 'base64') });
           });
           await page.goto(input.entry, { timeout: 10000 });
           const frame = (await cdp.send('Page.getFrameTree')).frameTree.frame;
           world = (await cdp.send('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'RNAssistantLocal' })).executionContextId;
           return evaluate('globalThis.__rnaViewportChanged=()=>{};\n' + automation);
         }
-        case 'read': return invoke('read', input.id, null);
+        case 'resize': return page.setViewportSize({ width: input.width, height: input.height });
+        case 'frame': return (await page.screenshot({ type: 'png', timeout: 5000 })).toString('base64');
+        case 'pointer':
+          if (input.wheel == null) return page.mouse.click(input.x, input.y);
+          await page.mouse.move(input.x, input.y);
+          return page.mouse.wheel(0, input.wheel);
+        case 'read': return invoke('read', input.id, input.region);
+        case 'condition': return invoke('condition', input.condition, input.region);
         case 'prepare':
           point = await invoke('prepare', input.observation, input.id, input.request);
           return true;

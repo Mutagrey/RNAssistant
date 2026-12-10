@@ -20,8 +20,11 @@ namespace RNAssistant.Core.Storage
             _json = new JsonFileStore();
         }
 
-        public static void ConfigureDemoDefaults(string baseUrl, string defaultModel)
+        private static bool _manualConfirmation;
+
+        public static void ConfigureDemoDefaults(string baseUrl, string defaultModel, bool autoConfirm = true)
         {
+            _manualConfirmation = !autoConfirm;
             if (!string.IsNullOrWhiteSpace(baseUrl))
             {
                 _baseUrl = baseUrl.TrimEnd('/');
@@ -35,9 +38,10 @@ namespace RNAssistant.Core.Storage
 
         public AppSettings Load()
         {
-            // Preserve the demo's initial opt-in, but honor explicit saved settings.
-            return Normalize(_json.Load(_paths.SettingsFile,
+            var settings = Normalize(_json.Load(_paths.SettingsFile,
                 new AppSettings { AutoConfirmToolActions = true, SmartChatTitles = false }));
+            if (_manualConfirmation) settings.AutoConfirmToolActions = false;
+            return settings;
         }
 
         public bool HasPromptMigrationEvidence(AppSettings published)

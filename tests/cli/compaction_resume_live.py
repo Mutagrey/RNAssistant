@@ -293,7 +293,8 @@ def main():
     parser.add_argument("--instruction-role", choices=("system", "developer"), default="system")
     parser.add_argument("--response-mode", choices=("json_schema", "json_object"), default="json_schema")
     parser.add_argument("--thinking", choices=("on", "off"), default="off")
-    parser.add_argument("--auto-confirm", choices=("on", "off"), default="off")
+    parser.add_argument("--auto-confirm", choices=("on", "off"), default="on",
+                        help="Default on for isolated runs. Use off to test manual confirmation.")
     parser.add_argument("--seconds", type=int, default=600, help="One total deadline, including restart")
     args = parser.parse_args()
     upstream = urlsplit(args.base_url)

@@ -30,7 +30,8 @@ namespace RNAssistant.MockDemo
             if ((args ?? new string[0]).Contains("--native-tool-recovery-test")) return await RunNativeToolRecoveryTestAsync().ConfigureAwait(false);
             if ((args ?? new string[0]).Contains("--resource-workflow-test")) return await RunResourceWorkflowTestAsync().ConfigureAwait(false);
             if (options.UnifiedAgentTest) return await RunUnifiedAgentTestAsync().ConfigureAwait(false);
-            SettingsService.ConfigureDemoDefaults(options.LiveEndpoint ?? options.BaseUrl, options.LiveModel ?? "mock-strict");
+            SettingsService.ConfigureDemoDefaults(options.LiveEndpoint ?? options.BaseUrl, options.LiveModel ?? "mock-strict",
+                options.AutoConfirm);
             if ((args ?? new string[0]).Contains("--browser-html-export-test")) return RunBrowserHtmlExportTest();
             if ((args ?? new string[0]).Contains("--artifact-transfer-test")) return RunArtifactTransferTest();
             if ((args ?? new string[0]).Contains("--chat-creation-test")) return RunChatCreationTest();
@@ -64,7 +65,8 @@ namespace RNAssistant.MockDemo
             }
 
             var webRoot = ResolveWebRoot();
-            var bridgeHost = CreateBridgeHost(options);
+            if (options.LiveWorkspace) await ChromiumReportRenderer.CheckAvailableAsync().ConfigureAwait(false);
+            var bridgeHost = CreateBridgeHost(options, webRoot);
             var server = new MockDemoServer(options, bridgeHost, webRoot);
             var stop = new CancellationTokenSource();
             Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs eventArgs)
@@ -74,11 +76,12 @@ namespace RNAssistant.MockDemo
                 server.Stop();
             };
 
-            await server.RunAsync(stop.Token).ConfigureAwait(false);
+            using (bridgeHost)
+                await server.RunAsync(stop.Token).ConfigureAwait(false);
             return 0;
         }
 
-        private static MockBridgeHost CreateBridgeHost(DemoOptions options)
+        private static MockBridgeHost CreateBridgeHost(DemoOptions options, string webRoot = null)
         {
             var paths = AppDataPaths.CreateForRoot(options.DataRoot);
             var adapter = FakeOfficeAdapter.ForHost(options.Host);
@@ -98,9 +101,12 @@ namespace RNAssistant.MockDemo
                     AgentResponseMode = AgentResponseModes.JsonObject, SystemPromptRole = "developer",
                     ReasoningRequestMode = ReasoningRequestModes.ReasoningEffort,
                     ContextWindowOverrideTokens = 32768, MaxTokens = 4096, Temperature = 0,
-                    SmartChatTitles = false, AutoConfirmToolActions = false
+                    SmartChatTitles = false, AutoConfirmToolActions = options.AutoConfirm,
+                    ChatFollowUpSuggestions = !options.LiveWorkspace,
+                    MaxCollaborationAgents = options.LiveWorkspace ? 0 : AppSettings.DefaultMaxCollaborationAgents
                 });
-                return new MockBridgeHost(new AssistantController(adapter, paths, null));
+                return new MockBridgeHost(new AssistantController(adapter, paths, null),
+                    workspaceWebRoot: options.LiveWorkspace ? webRoot : null);
             }
             var llm = new ScriptedDemoLlm(adapter.HostName);
             var controller = new AssistantController(adapter, paths, llm.CompleteAsync);
