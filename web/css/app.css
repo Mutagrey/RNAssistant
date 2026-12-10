@@ -510,330 +510,54 @@ button.icon-btn.is-busy svg {
 ) {
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
+
+  &:is(:hover, :focus-within) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  &::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    min-width: 32px;
+    min-height: 32px;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    background-clip: content-box;
+  }
+
+  &:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    background-clip: content-box;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+    background-clip: content-box;
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
 
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-):is(:hover, :focus-within) {
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar-thumb {
-  min-width: 32px;
-  min-height: 32px;
-  border: 3px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  background-clip: content-box;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
 .shell .CodeMirror:hover .CodeMirror-vscrollbar::-webkit-scrollbar-thumb,
 .shell .CodeMirror:hover .CodeMirror-hscrollbar::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
   background-clip: content-box;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
-  background-clip: content-box;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.shell :is(
-  .panel,
-  .chat-session-list,
-  .messages,
-  .chat-resource-list,
-  .context-chips,
-  .context-list,
-  .context-json-viewer,
-  .attachment-drafts,
-  .tool-list,
-  .tool-page-tabs,
-  .tool-form,
-  .library-editor-scroll,
-  .library-editor-stage,
-  .advanced-json,
-  .structured-editor,
-  .tool-run-output,
-  .vba-module-list,
-  .vba-code-pane,
-  .vba-diff,
-  .vba-meta,
-  .html-workspace-tree,
-  .html-workspace-preview,
-  .html-workspace-edit,
-  .settings-pages,
-  .model-capability-list,
-  .model-compatibility-results,
-  .log-box,
-  .trajectory-events,
-  .trajectory-detail,
-  .trajectory-json-host,
-  .trajectory-vba-diff,
-  .CodeMirror-scroll,
-  .CodeMirror-vscrollbar,
-  .CodeMirror-hscrollbar
-)::-webkit-scrollbar-corner {
-  background: transparent;
 }
 
 .resizing-pane {
