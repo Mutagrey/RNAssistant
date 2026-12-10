@@ -317,7 +317,7 @@ namespace RNAssistant.Core.Storage
                     modelEvent = new ConversationModelEvent(SessionEventKind.ModelAttemptRetained, session.LastRun.RunId,
                         session.LastRun.TurnId, attempt.Header.Activity.StepId, attempt.Body);
                 }
-                var resources = PrepareResourceSet(session);
+                var resources = PrepareResourceSet(session, creatingFork ? commit.OperationId : null);
                 var tasks = PrepareSnapshotCandidates(session);
                 ValidatePublishedArtifacts(session, messages, creatingFork);
                 if (queueControl?.Input != null)

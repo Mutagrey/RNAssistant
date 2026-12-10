@@ -29,6 +29,12 @@ namespace RNAssistant.Core.Storage
             return _authority.GetHead(Scope(session), ArtifactWorkingSet.Identity(session, artifact))?.Knowledge == HeadKnowledge.Removed;
         }
 
+        internal bool IsRemoved(ConversationMetadata session, ResourceRef reference)
+        {
+            return reference != null && !string.IsNullOrEmpty(session.DocumentAuthorityId) &&
+                _authority.GetHead(Scope(session), ArtifactWorkingSet.Identity(session, reference))?.Knowledge == HeadKnowledge.Removed;
+        }
+
         // Caller holds the document mutation lease. One exact-current publication
         // removes the logical resource across chats; immutable history stays retained.
         public ChatArtifact Remove(ChatSession session, ResourceRef reference)

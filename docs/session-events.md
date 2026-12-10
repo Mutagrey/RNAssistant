@@ -509,6 +509,13 @@ Canonical validation retains the parent's shared membership, links and selection
 existing publication validation checks exact ownership. Lost acknowledgement retry,
 source deletion, rebuild and Workspace journal/CAS restore preserve references and
 bytes. Local Tasks/checkpoints/Workspace originals are connected above.
+
+Document removal can hide a saved Plan or HTML selection after the parent chat's
+last commit. Fork creation preserves that exact reference in the membership
+manifest when the document authority confirms removal. Replay can therefore
+validate the original selection independently of later document changes. Readers
+apply removal when projecting the active selection.
+
 Office supplied-data/definition graphs now use their existing preparation/publication
 owners at the native boundary, as described above. Shared metadata/full-load costs remain P3; default production storage and Windows gates are
 unchanged. Full application-owner backup remains open.

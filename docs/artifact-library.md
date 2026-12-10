@@ -314,6 +314,10 @@ The publication survives a subsequent failed chat save; it is never retried sile
 Document/chat discovery excludes removed identities. Reloaded chat projections
 clear their selected Plan/HTML and show removed placeholders for historical message
 references. Attaching, exporting and writing through a stale selection are refused.
+Full loads, message pages, polling and saved material readers apply the same
+selection rule. If the selected card is outside the page, the reader checks its
+logical head directly. A fork retains the exact historical reference and also
+hides the removed selection, including after journal replay.
 Other chats' event streams are not rewritten. Immutable exact snapshots and CAS
 bytes stay retained for history/dependencies; historical reads require evidence of
 prior publication. This is document-library removal, not physical erasure of all

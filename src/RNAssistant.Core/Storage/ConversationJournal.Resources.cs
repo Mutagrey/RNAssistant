@@ -43,11 +43,20 @@ namespace RNAssistant.Core.Storage
             }
         }
 
+        private string VisibleSelection(ConversationMetadata metadata, ResourceRef selected, IEnumerable<ChatArtifact> artifacts)
+        {
+            if (selected == null) return null;
+            var id = ResourceUri.Parse(selected.Uri).Segments[2];
+            var loaded = artifacts.FirstOrDefault(item => item.Id == id);
+            // A bounded page may omit the selected card. Check only its logical head.
+            var removed = loaded?.RemovedFromDocument ?? ResourceStore().IsRemoved(metadata, selected);
+            return removed ? null : id;
+        }
+
         private void RestoreHtmlProjection(ChatSession session)
         {
             var metadata = ConversationMetadata.From(session);
             var owner = ResourceStore();
-            owner.ProjectRemovals(session);
             var logical = HtmlWorkspaceIdentity.LogicalId(session.ActiveHtmlArtifactId);
             if (logical != null)
                 foreach (var artifact in owner.SnapshotHistory(metadata, logical))
@@ -112,7 +121,7 @@ namespace RNAssistant.Core.Storage
             return state;
         }
 
-        private PayloadRef PrepareResourceSet(ChatSession session)
+        private PayloadRef PrepareResourceSet(ChatSession session, string forkOperation = null)
         {
             if (session.Artifacts.Any(item => item == null)) throw TextStoreScope();
             var metadata = ConversationMetadata.From(session);
@@ -128,6 +137,18 @@ namespace RNAssistant.Core.Storage
             var html = session.ActiveHtmlArtifactId == null ? null : references.SingleOrDefault(item =>
                 IsHtmlSnapshot(metadata, item) && ResourceUri.Parse(item.Uri).Segments[2] == session.ActiveHtmlArtifactId);
             if (session.ActiveHtmlArtifactId != null && html == null) throw new InvalidDataException("Active HTML membership is missing.");
+            if (forkOperation != null && session.Artifacts.Any(item => item.RemovedFromDocument))
+            {
+                // A fork copies the frozen selection exactly. Removal only hides it
+                // on read. An accepted retry can outlive the parent chat.
+                var source = Access((db, cursor) => FindChatWrite(db, forkOperation, session.Id) ??
+                    TextChat(db, session.ParentSessionId), CancellationToken.None);
+                if (source == null || source.Fact.Card.ChatId != session.Id && source.Position.Sequence != session.ParentSessionRevision)
+                    throw new ChatConcurrencyException("Fork requires the exact source revision.");
+                var retained = ReadResourceSet(source.Fact.Resources, ChatMetadata(source));
+                if (active == null && ResourceStore().IsRemoved(metadata, retained.ActivePlan)) active = retained.ActivePlan;
+                if (html == null && ResourceStore().IsRemoved(metadata, retained.ActiveHtml)) html = retained.ActiveHtml;
+            }
             var context = session.ActiveContextCheckpointId == null ? null : references.SingleOrDefault(item =>
                 IsCompactionSnapshot(metadata, item) && ResourceUri.Parse(item.Uri).Segments[2] == session.ActiveContextCheckpointId);
             if (session.ActiveContextCheckpointId != null && context == null) throw new InvalidDataException("Active context checkpoint membership is missing.");
@@ -155,7 +176,8 @@ namespace RNAssistant.Core.Storage
                 RequireArtifactProjection(artifact, retained);
                 if (artifact.Id == session.ActiveHtmlArtifactId && originals.IsRemoved(metadata, retained))
                     throw new InvalidDataException("A removed HTML workspace cannot be selected as active.");
-                if (artifact.Id == session.ActivePlanDocumentArtifactId && PlanDocumentService.IsTombstone(retained))
+                if (artifact.Id == session.ActivePlanDocumentArtifactId &&
+                    (PlanDocumentService.IsTombstone(retained) || originals.IsRemoved(metadata, retained)))
                     throw new InvalidDataException("A removed Plan cannot be selected as active.");
             }
             foreach (var checkpoint in checkpoints)

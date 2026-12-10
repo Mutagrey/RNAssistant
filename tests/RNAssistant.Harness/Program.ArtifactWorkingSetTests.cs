@@ -293,6 +293,18 @@ namespace RNAssistant.Harness
                     a.Messages.Add(new ChatMessage { Role = "assistant", Content = "Keep historical reference", ResourceRefs = new List<ResourceRef> { exact } });
                 }
                 fixture.Chats.Commit(a, new ConversationCommit(a.Messages));
+                var planOnly = NewSession(adapter);
+                planOnly.DocumentAuthorityId = a.DocumentAuthorityId;
+                var selectedPlan = ChatResourceUri.CreateArtifactRevision(a, plan);
+                fixture.Links.Change(planOnly, LinkRequest(planOnly, selectedPlan.Uri, false), fixture.SaveLinks);
+                planOnly.Messages.Add(new ChatMessage { Role = "assistant", Content = "Selected Plan",
+                    ResourceRefs = new List<ResourceRef> { selectedPlan } });
+                planOnly.Messages.Add(new ChatMessage { Role = "user", Content = "Continue" });
+                fixture.Chats.Commit(planOnly, new ConversationCommit(planOnly.Messages));
+                AssertEqual(plan.Id, fixture.Chats.ReadMessageWindow(planOnly.Id, 2, 1).ActivePlanDocumentArtifactId,
+                    "a live selection remains visible outside its message page");
+                var htmlId = b.ActiveHtmlArtifactId;
+                AssertTrue(fixture.Journal.HasActiveHtml(b.Id, htmlId), "the linked HTML workspace is initially active");
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(a.DocumentAuthorityId));
                 var authority = fixture.Resources;
                 var before = authority.Capture(scope).Generation;
@@ -343,6 +355,22 @@ namespace RNAssistant.Harness
                 AssertEqual(0, ArtifactLibraryProjectionService.Project(b).Heads.Count, "restart hides removed resources in the other chat");
                 AssertTrue(b.ActiveHtmlArtifactId == null && b.ActivePlanDocumentArtifactId == null && b.HtmlWorkspace.Files.Count == 0,
                     "restart clears removed selected Plan and HTML");
+                AssertTrue(!fixture.Journal.HasActiveHtml(b.Id, htmlId), "a removed workspace cannot pass the active HTML check");
+                var actor = fixture.Journal.ReadArtifactActor(b.Id, selectedPlan.Uri);
+                AssertTrue(actor.ActivePlanDocumentArtifactId == null && actor.ActiveHtmlArtifactId == null,
+                    "a single-resource reader clears removed selections including the off-page workspace");
+                planOnly = fixture.Chats.Load(planOnly.Id);
+                AssertTrue(planOnly.ActivePlanDocumentArtifactId == null, "a removed Plan clears even without an HTML selection");
+                var window = fixture.Journal.ReadStateWindow(planOnly.Id, planOnly.Host, planOnly.DocumentKey, 1);
+                AssertTrue(window.Session.ActivePlanDocumentArtifactId == null && window.Window.ActivePlanDocumentArtifactId == null,
+                    "polling does not select a removed Plan");
+                AssertTrue(fixture.Chats.ReadMessageWindow(planOnly.Id, 2, 1).ActivePlanDocumentArtifactId == null,
+                    "a history page without the Plan card also clears the removed selection");
+                var branch = ForkSharedJournal(paths, fixture.Journal, fixture.Resources, planOnly, 1);
+                fixture.Journal.Rebuild();
+                branch = fixture.Chats.Load(branch.Id);
+                AssertTrue(branch.ActivePlanDocumentArtifactId == null && branch.Artifacts.Single().RemovedFromDocument,
+                    "a fork preserves the removed reference without selecting it");
                 AssertEqual(subjects.Count, a.Messages.Count, "removal preserves historical messages");
                 AssertEqual(0, catalog.List(a, new ArtifactCatalogRequest { ChatId = a.Id, Scope = "all" }).Items.Count, "all scopes omit deleted artifacts");
                 AssertTrue(JournalCasService(paths, StorageProtector.None).Collect().Completed,
@@ -352,6 +380,19 @@ namespace RNAssistant.Harness
                 AssertEqual("# First", fixture.Artifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, oldPlan)).InlineText,
                     "old exact Plan bytes remain retained");
                 AssertTrue(!ChatResourcePromptIndex.Build(b, 2000).Contains("Delete plan"), "prompt does not advertise removed targets");
+
+                var child = PrepareTextFork(fixture.Chats, b, 0);
+                ChatCloneService.PrepareForkResources(b, child, ((IConversationArtifactBodyReader)fixture.Chats).LoadArtifactBody,
+                    new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
+                var commit = new ConversationCommit();
+                fixture.Chats.Commit(child, commit);
+                var revision = child.Revision;
+                AssertTrue(fixture.Chats.Delete(b.Host, b.DocumentKey, b.Id), "the parent can close after the fork");
+                fixture.Chats.Commit(child, commit);
+                AssertEqual(revision, child.Revision, "retry uses the accepted fork after parent deletion");
+                child = fixture.Chats.Load(child.Id);
+                AssertTrue(child.ActiveHtmlArtifactId == null && child.ActivePlanDocumentArtifactId == null,
+                    "a repeated fork cannot reselect a removed Plan or HTML workspace");
 
                 // A failed link save must not make a completed document removal reappear.
                 var orphan = catalog.Import(a, Encoding.UTF8.GetBytes("retained"), "save-failure.bin", "application/octet-stream", Guid.NewGuid().ToString("N"));

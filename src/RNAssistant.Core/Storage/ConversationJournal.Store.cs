@@ -255,17 +255,15 @@ namespace RNAssistant.Core.Storage
                 state.ActivePlan, state.ActiveTask, state.ActiveContext }).Where(item => item != null) : pageReferences;
             var artifacts = ReadPageArtifacts(metadata, state, references);
             var sourceIds = new HashSet<string>(entries.Select(entry => entry.Header.Id));
-            var removed = new HashSet<string>(artifacts.Where(item => item.RemovedFromDocument).Select(item => item.Id));
-            var activeHtml = state.ActiveHtml == null ? null : ResourceUri.Parse(state.ActiveHtml.Uri).Segments[2];
             var window = new ConversationMessageWindow {
                 Metadata = metadata,
                 PageMessages = entries.Select(ReadText).ToArray(), Artifacts = artifacts,
                 DetachedArtifactIds = new HashSet<string>(artifacts.Where(item => ArtifactWorkingSet.IsDetached(metadata, state?.Links, item)).Select(item => item.Id)),
                 ApplicableTombstoneIds = new HashSet<string>(artifacts.Where(item => PlanDocumentService.IsApplicableTombstone(metadata,
                     sourceIds, item)).Select(item => item.Id)),
-                ActiveHtmlArtifactId = removed.Contains(activeHtml) ? null : activeHtml,
+                ActiveHtmlArtifactId = VisibleSelection(metadata, state.ActiveHtml, artifacts),
                 ActiveTaskListArtifactId = state.ActiveTask == null ? null : ResourceUri.Parse(state.ActiveTask.Uri).Segments[2],
-                ActivePlanDocumentArtifactId = state.ActivePlan == null ? null : ResourceUri.Parse(state.ActivePlan.Uri).Segments[2],
+                ActivePlanDocumentArtifactId = VisibleSelection(metadata, state.ActivePlan, artifacts),
                 StartIndex = Math.Max(0, beforeIndex - pageSize), TotalCount = receipt.Fact.MessageCount };
             return Tuple.Create(window, state);
         }
@@ -301,9 +299,10 @@ namespace RNAssistant.Core.Storage
                 for (var before = Math.Min(100, receipt.Fact.MessageCount); before > 0; before = Math.Min(before + 100, receipt.Fact.MessageCount))
                 {
                     var start = session.Messages.Count;
-                    var page = ReadChatWindow(id, host, key, before, before - start);
-                    if (page?.Metadata.Revision != receipt.Position.Sequence) throw new ChatConcurrencyException("Chat changed during explicit full load.");
-                    session.Messages.AddRange(page.PageMessages);
+                    // Full loads resolve membership and active selections once below.
+                    var page = SelectChatWindow(id, host, key, before, before - start);
+                    if (page?.Item1.Position.Sequence != receipt.Position.Sequence) throw new ChatConcurrencyException("Chat changed during explicit full load.");
+                    session.Messages.AddRange(page.Item2.Select(ReadText));
                     if (before == receipt.Fact.MessageCount) break;
                 }
                 if (receipt.Fact.Fork != null) ToolProtocolMessages.ExcludeUnmatchedToolCalls(session.Messages);
@@ -312,9 +311,9 @@ namespace RNAssistant.Core.Storage
                 var resourceSet = ReadResourceSet(receipt.Fact.Resources, metadata);
                 session.Artifacts = ReadArtifacts(metadata, resourceSet.References).ToList();
                 session.ArtifactLinks = resourceSet.Links.ToList();
-                session.ActivePlanDocumentArtifactId = resourceSet.ActivePlan == null ? null : ResourceUri.Parse(resourceSet.ActivePlan.Uri).Segments[2];
+                session.ActivePlanDocumentArtifactId = VisibleSelection(metadata, resourceSet.ActivePlan, session.Artifacts);
                 session.ActiveTaskListArtifactId = resourceSet.ActiveTask == null ? null : ResourceUri.Parse(resourceSet.ActiveTask.Uri).Segments[2];
-                session.ActiveHtmlArtifactId = resourceSet.ActiveHtml == null ? null : ResourceUri.Parse(resourceSet.ActiveHtml.Uri).Segments[2];
+                session.ActiveHtmlArtifactId = VisibleSelection(metadata, resourceSet.ActiveHtml, session.Artifacts);
                 session.ActiveContextCheckpointId = resourceSet.ActiveContext == null ? null : ResourceUri.Parse(resourceSet.ActiveContext.Uri).Segments[2];
                 RestoreCheckpointProjection(session);
                 if (session.ActiveHtmlArtifactId != null) RestoreHtmlProjection(session);
@@ -342,11 +341,12 @@ namespace RNAssistant.Core.Storage
                 var resources = ReadResourceSet(receipt.Fact.Resources, address);
                 membership = resources.References;
                 var selected = resourceUri == null ? resources.References : resources.References.Where(item => item.Uri == resourceUri);
+                var artifacts = hydrate ? ReadArtifacts(address, selected).ToList() : new List<ChatArtifact>();
                 return new ChatSession { Id = id, Revision = address.Revision, Host = address.Host, DocumentKey = address.DocumentKey,
                     WorkspaceId = address.WorkspaceId, DocumentAuthorityId = address.DocumentAuthorityId, Title = card.Title,
-                    DocumentTitle = card.DocumentTitle, DocumentPath = card.DocumentPath, Artifacts = hydrate ? ReadArtifacts(address, selected).ToList() : new List<ChatArtifact>(),
-                    ArtifactLinks = resources.Links.ToList(), ActiveHtmlArtifactId = resources.ActiveHtml == null ? null : ResourceUri.Parse(resources.ActiveHtml.Uri).Segments[2],
-                    ActivePlanDocumentArtifactId = resources.ActivePlan == null ? null : ResourceUri.Parse(resources.ActivePlan.Uri).Segments[2] };
+                    DocumentTitle = card.DocumentTitle, DocumentPath = card.DocumentPath, Artifacts = artifacts,
+                    ArtifactLinks = resources.Links.ToList(), ActiveHtmlArtifactId = VisibleSelection(address, resources.ActiveHtml, artifacts),
+                    ActivePlanDocumentArtifactId = VisibleSelection(address, resources.ActivePlan, artifacts) };
             }
         }
 
@@ -354,8 +354,9 @@ namespace RNAssistant.Core.Storage
         {
             var receipt = ReadChat(id);
             if (receipt == null) return false;
-            var html = ReadResourceSet(receipt.Fact.Resources, ChatMetadata(receipt)).ActiveHtml;
-            return html != null && ResourceUri.Parse(html.Uri).Segments[2] == artifactId;
+            var metadata = ChatMetadata(receipt);
+            var html = ReadResourceSet(receipt.Fact.Resources, metadata).ActiveHtml;
+            return html != null && ResourceUri.Parse(html.Uri).Segments[2] == artifactId && !ResourceStore().IsRemoved(metadata, html);
         }
 
         private ChatSession CreateSessionShell(ConversationChatReceipt receipt)
