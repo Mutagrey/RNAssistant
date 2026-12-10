@@ -168,6 +168,9 @@ def run_completion_case(root, ending):
             "--auto-confirm", "on", "--max-iterations", "4", "--max-tool-steps", "2",
             *([] if ending == "plain" else ["--expect-files", "required.txt", "--min-writes", "1"]), code=expected[0])
         assert result["reason"] == expected[1] and not scenario.errors and not scenario.responses, result
+        saved = scenario.json("inspect", "--session", result["SessionId"])["acceptance"]
+        assert saved["State"].lower() == result["acceptance"], saved
+        assert saved["VerifiedFileChanges"] == result["verifiedFileChanges"], saved
         if ending == "repair":
             assert result["acceptance"] == "passed" and result["IterationsUsed"] == 3 and result["ToolStepsUsed"] == 1, result
             request, repaired = scenario.requests[1:3]

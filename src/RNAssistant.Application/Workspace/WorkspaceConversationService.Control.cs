@@ -97,7 +97,6 @@ namespace RNAssistant.Runtime
                     if (!queuedWait) _conversationInbox.Resume(session);
                     var result = await ConversationRunCoordinator.ContinueAsync(continuation,
                         ports, ports.Tools, ports, control.Token, input, () => _titleLifetime.IsCancellationRequested, _executionAdmission).ConfigureAwait(false);
-                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return BuildRunResult(workspace, session, result.Summary, acceptance);
                 }

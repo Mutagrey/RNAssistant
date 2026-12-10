@@ -2900,6 +2900,10 @@ conflicts with `--jsonl`. Redirected input and JSONL never wait for answers: the
 existing `needs_input`/approval status and exit 3 remain. Machine progress/results
 retain their existing fields and add the typed `activity`/`presentation` metadata.
 
+Workspace assesses requested acceptance criteria when the kernel publishes a
+non-running summary. The same run checkpoint stores the assessment and its counters.
+After a restart, `inspect` reports that assessment from the journal.
+
 `WorkspaceRunPresentation`, also returned by `ReadState`, is rebuilt from accepted
 call/result facts for the latest run and its typed-question lineage. It contains
 the latest 32 file operations with explicit incompleteness and bounded path excerpts

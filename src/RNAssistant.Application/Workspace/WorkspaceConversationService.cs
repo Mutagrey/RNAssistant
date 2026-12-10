@@ -693,7 +693,6 @@ namespace RNAssistant.Runtime
                         new AgentRunRequest(runId, runId, ConversationInputMessage.ModelText(userMessage),
                             new AgentRunLimits(Math.Max(1, settings.MaxAgentIterations), Math.Max(1, settings.MaxAgentToolSteps), settings.MaxConsecutiveReflections)),
                         ports, ports.Tools, ports, control.Token, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return BuildRunResult(workspace, session, result.Summary, acceptedContract, receipt);
                 }
@@ -768,7 +767,6 @@ namespace RNAssistant.Runtime
                     var result = await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId,
                         pendingId, continuation, ports, ports.Tools, ports, control.Token,
                         rejectPending: !approve, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return BuildRunResult(workspace, session, result.Summary, acceptance);
                 }
@@ -1278,14 +1276,6 @@ namespace RNAssistant.Runtime
                 return AgentModelResult.Accepted(proposal, result.SourceModelAttemptId, result.Completion?.AttemptSnapshot);
             }
 
-            internal void CommitAcceptance(RunSummary summary)
-            {
-                if (_acceptance?.Requested != true) return;
-                _evaluator.Assess(summary, _acceptance);
-                _session.LastRun.WorkspaceAcceptance = _acceptance;
-                _conversations.Commit(_session, new ConversationCommit());
-            }
-
             private CallableToolSet NewCallableSet(IReadOnlyList<ToolPackExtensionEventData> restored)
             {
                 return CallableToolSet.Create(_mode.Mode, "Workspace", _session.LastRun.RunId, _catalog,
@@ -1629,6 +1619,13 @@ namespace RNAssistant.Runtime
                             ResponseStatus = fact.Summary.Reason == "provider_refused"
                                 ? AgentResponseStatuses.Refused : null
                         });
+                }
+                // Metadata commits preserve the canonical run. Persist acceptance with its checkpoint.
+                if (fact.Kind == AgentRunEventKind.SummaryChanged && fact.Summary.Lifecycle != RunLifecycle.Running &&
+                    _acceptance?.Requested == true)
+                {
+                    _evaluator.Assess(fact.Summary, _acceptance);
+                    _session.LastRun.WorkspaceAcceptance = _acceptance;
                 }
                 var runView = RunViewStateProjector.StampCurrentRun(_session, includeProtocolResponses: true);
                 var projected = _session.Messages.LastOrDefault(message => runView != null &&
