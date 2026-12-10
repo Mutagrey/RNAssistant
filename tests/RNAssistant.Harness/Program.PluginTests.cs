@@ -541,7 +541,7 @@ namespace RNAssistant.Harness
                     var owner = new BrowserOwnerScope { Kind = BrowserOwnerKind.Workspace, ScopeId = plugin.SourceWorkspaceId, ChatId = sessionId };
                     string locator;
                     if (genericHtml) {
-                        var html = WorkspaceHtmlVersionsFixture(paths);
+                        var html = service.HtmlProjects;
                         var definition = html.GetDefinition(new HtmlProjectDefinitionRequest { OwnerScope = owner, WorkspaceId = owner.ScopeId });
                         html.SetDefinition(new HtmlProjectDefinitionRequest { OwnerScope = owner, WorkspaceId = owner.ScopeId,
                             ExpectedFingerprint = definition.Fingerprint,
@@ -553,7 +553,7 @@ namespace RNAssistant.Harness
                     var capture = content.Annotation(content.EntryPath);
                     var acceptedSource = capture.Source;
                     if (genericHtml) {
-                        var html = WorkspaceHtmlVersionsFixture(paths);
+                        var html = service.HtmlProjects;
                         var state = html.State(new BrowserVersionRequest { Target = content.Target });
                         var saved = html.Command(new BrowserVersionCommand { Target = content.Target, Action = BrowserVersionAction.Save,
                             ExpectedContentRevision = state.ContentRevision, ExpectedDefinitionRevision = state.DefinitionRevision,
@@ -634,7 +634,7 @@ namespace RNAssistant.Harness
                                     Message = "Inspect this button", Mode = ChatModes.Agent,
                                     ResourceDraftIds = new System.Collections.Generic.List<string> { draft.Id } }
                             }, settings, () => "test-key", CancellationToken.None).GetAwaiter().GetResult();
-                            var session = new ChatStore(paths).Load(sessionId);
+                            var session = service.Conversations.ConversationStore.Load(sessionId);
                             var user = session.Messages.Single(item => item.Role == "user");
                             var historyView = service.ProjectChat(new ProjectChatRequest {
                                 WorkspaceId = plugin.SourceWorkspaceId, SessionId = sessionId });

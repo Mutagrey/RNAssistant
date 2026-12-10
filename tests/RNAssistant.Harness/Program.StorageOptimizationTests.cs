@@ -65,7 +65,7 @@ namespace RNAssistant.Harness
                                             new JObject { ["target"] = "source.txt", ["startChar"] = 0, ["charCount"] = 128 } });
                                 else if (number == 3) response = LoadToolSchemaResponse("core.write");
                                 else if (number == 4 || number == 7)
-                                    response = ScriptedVerifiedFinish(new ChatStore(paths).Load(chat.Id), "Report the result.", "Done.",
+                                    response = ScriptedVerifiedFinish(service.ConversationStore.Load(chat.Id), "Report the result.", "Done.",
                                         "Exact read/result recorded.", number == 4 ? new[] { "core.read", "core.read" } : new[] { "core.write" });
                                 else if (number == 5)
                                 {
@@ -119,6 +119,12 @@ namespace RNAssistant.Harness
                 }
                 WithTempExecutor((executor, adapter) => {
                     var office = NewSession(adapter);
+                    var workspaceBodies = new ChatBlobStore(paths);
+                    foreach (var reference in new[] { retainedCall.AcceptedCallPayload, retainedCall.ArgumentPayload })
+                    {
+                        var copied = executor.Payloads.StoreBytes(workspaceBodies.ReadBytes(reference.ToBlobReference()), reference.ContentType);
+                        AssertEqual(reference.Sha256, copied.Sha256, "Office fixture receives the exact accepted call bodies");
+                    }
                     office.Messages.Add(RNAssistant.Core.Llm.HistoricalContextProjector.Project(retainedCall));
                     office.LastRun = new ChatRunRecord { RunId = retained.RunId, TurnId = "office-initial" };
                     var metadata = retained.ResultBody;
