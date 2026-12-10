@@ -85,6 +85,7 @@ namespace RNAssistant.Office.Runtime
             var chatCatalog = new RNAssistant.Application.Conversations.ConversationCatalogAccess(
                 agentCommunication, session, settings.MaxCollaborationAgents);
             var searchObservation = new RNAssistant.Core.Services.ResourceSearchObservation();
+            CapabilityToolHandler discovery = null;
             _ownedToolIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var registration in snapshot.Registrations.Where(OwnsRegistration))
             {
@@ -294,16 +295,15 @@ namespace RNAssistant.Office.Runtime
                         registration.Descriptor.Id, session,
                         htmlWorkspaceTools);
                 }
-                else if (CapabilityToolCatalog.Owns(
-                    registration.Descriptor.Id))
+                else if (CapabilityToolCatalog.Owns(registration.Descriptor.Id))
                 {
                     if (capabilityTools == null)
                         throw new InvalidOperationException(
                             "Capability handler dependencies are unavailable.");
                     binding = CapabilityToolCatalog.BindingFor(registration.Descriptor.Id);
-                    handler = new CapabilityToolHandler(
-                        registration.Descriptor.Id, capabilityTools,
-                        discoveryCatalog, skillCatalog, manualRun);
+                    if (discovery == null)
+                        discovery = new CapabilityToolHandler(capabilityTools, discoveryCatalog, () => skillCatalog, manualRun);
+                    handler = discovery;
                 }
                 else if (ToolAuthoringCatalog.Owns(
                     registration.Descriptor.Id))

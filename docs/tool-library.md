@@ -331,8 +331,10 @@ Unknown требует `verify_effect`, без автоматического п
 
 ### Shared discovery and admission — 2026-10-26
 
-Core `CapabilityCatalogService`/`CapabilityToolCatalog` now own descriptor construction,
-metadata search and exact schema reads for both consumers. `CallableToolSet` owns
+Office and Workspace use the Core `CapabilityToolHandler` for metadata search and
+exact schema reads. Office supplies the run's skill list. Manual discovery can read
+the published catalog when that list is absent. Workspace supplies the current skill
+snapshot at each call. `CallableToolSet` owns
 staging, candidate membership and replay checks; `ToolPackAdmissionJournal` persists
 accepted/rejected extensions in the existing chat event stream. Office retains its
 profile factory; skill source inspection uses the common `core.read` ResourceGateway route. No second registry/journal,

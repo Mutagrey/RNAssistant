@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using RNAssistant.Application.Contracts;
 using RNAssistant.Application.Conversations;
 using RNAssistant.Core.Llm;
@@ -12,7 +8,6 @@ using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
-using RNAssistant.Core.Tools.Contracts;
 using RNAssistant.Runtime.Contracts;
 
 namespace RNAssistant.Runtime
@@ -106,7 +101,8 @@ namespace RNAssistant.Runtime
             AddContributions(extraTools);
             AddContributions(_browser?.Tools);
             AddContributions(_office?.Tools, preferExisting: true);
-            var discovery = new WorkspaceCapabilityHandler(catalog, _entries, skills);
+            var discovery = new CapabilityToolHandler(new CapabilityCatalogService(catalog), _entries,
+                () => skills().Skills, manualRun: false);
             foreach (var entry in CapabilityToolCatalog.GetTools()) Add(entry, discovery);
             return new ToolPackSnapshot("workspace", _mode.Mode, "Workspace", _entries.Select(entry => Registry.Find(entry.Id)));
         }
@@ -141,38 +137,6 @@ namespace RNAssistant.Runtime
             {
                 if (preferExisting && Registry.Find(tool.Entry.Id) != null) continue;
                 Add(tool.Entry, tool.Handler);
-            }
-        }
-
-        private sealed class WorkspaceCapabilityHandler : IReadOnlyToolHandler
-        {
-            private readonly CapabilityCatalogService _service;
-            private readonly IReadOnlyList<ToolCatalogEntry> _catalog;
-            private readonly Func<SkillCatalogSnapshot> _skills;
-
-            internal WorkspaceCapabilityHandler(SkillCatalogService catalog, IReadOnlyList<ToolCatalogEntry> entries,
-                Func<SkillCatalogSnapshot> skills)
-            {
-                _service = new CapabilityCatalogService(catalog);
-                _catalog = entries;
-                _skills = skills;
-            }
-
-            public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
-            {
-                token.ThrowIfCancellationRequested();
-                var outcome = _service.Execute(context.Execution.Call.Name, context.Arguments, _catalog, _skills().Skills, false);
-                var data = string.IsNullOrWhiteSpace(outcome.DataJson) ? new JObject() : JObject.Parse(outcome.DataJson);
-                ToolResult result;
-                if (outcome.Status == CapabilityOutcomeStatus.Ok)
-                    result = ToolResult.Ok(outcome.Message, data.ToString(Formatting.None));
-                else
-                {
-                    data["code"] = outcome.ErrorCode;
-                    data["retryable"] = outcome.Retryable;
-                    result = ToolResult.Error(outcome.Message, data.ToString(Formatting.None));
-                }
-                return Task.FromResult(new ToolHandlerResult(result, ToolEffectEvidence.None, recovery: outcome.Recovery));
             }
         }
     }

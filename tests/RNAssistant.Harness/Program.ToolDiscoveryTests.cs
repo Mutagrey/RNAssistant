@@ -630,10 +630,22 @@ namespace RNAssistant.Harness
                     "rejected skill id never returns instruction bytes");
                 var discovery = new CapabilityCatalogService(new SkillCatalogService(adapter.HostName,
                     () => new SkillCatalogSnapshot(skills)));
-                var routed = discovery.Execute(CapabilityToolCatalog.ReadToolId,
-                    new Dictionary<string, object> { ["id"] = skill.Id }, catalog, skills, false);
-                AssertEqual("skill_requires_load", routed.ErrorCode, "unbound/manual discovery explicitly routes to selection");
-                AssertContains(routed.Message, "core.skills.load", "one operation selects the complete skill");
+                IReadOnlyList<SkillDefinition> visible = null;
+                var handler = new CapabilityToolHandler(discovery, catalog, () => visible, manualRun: false);
+                var arguments = new Dictionary<string, object> { ["id"] = skill.Id };
+                var call = new ToolCall("read_skill", CapabilityToolCatalog.ReadToolId, Newtonsoft.Json.JsonConvert.SerializeObject(arguments));
+                var context = new ToolHandlerContext(new ToolExecutionContext(call, nativeRuntime.Describe(call),
+                    "run", "turn", "step", DateTime.UtcNow, false, 1), arguments);
+                var missing = handler.ExecuteAsync(context, CancellationToken.None).GetAwaiter().GetResult();
+                AssertEqual("capability_not_found", (string)JObject.Parse(missing.Result.DataJson)["code"],
+                    "agent discovery uses only the supplied skills");
+                visible = skills;
+                var routed = handler.ExecuteAsync(context, CancellationToken.None).GetAwaiter().GetResult();
+                var error = JObject.Parse(routed.Result.DataJson);
+                AssertEqual("skill_requires_load", (string)error["code"], "discovery sees the current skill selection");
+                AssertTrue((bool)error["retryable"], "the model can select the skill");
+                AssertEqual(ToolRetryPolicy.Replan, routed.Recovery.RetryPolicy, "discovery preserves typed recovery");
+                AssertContains(routed.Result.Message, "core.skills.load", "one operation selects the complete skill");
 
                 var collisionDetected = false;
                 try
