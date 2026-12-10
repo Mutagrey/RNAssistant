@@ -3750,7 +3750,9 @@ records the historical MockDemo compile.
 `excel read:` covers exact native registration, Agent/manual routing, bound-session
 owner-STA dispatch, every inspect selector, values/formulas/profile, explicit empty
 cells, host-before-materialization range bounds, domain snapshot validation,
-closed/switched target refusals and the shared HTML bind/refresh route. The fake host
+closed/switched target refusals and HTML range bindings. Opening the saved
+`head` binding after a cell edit must return the new value through the data
+plane with one additional read on the document owner thread. The fake host
 implements the direct typed backend; a public read reaching generic host dispatch
 fails, so dual execution is observable. These tests do not compile or execute real
 Excel Interop. Protected sheets, large live workbooks, actual COM errors and

@@ -76,8 +76,8 @@ namespace RNAssistant.Harness
                     "format clearing remains allowed on table headers");
                 var remove = DeletionCall("table", "columns", 7, 1, "filesTB");
                 var policy = runtime.Describe(remove);
-                AssertTrue(policy.RequiresConfirmation && policy.MayHaveSideEffects && !policy.IndependentLocalRead,
-                    "structural deletion keeps confirmation and mutation policy");
+                AssertTrue(!policy.RequiresConfirmation && policy.MayHaveSideEffects && !policy.IndependentLocalRead,
+                    "auto-confirmed deletion still has mutation effects");
                 var result = ExecuteDeletion(runtime, remove);
                 AssertEqual(ToolExecutionOutcome.Ok, result.Outcome, "extra table column is deleted: " + result.Message);
                 AssertEqual(ToolEffectEvidence.VerifiedChange, result.Evidence.Effect, "read-back confirms table shrink");
@@ -154,6 +154,7 @@ namespace RNAssistant.Harness
                 SeedDeletionTable(adapter);
                 var runtime = DeletionRuntime(executor, adapter, false, (context, preparation) => "delete-pending");
                 var call = DeletionCall(scope, "columns", 7, 1, scope == "table" ? "filesTB" : null);
+                AssertTrue(runtime.Describe(call).RequiresConfirmation, "manual deletion advertises the approval gate");
                 var pending = ExecuteDeletion(runtime, call);
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Outcome, "deletion waits for approval");
                 AssertTrue(!string.IsNullOrWhiteSpace(pending.PreparedStateJson), "approval pins original target state");

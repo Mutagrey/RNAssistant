@@ -216,7 +216,11 @@ namespace RNAssistant.Harness
                     "invalid search asks the model to correct its call");
                 var oversized = ExecuteHtmlNative(runtime, ExcelFindReplaceToolIds.FindCells, new JObject { ["query"] = "x", ["mode"] = "regex", ["sheet"] = "Data", ["address"] = "A1:Z10000" });
                 AssertEqual(ToolExecutionOutcome.Error, oversized.Outcome, "oversized range rejected");
-                AssertContains(oversized.Result.Message, "Do not retry it unchanged", "oversized search returns a bounded recovery route");
+                var failure = JObject.Parse(oversized.Result.DataJson);
+                AssertEqual("RESOURCE_SNAPSHOT_TOO_LARGE", (string)failure["code"], "search reports the capture limit");
+                AssertEqual(false, (bool)failure["retryable"], "the same oversized search cannot be retried");
+                AssertEqual(ToolRetryPolicy.Replan, oversized.Recovery.RetryPolicy, "search requires a narrower request");
+                AssertContains(oversized.Result.Message, "scope=range", "search guidance offers explicit slices");
                 AssertContains(oversized.Result.Message, "core.read",
                     "known cells use a direct range read after an oversized search");
                 AssertEqual(0, adapter.ExcelSearchCellCaptureCount, "cell-count bound precedes materialization");

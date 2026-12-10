@@ -924,26 +924,8 @@ namespace RNAssistant.Harness
 
         private static void ExcelReadHtmlUsesSharedRoute()
         {
-            WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
-            {
-                var session = NewSession(adapter);
-                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
-                var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId,
-                    "name", "sales",
-                    "target", "Excel range: Data!A1:B4", "view", "text", "policy", "head");
-                var bound = executor.ExecuteManual(bind, tools, new AppSettings(), false, false, session);
-                AssertTrue(bound.Success, "HTML bind succeeds through the typed read route");
-                AssertEqual(1, adapter.ExcelBackendCalls.Count(operation =>
-                    operation == FakeOfficeAdapter.ExcelRangeReadOperation),
-                    "HTML bind captures through the same Gateway provider");
-
-                var refresh = executor.ExecuteManual(Command(HtmlWorkspaceToolCatalog.RefreshDataToolId, "name", "sales"),
-                    tools, new AppSettings(), false, false, session);
-                AssertTrue(refresh.Success, "HTML refresh succeeds through the same adapter");
-                AssertEqual(2, adapter.ExcelBackendCalls.Count(operation =>
-                    operation == FakeOfficeAdapter.ExcelRangeReadOperation),
-                    "bind and refresh share one backend route");
-            });
+            WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
+                CheckExcelHtmlBinding(executor, NewSession(adapter), adapter));
 
             WithTempPaths(paths =>
             {
@@ -976,26 +958,38 @@ namespace RNAssistant.Harness
                         DocumentKey = "bound-html-excel",
                         DocumentTitle = "Bound HTML.xlsx"
                     };
-                    var tools = OfficeToolCatalog.ForHost(host.HostName)
-                        .Concat(executor.GetControllerTools()).ToList();
-                    var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId,
-                        "name", "sales",
-                        "target", "Excel range: Data!A1:B4", "view", "text", "policy", "head");
-
-                    var bound = executor.ExecuteManual(
-                        bind, tools, new AppSettings(), false, false, session);
-                    AssertTrue(bound.Success,
-                        "bound HTML bind succeeds through owner STA dispatch");
-                    var refreshed = executor.ExecuteManual(
-                        Command(HtmlWorkspaceToolCatalog.RefreshDataToolId,
-                            "name", "sales"),
-                        tools, new AppSettings(), false, false, session);
-                    AssertTrue(refreshed.Success,
-                        "bound HTML refresh succeeds through owner STA dispatch");
+                    CheckExcelHtmlBinding(executor, session, inner);
                     AssertEqual(2, ownerStaReads,
                         "bind and refresh each dispatch once to owner STA");
                 }
             });
+        }
+
+        private static void CheckExcelHtmlBinding(OfficeToolExecutor executor, ChatSession session, FakeOfficeAdapter adapter)
+        {
+            var workspace = CreateHtmlToolWorkspace(executor, session);
+            var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId,
+                "workspace", workspace, "name", "sales",
+                "target", "Excel range: Data!A1:B4", "view", "table", "policy", "head");
+            var bound = executor.ExecuteManual(bind, executor.GetControllerTools().ToList(), new AppSettings(), false, false, session);
+            AssertTrue(bound.Success, "HTML binds the Excel range: " + bound.Message);
+            AssertEqual(1, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelRangeReadOperation),
+                "binding captures the range once");
+
+            HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
+            var binding = session.HtmlWorkspace.DataSources.Single(item => item.Name == "sales").Binding;
+            AssertEqual("head", binding.Policy, "the saved binding follows the live range");
+            adapter.SetExcelCellForTest("Data", "B2", 987);
+            using (var data = new ResourceDataPlaneService(executor.ResourceGateway))
+            {
+                var opened = data.Open(session, session.ActiveHtmlArtifactId, binding.Resource, binding.View, binding.ViewPath);
+                var bytes = data.Read(opened.LeaseId, 0, 4, CancellationToken.None);
+                var batch = JObject.Parse(System.Text.Encoding.UTF8.GetString(bytes));
+                AssertEqual("987", (string)batch["rows"][1]["c2"], "opening the saved binding reads the changed B2");
+                data.Close(session.Id, session.ActiveHtmlArtifactId, opened.LeaseId);
+            }
+            AssertEqual(2, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelRangeReadOperation),
+                "opening the binding captures the new head once");
         }
 
         private static List<List<object>> Matrix(int rows, int columns)
