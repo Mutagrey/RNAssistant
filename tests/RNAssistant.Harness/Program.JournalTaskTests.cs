@@ -143,6 +143,16 @@ namespace RNAssistant.Harness
                 var consumer = new WorkspaceTaskListObserver(paths, store, blobs, chat, resources, resources);
                 var context = new ToolExecutionContext(new ToolCall("task-call", TaskListToolCatalog.SetToolId, "{}"),
                     new ToolPolicySnapshot(TaskListToolCatalog.SetToolId, "fixture", true), "run", "turn", "step", DateTime.UtcNow, true, 1);
+                var prepared = consumer.Prepare(context, new Dictionary<string, object>());
+                consumer.ReleaseUnresolved(prepared);
+                chat = store.Load(chat.Id);
+                consumer = new WorkspaceTaskListObserver(paths, store, blobs, chat, resources, resources);
+                consumer.ReconcileInterrupted();
+                AssertEqual(MutationAttemptState.AbandonedBeforeDispatch,
+                    resources.Attempt(TaskListPublication.Scope(chat), prepared).Fact.Attempt.State,
+                    "restart abandons an undispatched task change");
+                AssertTrue(consumer.Inspect() == null, "recovery did not create a task list");
+
                 var attempt = consumer.Prepare(context, new Dictionary<string, object>());
                 consumer.MarkDispatchMayHaveOccurred(attempt);
                 var created = NewJournalTask(chat).Artifact;

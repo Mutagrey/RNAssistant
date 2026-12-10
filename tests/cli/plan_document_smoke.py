@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from conversation_journal import resource_attempts
 from read_acceptance_context_smoke import CLI, REPO, DONE, call
 from conversation_transport import message_body, tool_receipts, runtime_metadata, conversation_content, reply_to_title
 
@@ -101,13 +102,7 @@ def run_case(root):
         return cli("inspect", "--session", session)["plan"]
 
     def publications():
-        records = []
-        for path in sorted((state / "storage-v2/resource-authority/resource-stream").glob("*.jsonl")):
-            for line in path.read_text().splitlines():
-                row = json.loads(line)
-                if row["Kind"] == "resource.authority" and row["Data"].get("Attempt"):
-                    records.append(row["Data"])
-        return records
+        return [data for kind, data in resource_attempts(root) if kind == "resource.authority"]
 
     try:
         assert {SAVE, PATCH} <= set(cli("env", "--mode", "plan")["capabilities"])

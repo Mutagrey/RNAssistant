@@ -2987,15 +2987,13 @@ feedback during format repair, exhaustion, and unchanged `blocked`/`needs_input`
 or no-criteria behavior. The browser runtime
 smoke confirms that verification/read-back do not add file reads; the omitted-read
 smoke confirms that this metadata does not grant overwrite authority.
-`python3 -B tests/cli/task_list_smoke.py` still assumes native tool results and
-the former journal layout. Its pending v8 port is tracked in the
-[risk register](../../docs/stabilization/RISK_REGISTER.md). Its intended coverage
-includes shared Task Lists in Plan and Agent, save/reorder/progress/notes/block/close,
-invalid index atomicity, process restart and pinned current context, journal/publication
-read-back, crash before dispatch and after publication, unknown effect denial,
-retry after a verified change of the refused list's exact logical state,
-identity-free model results and no credit toward file-write acceptance. It uses
-scripted HTTP, not real-model qualification.
+`python3 -B tests/cli/task_list_smoke.py` exercises Task Lists in Plan and Agent
+through scripted v8 HTTP. It checks schema admission, reorder and progress notes,
+invalid indexes, blocked and closed lists, retry after a state change, chat isolation,
+file-write counts and restart without replay. Each published revision must resolve
+its attempt in the same resource journal record. The Harness filter
+`journal task list: unknown recovery` covers interruption before dispatch and
+lost acknowledgement after saving, including refusal to overwrite uncertain state.
 `python3 -B tests/cli/plan_document_smoke.py` verifies shared Markdown Plans with
 workspace authority, sequential edits, pre-dispatch rejection of multi-target
 patches, whitespace, versions, cross-chat discovery, stale-write rejection,
