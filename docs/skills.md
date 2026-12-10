@@ -173,13 +173,14 @@ Built-in Office and Workspace manifests use the catalog contract versions for
 search and mutation tools. Workspace files also selects compatible copy and move
 tools when available. The web and plugin packages include shared file-edit guidance
 directly. Prompt schema 75 updates exact shipped templates from 74 and preserves
-custom templates. The normal migration archive records the previous text.
+custom templates. Version 76 updates the shipped tool guidance for short direct
+signatures and preserves customized prompts. The normal migration archive records the previous text.
 
 The model calls `core.skills.load` with `{ "id": "report-check" }`; optional
 `action:"remove"` clears that selection for the next request. Independent selections can share an ordered
 batch with other calls already admitted for that request when their policies allow it.
 Success updates `ChatRunRecord.SelectedSkills` for the next request. On the next step `SkillTaskService.Compile` combines direct core,
-existing direct admissions and selected dependencies. The compiler injects complete
+existing direct admissions, request-local short offers and selected dependencies. The compiler injects complete
 `SELECTED_SKILL` instructions alongside exactly those schemas. Words in Markdown,
 a source read, attached files and historical results cannot select a skill.
 

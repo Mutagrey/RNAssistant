@@ -30,7 +30,7 @@ namespace RNAssistant.Office.Tools
         {
             if (string.IsNullOrWhiteSpace(session.WorkspaceId)) return null;
             return "A query can miss an existing source. For an unregistered local HTML page in an ordinary Workspace, " +
-                "if registration is allowed, load html.project.register via core.tools.read and register the existing entryPath and members. " +
+                "if registration is allowed, use html.project.register with the existing entryPath and members. " +
                 "Then run core.find with type=browser and pass the exact returned target to browser.open.";
         }
 

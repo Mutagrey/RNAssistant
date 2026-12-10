@@ -34,16 +34,15 @@ def run(root, case):
         elif case == "interactive":
             page = "Browser page: workspace"
             click = call("browser.click", target=page, name="Плюс", expect={"kind": "text", "value": "1"})
+            invalid_wait = call("browser.click", target=page, name="Плюс",
+                                expect={"kind": "text", "value": "1", "timeoutMs": 5000})
             edit = call("core.patch", targets=[{"target": "app.js", "edits": [{"old": "count += increment", "new": "count += 1"}]}])
             model.responses.extend([dict(load, before_change="index.html"), read,
-                                    call("core.tools.read", id="html.project.register"),
                                     call("html.project.register", entryPath="index.html", members=sorted(files)),
                                     call("core.find", type="browser", query="index.html"),
-                                    call("core.tools.read", id="browser.open"),
                                     call("browser.open", target="Browser source: workspace · working · index.html"),
-                                    call("core.tools.read", id="browser.click"), click, edit, click,
-                                    call("core.tools.read", id="browser.reload"), call("browser.reload", target=page), click,
-                                    call("core.tools.read", id="browser.close"), call("browser.close", target=page), DONE])
+                                    click, edit, click, call("browser.reload", target=page), invalid_wait, click,
+                                    call("browser.close", target=page), DONE])
         else:
             partial = dict(DONE, assessment="partially_satisfied", message="The original page check was missed.")
             model.responses.extend([load, read, edit, dict(verify, before_change="index.html"), DONE, partial, partial])
@@ -83,7 +82,14 @@ def run(root, case):
                 assert original(requests[5])["state"] == "observed" and check["result"] == "page_error"
                 assert end["VerifiedWebSnapshot"] and end["PendingChangedFileReads"] == []
             else:
-                opened = tool_receipts(requests[7], historical=True)[-1]
+                context = next(m["content"] for m in requests[0]["messages"] if m["content"].startswith("# RUNTIME_CONTEXT"))
+                assert "`browser.open` — {target} — Exact Browser source" in context and "### browser.open\n" not in context
+                assert "timeoutMs?:integer[0..2000]" in context
+                assert len(requests) == 13, "Only the deliberately invalid timeout requires a correction"
+                correction = message_body(requests[10]["messages"][-1])
+                assert correction["code"] == "invalid_arguments" and correction["dispatched"] is False
+                assert "$.expect.timeoutMs" in correction["error"] and "2000" in correction["error"]
+                opened = tool_receipts(requests[5], historical=True)[-1]
                 assert opened["data"]["entryPath"] == "index.html" and check["evidence"] == opened["evidence"]
                 actions = [(r["name"], r["status"], (r.get("data") or {}).get("code"))
                            for r in tool_receipts(requests[-1], historical=True)

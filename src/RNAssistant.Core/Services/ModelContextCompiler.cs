@@ -563,7 +563,7 @@ namespace RNAssistant.Core.Services
                         if (atom.BodyOmitted) continue;
                         if (projectionSkills == null) projectionSkills = authority.Skills.Skills;
                         atom.Messages[index] = _projection.Project(message, tools, projectionSkills,
-                            parts => atom.BodyParts[message.Id] = parts, skillSurface?.Tools,
+                            parts => atom.BodyParts[message.Id] = parts, skillSurface?.FullDefinitions,
                             liveContinuation: liveSearchResultId != null && message.Id == liveSearchResultId,
                             skillSurface: skillSurface);
                         foreach (var skill in skillSurface?.Instructions ?? new SkillDefinition[0])

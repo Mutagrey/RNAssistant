@@ -1825,6 +1825,7 @@ namespace RNAssistant.Harness
                     var runtime = request.AcceptedMessages.Single(RuntimeContextPrompt.IsRuntimeContext).Content;
                     var available = runtime.Substring(runtime.IndexOf("## Capabilities — available now", StringComparison.Ordinal));
                     available = available.Substring(0, available.IndexOf("## Capabilities — load on demand", StringComparison.Ordinal));
+                    AssertContains(runtime, "### " + optional.Id + "\n", "explicit admission supplies the full schema");
                     AssertContains(available, "`" + optional.Id + "`", "first carried schema is available now");
                     AssertContains(available, "`" + secondOptional.Id + "`", "second carried schema is available now");
                 }
@@ -1878,9 +1879,19 @@ namespace RNAssistant.Harness
                     NewContext(adapter), settings, catalog, null, null, false, null,
                     CancellationToken.None).GetAwaiter().GetResult())
                 {
-                    AssertTrue(!afterEdit.CreateRequest("edited-step", new ModelProtocolCallContext(new string[0]))
-                            .CallableTools.Any(tool => tool.Id == optional.Id || tool.Id == secondOptional.Id),
-                        "removed capability reads do not resurrect admissions after history edit");
+                    var request = afterEdit.CreateRequest("edited-step", new ModelProtocolCallContext(new string[0]));
+                    var runtime = request.AcceptedMessages.Single(RuntimeContextPrompt.IsRuntimeContext).Content;
+                    foreach (var id in new[] { optional.Id, secondOptional.Id })
+                    {
+                        AssertContains(runtime, "`" + id + "` — {}", "fresh request offers the current argument shape");
+                        AssertTrue(!runtime.Contains("### " + id + "\n"),
+                            "removed capability reads do not resurrect full schema admissions after history edit");
+                    }
+                    var invalid = ModelProtocolWire.WriteAcceptedCall("Try an extra argument.", "",
+                        new ConversationToolCall { Name = optional.Id, Arguments = new JObject { ["extra"] = true } });
+                    var rejected = ModelProtocolWire.Parse(invalid, request.CallableTools, request.RunnableCatalog, request.CallContext);
+                    AssertEqual(ConversationResponseError.InvalidArguments, rejected.ErrorKind,
+                        "a short offer still validates against the complete closed schema");
                 }
 
                 reloaded.LastRun.RunId = "changed-run";

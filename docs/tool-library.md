@@ -272,6 +272,30 @@ model-context results likewise report their error and incomplete content without
 a selection flag. Original durable read metadata, including `loaded`, stays
 available to its existing runtime consumers; no admission rule changes.
 
+### Краткие сигнатуры в json_object — 2026-12-11
+
+Office и Workspace предлагают часть встроенных Direct-инструментов сразу.
+`CallableToolSet` строит подсказку из схемы текущего каталога. Она показывает
+имена и типы полей, вложенность, обязательность и числовые границы.
+Для единственного аргумента сохраняется его короткое описание. Модель решает,
+достаточно ли этого для вызова. За подробностями доступен `core.tools.read`.
+
+Кандидат должен иметь закрытую форму без альтернатив, длиной до 224 символов.
+Краткое описание единственного аргумента ограничено 160 символами. На текст
+сигнатур выделено до 1/24 входного бюджета, сверх уже имеющегося списка ID.
+Полный запрос проходит обычный контроль размера. Команды с исполнением кода,
+непрозрачные действия, пользовательские инструменты и отозванные привязки
+проходят прежний путь допуска. Зависимости Skill требуют выбора навыка.
+В `json_schema` действует полная схема ответа.
+
+`SkillTaskService` фиксирует краткое предложение и ревизию в Arsenal текущего
+запроса. Парсер проверяет весь пакет по полным дескрипторам. Далее действуют
+обычные проверки публикации, режима, подтверждения и эффекта. Краткое предложение
+не создаёт события чтения или долговременного допуска. Только наличие полной
+схемы позволяет свернуть квитанцию в `schemaInRequest=true`. При изменении
+ранее закреплённого инструмента нужен новый явный допуск.
+[Измерения](audits/skills-tools-model-comparison.md#compact-offers).
+
 ### Общий Core и расширение каталога — 2026-10-28
 
 Office, проект и плагин используют `CallableToolProfile.Core()` (`resource-core-v1`):
@@ -280,8 +304,8 @@ Office, проект и плагин используют `CallableToolProfile.C
 Общий conversation tool `chat.rename` также входит в начальный профиль.
 Mode, read-only и доступность owner фильтруют этот список: отсутствующая возможность
 не появляется только из-за префикса `core.`. Встроенные host-specific tools не
-подмешиваются в начальную схему. Остальные descriptors подключаются через существующий
-exact admission `core.tools.read` или зависимости выбранного skill.
+подмешиваются в начальную полную схему. Полные дополнительные описания поступают
+через `core.tools.read` или зависимости выбранного навыка.
 
 ### HTML registration, Browser target and VBA creation recovery — 2026-11-16
 
@@ -346,11 +370,10 @@ accepted/rejected extensions in the existing chat event stream. Office retains i
 profile factory; skill source inspection uses the common `core.read` ResourceGateway route. No second registry/journal,
 alias path or migration adapter remains.
 
-The prompt groups unloaded built-in tools by admission route. Each group lists
+The prompt groups the remaining unloaded built-in tools by admission route. Each group lists
 exact IDs and either direct admission or its `loadSkill` choices. An empty list
 means unavailable. Use `core.tools.search` for descriptions. Custom tools and
-skills keep short summaries in the index. Admitted tools carry their full
-descriptions, policies and argument contracts.
+skills keep short summaries in the index. Full definitions carry descriptions, policies and argument contracts.
 
 Workspace Agent/Plan registers `core.tools.search/read` and uses the shared Core profile.
 Plugin and bound-Office contributions remain discoverable and use exact admission.

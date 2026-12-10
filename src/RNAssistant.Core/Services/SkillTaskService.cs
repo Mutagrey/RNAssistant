@@ -45,6 +45,8 @@ namespace RNAssistant.Core.Services
         public string Revision { get; set; }
         public string Origin { get; set; }
         public bool RequiresConfirmation { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string ArgumentSummary { get; set; }
         public List<string> Skills { get; set; } = new List<string>();
     }
 
@@ -73,6 +75,7 @@ namespace RNAssistant.Core.Services
     public sealed class SkillRequestSurface
     {
         public IReadOnlyList<ToolCatalogEntry> Tools { get; internal set; }
+        internal IReadOnlyList<ToolCatalogEntry> FullDefinitions { get; set; }
         public IReadOnlyList<SkillDefinition> Instructions { get; internal set; }
         public AgentArsenal Arsenal { get; internal set; }
 
@@ -201,7 +204,7 @@ namespace RNAssistant.Core.Services
         public static SkillRequestSurface Compile(ChatSession session, SkillCatalogSnapshot skills,
             ToolPackSnapshot pack, IReadOnlyList<ToolCatalogEntry> catalog,
             IReadOnlyList<ToolCatalogEntry> directTools, string stepId, AppSettings settings,
-            IReadOnlyList<SelectedSkill> candidateSelections = null)
+            IReadOnlyList<SelectedSkill> candidateSelections = null, CallableToolSet callable = null)
         {
             var arsenal = new AgentArsenal { RunId = session?.LastRun?.RunId, StepId = stepId,
                 Policy = session?.LastRun?.ConversationPolicy == null ? null :
@@ -235,19 +238,25 @@ namespace RNAssistant.Core.Services
                 var pins = Resolve(skill, pack, out error, out optional);
                 arsenal.Available.Add(Describe(skill, error == null ? "available" : "unavailable", error ?? optional, pins, skills.Revision(skill.Id)));
             }
-            var tools = catalog.Where(item => ids.Contains(item.Id)).OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
+            // A short offer is pinned in this request's arsenal. Only explicit reads
+            // promote optional definitions into the durable, full-schema pack.
+            var summaries = callable?.CompactOffers(ids, settings) ?? new Dictionary<string, string>();
+            var tools = catalog.Where(item => ids.Contains(item.Id) || summaries.ContainsKey(item.Id))
+                .OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
             foreach (var tool in tools)
             {
+                summaries.TryGetValue(tool.Id, out var summary);
                 var registration = pack.Find(tool.Id);
                 if (registration == null) throw new InvalidOperationException("Missing exact tool binding: " + tool.Id);
                 var owners = arsenal.Selected.Where(item => item.Status == "selected" && item.Tools.Contains(tool.Id)).Select(item => item.Id).ToList();
                 arsenal.Tools.Add(new ArsenalTool { Id = tool.Id, Name = tool.Name, Description = tool.Description,
                     Revision = registration.Revision, Origin = owners.Count > 0 ? "skill" : "direct",
-                    Skills = owners, RequiresConfirmation = registration.Policy.RequiresConfirmation });
+                    Skills = owners, RequiresConfirmation = registration.Policy.RequiresConfirmation, ArgumentSummary = summary });
             }
             arsenal.InstructionTokens = instructions.Sum(item => ModelContextBudget.EstimateTextTokens(item.BodyMarkdown, settings));
             arsenal.ToolFingerprint = SkillRevision.ComputeMarkdown(string.Join("\n", arsenal.Tools.Select(item => item.Id + ":" + item.Revision)));
-            return new SkillRequestSurface { Tools = tools, Instructions = instructions, Arsenal = arsenal };
+            return new SkillRequestSurface { Tools = tools, FullDefinitions = tools.Where(tool => ids.Contains(tool.Id)).ToArray(),
+                Instructions = instructions, Arsenal = arsenal };
         }
 
         private static ArsenalSkill Describe(SkillDefinition skill, string status, string reason, List<SkillToolPin> pins, string revision)

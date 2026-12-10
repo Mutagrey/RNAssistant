@@ -35,7 +35,7 @@ namespace RNAssistant.Office.Services
             var instruction = BuildInstruction(mode, settings);
             var runtime = BuildRuntimeContextData(mode, adapter, tools, skills, context, session,
                 settings, capabilityCatalog, browserPageTarget, referencedResourceTarget,
-                referencedResourceError);
+                referencedResourceError, skillSurface?.Arsenal);
             if (taskList != null) runtime["active_task_list"] = JObject.FromObject(taskList);
             if (skillSurface != null) runtime["loaded_skills"] = new JArray(skillSurface.Instructions.Select(skill => skill.Id));
             var role = NormalizeInstructionRole(settings.SystemPromptRole);
@@ -136,7 +136,7 @@ namespace RNAssistant.Office.Services
             IReadOnlyList<ToolCatalogEntry> tools, IReadOnlyList<SkillDefinition> skills, DocumentContext context,
             ChatSession session, AppSettings settings = null, JObject capabilityCatalog = null,
             string browserPageTarget = null, string referencedResourceTarget = null,
-            string referencedResourceError = null)
+            string referencedResourceError = null, AgentArsenal arsenal = null)
         {
             mode = ConversationRunPolicy.For(mode).Mode;
             var adapterHost = session == null ? SafeAdapterValue(adapter, item => item.HostName) : session.Host;
@@ -177,7 +177,7 @@ namespace RNAssistant.Office.Services
                 ["mode"] = mode,
                 ["host"] = host ?? string.Empty,
                 ["document"] = document,
-                ["tools"] = BuildTools(tools),
+                ["tools"] = RuntimeContextPrompt.Tools(tools, arsenal),
                 ["capabilities"] = capabilityCatalog ?? CapabilityCatalogService.BuildPromptCatalog(tools, skills, tools),
                 ["context_policy"] = "User-selected document observations are compiled separately against current resource authority."
             };
@@ -251,9 +251,6 @@ namespace RNAssistant.Office.Services
                 return string.Empty;
             }
         }
-
-        internal static JArray BuildTools(IEnumerable<ToolCatalogEntry> tools)
-        { return RuntimeContextPrompt.Tools(tools); }
 
         internal static IReadOnlyList<ChatMessage> ProjectJsonSchemaMessages(
             IReadOnlyList<ChatMessage> messages, IEnumerable<ToolCatalogEntry> tools, string responseSchemaJson)

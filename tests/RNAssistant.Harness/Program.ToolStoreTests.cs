@@ -585,7 +585,7 @@ namespace RNAssistant.Harness
                     "model prompt omits internal tool validation");
                 AssertTrue(!prompt.Contains("common.prompts_read") && prompt.Contains("core.read"), "prompt inspection uses the generic resource reader");
 
-                var promptTools = ConversationPromptComposer.BuildTools(tools);
+                var promptTools = RuntimeContextPrompt.Tools(tools);
                 var bindParameters = (JObject)promptTools.OfType<JObject>()
                     .Single(item => string.Equals((string)item.SelectToken("function.name"), HtmlWorkspaceToolCatalog.BindDataToolId, StringComparison.OrdinalIgnoreCase))
                     .SelectToken("function.parameters");

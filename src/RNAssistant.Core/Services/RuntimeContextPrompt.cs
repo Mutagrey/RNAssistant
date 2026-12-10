@@ -42,13 +42,17 @@ namespace RNAssistant.Core.Services
             var tools = (context["tools"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
             var callable = new HashSet<string>(tools.Select(t => (string)t.SelectToken("function.name")), StringComparer.Ordinal);
             text.Append("\n## Capabilities — available now\n");
+            if (tools.Any(tool => tool["function"]?["argumentSummary"] != null))
+                text.Append("Call the listed tools directly when the arguments are clear. Runtime checks the full schema locally. " +
+                    "In short signatures, ? marks optional fields and untyped fields are strings. Send ordinary JSON arguments. " +
+                    "Use core.tools.read only for missing details such as allowed values or constraints.\n");
             foreach (var group in tools.GroupBy(tool => tool["safety"]?.ToString(Formatting.None)))
             {
                 if (group.Key != null) text.Append("\nPolicy for this group: ").Append(group.Key).Append('\n');
                 foreach (var tool in group)
                     text.Append("- `").Append((string)tool.SelectToken("function.name")).Append("` — ")
                         .Append((string)tool["safety"]?["batch"] == "alone" ? "Call alone. " : string.Empty)
-                        .Append(Line((string)tool.SelectToken("function.description"))).Append('\n');
+                        .Append(Line((string)(tool["function"]?["argumentSummary"] ?? tool["function"]?["description"]))).Append('\n');
             }
             if (tools.Length == 0) text.Append("- None.\n");
             if (hasAgentMessages || callable.Contains(AgentCommunicationToolCatalog.Send))
@@ -88,7 +92,7 @@ namespace RNAssistant.Core.Services
                     text.Append("  loadSkill: ").Append(skills.ToString(Formatting.None)).Append('\n');
             }
             if (items.Length == 0) text.Append("- None.\n");
-            text.Append(SchemaReuseGuidance).Append("Only available tools are callable. Use core.tools.search for descriptions. Load a direct tool with core.tools.read; select a skill with core.skills.load. A listed loadSkill is required; an empty loadSkill list means unavailable.\n\n");
+            text.Append(SchemaReuseGuidance).Append("Only available tools are callable. Use core.tools.search for descriptions. For direct tools under Load on demand, use core.tools.read and wait for admission. A listed loadSkill requires core.skills.load; an empty list means unavailable.\n\n");
             text.Append(Definitions(tools));
             return text.ToString();
         }
@@ -112,12 +116,16 @@ namespace RNAssistant.Core.Services
             return text.Append("```\n").ToString();
         }
 
-        public static JArray Tools(IEnumerable<ToolCatalogEntry> tools)
+        public static JArray Tools(IEnumerable<ToolCatalogEntry> tools, AgentArsenal arsenal = null)
         {
+            var summaries = arsenal?.Tools.Where(item => item.ArgumentSummary != null)
+                .ToDictionary(item => item.Id, item => item.ArgumentSummary, StringComparer.Ordinal);
             var result = new JArray();
             foreach (var tool in tools ?? new ToolCatalogEntry[0])
             {
-                var entry = CapabilityCatalogService.BuildTool(tool);
+                string summary = null;
+                if (tool != null) summaries?.TryGetValue(tool.Id, out summary);
+                var entry = CapabilityCatalogService.BuildTool(tool, summary);
                 if (entry == null) continue;
                 entry["safety"]["batch"] = tool.Policy?.AllowsSequentialBatch != true ? "alone" :
                     tool.Policy.IndependentAgentMessage ? "messages_only" : "independent";
@@ -129,7 +137,7 @@ namespace RNAssistant.Core.Services
         public static string Definitions(IEnumerable<JObject> tools)
         {
             var text = new StringBuilder(DefinitionsHeader);
-            foreach (var tool in tools)
+            foreach (var tool in tools.Where(item => item["function"]?["argumentSummary"] == null))
                 text.Append("### ").Append((string)tool.SelectToken("function.name")).Append("\n```json\n")
                     .Append(tool.SelectToken("function.parameters").ToString(Formatting.None)).Append("\n```\n");
             return text.ToString();

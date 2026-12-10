@@ -950,7 +950,7 @@ namespace RNAssistant.Runtime
                     // Admission advances the session revision without changing the message window.
                     authority = CaptureModelAuthority(window, cancellationToken);
                 }
-                _skillSurface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, _callable.Tools, request.StepId, _settings);
+                _skillSurface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, _callable.Tools, request.StepId, _settings, callable: _callable);
                 var preparation = PrepareRequest(_skillSurface);
                 var setupMs = contextTimer.ElapsedMilliseconds - authorityMs;
                 ModelContextSnapshot snapshot;
@@ -1066,7 +1066,7 @@ namespace RNAssistant.Runtime
             private bool CanAdmitTools(ModelAuthoritySnapshot authority, AgentModelRequest request,
                 IReadOnlyList<ToolCatalogEntry> tools, ChatMessage state, ModelWindow window, CancellationToken token)
             {
-                var surface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, tools, request.StepId, _settings);
+                var surface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, tools, request.StepId, _settings, callable: _callable);
                 var preparation = PrepareRequest(surface);
                 try
                 {
@@ -1106,7 +1106,7 @@ namespace RNAssistant.Runtime
                 if (_lastRequest == null || _lastAuthority == null)
                     return "No accepted model request is available for skill admission.";
                 var surface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, _callable.Tools,
-                    _lastRequest.StepId, _settings, selections);
+                    _lastRequest.StepId, _settings, selections, _callable);
                 var preparation = PrepareRequest(surface);
                 try
                 {
@@ -1204,7 +1204,7 @@ namespace RNAssistant.Runtime
                 runtime["mutation_policy"] = _mode.MutationPolicy.ToString();
                 runtime["auto_confirm_tool_actions"] = _mode.AutoConfirmsToolActions;
                 runtime["loaded_skills"] = new JArray(surface.Instructions.Select(skill => skill.Id));
-                runtime["tools"] = RuntimeContextPrompt.Tools(surface.Tools);
+                runtime["tools"] = RuntimeContextPrompt.Tools(surface.Tools, surface.Arsenal);
                 runtime["capabilities"] = CapabilityCatalogService.BuildPromptCatalog(_catalog, _skills.Skills, surface.Tools);
                 RuntimeContextPrompt.AppendMessages(required, _settings.SystemPromptRole, runtime,
                     ModelProtocolWire.RuntimeFeedback(request), ConversationInputMessage.HasAgentMessages(_session), surface);
@@ -1303,7 +1303,7 @@ namespace RNAssistant.Runtime
                     "Selection survives turns, cancellation, restart and compaction; remove irrelevant skills with action=remove. Resource reads never activate skills. " +
                     "The runtime catalog distinguishes callable tools from capabilities to load. " : string.Empty) +
                     (_mode.AllowsSkills ? "Use core.tools.search to discover additional tools or skills; core.tools.read reads an exact tool schema. " +
-                    "A direct schema becomes callable only after next-request admission; skill-only tools require core.skills.load. " : "") +
+                    "Call available tools directly. Skill-only tools require core.skills.load. " : "") +
                     "Workspace root is a user-selected directory; internal absolute paths and runtime references are not tool arguments.";
             }
 

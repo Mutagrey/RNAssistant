@@ -119,7 +119,7 @@ namespace RNAssistant.Office.Services
             var skillSnapshot = new SkillCatalogSnapshot(enabledSkills, publishedSkills?.Generation);
             var skillSurface = SkillTaskService.Compile(previewSession, skillSnapshot,
                 ToolPackSnapshotFactory.Capture(mode, _adapter?.HostName, runnableCatalog),
-                runnableCatalog, toolPack.Tools, null, settings);
+                runnableCatalog, toolPack.Tools, null, settings, callable: toolPack);
             var runnableTools = skillSurface.Tools;
             var evidence = previewSession.Messages.SelectMany(message => message.ResourceEvidence ?? new List<ResourceEvidence>())
                 .Concat(previewSession.Messages.SelectMany(message => message.ContextClaims ?? new List<StructuredContextClaim>()).SelectMany(claim => claim.Evidence))
@@ -316,7 +316,7 @@ namespace RNAssistant.Office.Services
                 context,
                 previewSession,
                 settings,
-                capabilityCatalog);
+                capabilityCatalog, arsenal: _receipt?.Arsenal);
             runtime["loaded_skills"] = new JArray((_receipt?.Arsenal?.Selected ?? new List<ArsenalSkill>())
                 .Where(skill => skill.Status == "selected").Select(skill => skill.Id));
             if (RuntimeContextPrompt.UsesResponseSchema(runtimeMessage))

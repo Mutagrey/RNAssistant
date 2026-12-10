@@ -1721,15 +1721,20 @@ run-lease release path. The lease remains per chat; global coordination and
 document gates are not held across model wait. `ConversationRunService →
 AgentKernel` remains the single execution loop.
 
-The skill catalog contains metadata only. `common.skills_load(id, action?)` selects
+The skill catalog contains metadata only. `core.skills.load(id, action?)` selects
 or removes a published procedure for this chat. `SkillTaskService` resolves required
 and optional dependencies against the policy-filtered frozen ToolPack, rejecting
 missing contracts, version conflicts and oversized selections atomically. The next
 request contains complete `SELECTED_SKILL` bodies and the deduplicated union of
 core, direct admissions and declared compatible tools. Loading cannot change the
 bindings of the already accepted response. Specialized tools reject direct schema
-admission; source inspection through `common.capabilities_read` does not activate
-a skill.
+admission. Inspecting a skill through `core.read` leaves selection to `core.skills.load`.
+
+In `json_object`, the originating arsenal can offer a built-in direct tool with
+a short argument summary. Runtime validates the full schema locally, including
+nested bounds, before accepting any call in the batch. A rejected numeric value
+reports the exact violated limit. The same checks apply to normalized provider
+calls. [Tool exposure](tool-library.md#request-exposure-through-skills).
 
 `ChatRunRecord.SelectedSkills` survives later user turns, compaction and
 confirmation/restart via `run.updated`; removal/reset explicitly clears selection.

@@ -326,7 +326,7 @@ namespace RNAssistant.Harness
                 AssertContains(prompt, "message is optional for execute/reflection",
                     "routine actions can omit narration");
             }
-            foreach (var version in new[] { 0, 73, 74,
+            foreach (var version in new[] { 0, 73, 74, 75,
                 AppSettings.CurrentAgentPromptSchemaVersion, AppSettings.CurrentAgentPromptSchemaVersion + 1 })
             {
                 var json = "{\"SystemPrompt\":\"custom general\",\"AgentToolsPrompt\":\"custom tools\"," +
@@ -336,11 +336,14 @@ namespace RNAssistant.Harness
                 settings.NormalizeAgentPrompts();
                 AssertEqual(AppSettings.CurrentAgentPromptSchemaVersion, settings.AgentPromptSchemaVersion,
                     "normalization selects the active built-in schema");
-                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom general" : AgentPromptDefaults.GeneralInstructions,
+                var preservesCustom = version >= 74 && version <= AppSettings.CurrentAgentPromptSchemaVersion;
+                AssertEqual(preservesCustom ? "custom tools" : AgentPromptDefaults.ToolInstructions,
+                    settings.AgentToolsPrompt, "tool guidance migration preserves user templates");
+                AssertEqual(preservesCustom ? "custom general" : AgentPromptDefaults.GeneralInstructions,
                     settings.SystemPrompt, "only an unchanged schema retains a custom prompt");
-                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom chat" : AgentPromptDefaults.ChatInstructions,
+                AssertEqual(preservesCustom ? "custom chat" : AgentPromptDefaults.ChatInstructions,
                     settings.ChatSystemPrompt, "Chat prompt follows the same migration");
-                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom plan" : AgentPromptDefaults.PlanInstructions,
+                AssertEqual(preservesCustom ? "custom plan" : AgentPromptDefaults.PlanInstructions,
                     settings.PlanSystemPrompt, "Plan prompt follows the same migration");
             }
         }

@@ -18,6 +18,53 @@ namespace RNAssistant.Core.Tools
             },
             StringComparer.Ordinal);
 
+        // A prompt hint only. The parser and dispatcher always use the full contract.
+        // Leave alternatives and open shapes to explicit schema discovery.
+        internal static string CompactArguments(ToolCatalogEntry tool)
+        {
+            if (!TryParse(tool, out var schema, out _)) return null;
+            var shape = ArgumentShape(schema);
+            if (shape == null || shape.Length > 224) return null;
+            // A lone selector such as "target" often names a specific discovery
+            // result. Keep its meaning when omitting the full descriptor.
+            var fields = (JObject)schema["properties"];
+            var description = fields.Count == 1 ? (string)fields.Properties().Single().Value["description"] : null;
+            return !string.IsNullOrWhiteSpace(description) && description.Length <= 160
+                ? shape + " — " + description.Replace('\r', ' ').Replace('\n', ' ') : shape;
+        }
+
+        private static string ArgumentShape(JObject schema)
+        {
+            if (schema == null || schema["anyOf"] != null || schema["const"] != null) return null;
+            var type = (string)(schema["type"] as JValue);
+            switch (type)
+            {
+                case "string": case "boolean": return type;
+                case "integer": case "number":
+                    var min = schema["minimum"]?.ToString(Formatting.None);
+                    var max = schema["maximum"]?.ToString(Formatting.None);
+                    return min == null && max == null ? type : type + "[" + min + ".." + max + "]";
+                case "array":
+                    var item = ArgumentShape(schema["items"] as JObject);
+                    return item == null ? null : item + "[]";
+                case "object":
+                    if ((bool?)schema["additionalProperties"] != false || !(schema["properties"] is JObject properties))
+                        return null;
+                    var required = new HashSet<string>((schema["required"] as JArray ?? new JArray()).Values<string>(), StringComparer.Ordinal);
+                    var fields = new List<string>();
+                    foreach (var property in properties.Properties())
+                    {
+                        if (!Regex.IsMatch(property.Name, @"\A[A-Za-z_][A-Za-z0-9_]*\z")) return null;
+                        var shape = ArgumentShape(property.Value as JObject);
+                        if (shape == null) return null;
+                        fields.Add(property.Name + (required.Contains(property.Name) ? "" : "?") +
+                            (shape == "string" ? "" : ":" + shape));
+                    }
+                    return "{" + string.Join(",", fields) + "}";
+                default: return null;
+            }
+        }
+
         public static bool TryParse(ToolCatalogEntry tool, out JObject schema, out string error)
         {
             schema = null;
@@ -417,7 +464,7 @@ namespace RNAssistant.Core.Tools
 
             if (!MatchesType(value, schema["type"]))
             {
-                error = path + " has the wrong JSON type.";
+                error = path + " has the wrong JSON type. Expected " + schema["type"]?.ToString(Formatting.None) + ".";
                 return false;
             }
 
@@ -425,6 +472,11 @@ namespace RNAssistant.Core.Tools
             if (enumValues != null && !enumValues.Any(item => JToken.DeepEquals(item, value)))
             {
                 error = path + " is not one of the allowed values.";
+                if (enumValues.Count <= 32)
+                {
+                    var choices = enumValues.ToString(Formatting.None);
+                    if (choices.Length <= 256) error += " Allowed values: " + choices + ".";
+                }
                 return false;
             }
             var constant = schema["const"];
@@ -444,12 +496,12 @@ namespace RNAssistant.Core.Tools
                 }
                 if (schema["minimum"] != null && number < schema["minimum"].Value<double>())
                 {
-                    error = path + " is below the minimum value.";
+                    error = path + " is below the minimum value " + schema["minimum"].ToString(Formatting.None) + ".";
                     return false;
                 }
                 if (schema["maximum"] != null && number > schema["maximum"].Value<double>())
                 {
-                    error = path + " is above the maximum value.";
+                    error = path + " is above the maximum value " + schema["maximum"].ToString(Formatting.None) + ".";
                     return false;
                 }
             }
@@ -459,12 +511,12 @@ namespace RNAssistant.Core.Tools
             {
                 if (schema["minLength"] != null && text.Length < schema["minLength"].Value<int>())
                 {
-                    error = path + " is shorter than minLength.";
+                    error = path + " is shorter than minLength=" + schema["minLength"].ToString(Formatting.None) + ".";
                     return false;
                 }
                 if (schema["maxLength"] != null && text.Length > schema["maxLength"].Value<int>())
                 {
-                    error = path + " is longer than maxLength.";
+                    error = path + " is longer than maxLength=" + schema["maxLength"].ToString(Formatting.None) + ".";
                     return false;
                 }
                 var pattern = (string)schema["pattern"];
@@ -481,12 +533,12 @@ namespace RNAssistant.Core.Tools
             {
                 if (schema["minItems"] != null && array.Count < schema["minItems"].Value<int>())
                 {
-                    error = path + " has fewer items than minItems.";
+                    error = path + " has fewer items than minItems=" + schema["minItems"].ToString(Formatting.None) + ".";
                     return false;
                 }
                 if (schema["maxItems"] != null && array.Count > schema["maxItems"].Value<int>())
                 {
-                    error = path + " has more items than maxItems.";
+                    error = path + " has more items than maxItems=" + schema["maxItems"].ToString(Formatting.None) + ".";
                     return false;
                 }
                 var itemSchema = schema["items"] as JObject;

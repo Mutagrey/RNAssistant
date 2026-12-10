@@ -592,12 +592,12 @@ namespace RNAssistant.Harness
                             if (selection.Length > 0)
                                 SkillTaskService.Select(session, selection, skills, allTools, "size-load");
                             var surface = SkillTaskService.Compile(session, skills, allTools, catalog, pack.Tools,
-                                "size-step", settings);
+                                "size-step", settings, callable: pack);
                             var callable = surface.Tools;
                             var messages = new ConversationPromptComposer().BuildRequiredMessages(ChatModes.Agent,
                                 "Inspect the workbook and update the report.", adapter, callable, skills.Skills,
                                 new DocumentContext(), settings, session, null, false, 0,
-                                CapabilityCatalogService.BuildPromptCatalog(catalog, skills.Skills, callable));
+                                CapabilityCatalogService.BuildPromptCatalog(catalog, skills.Skills, callable), skillSurface: surface);
                             messages.Insert(2, admission.StateMessage);
                             var authority = new ModelAuthoritySnapshot(new ResourceAuthoritySnapshotSet(new ResourceAuthoritySnapshot[0]),
                                 "size-pack", skills, null, 1);
@@ -650,12 +650,15 @@ namespace RNAssistant.Harness
                             var content = (string)exact["messages"][1]["content"];
                             var definitions = mode == AgentResponseModes.JsonSchema
                                 ? RuntimeContextPrompt.SchemaDefinitions
-                                : RuntimeContextPrompt.Definitions(RuntimeContextPrompt.Tools(callable).OfType<JObject>());
+                                : RuntimeContextPrompt.Definitions(RuntimeContextPrompt.Tools(callable, surface.Arsenal).OfType<JObject>());
                             AssertTrue(content.EndsWith(definitions, StringComparison.Ordinal),
                                 "runtime retains the exact selected definition section");
-                            AssertEqual(mode == AgentResponseModes.JsonSchema ? 0 : callable.Count,
+                            var summaries = surface.Arsenal.Tools.Count(tool => tool.ArgumentSummary != null);
+                            AssertEqual(mode == AgentResponseModes.JsonObject, summaries > 0,
+                                "short offers belong only to object mode");
+                            AssertEqual(mode == AgentResponseModes.JsonSchema ? 0 : callable.Count - summaries,
                                 content.Split(new[] { "\n```json\n" }, StringSplitOptions.None).Length - 1,
-                                "strict wire omits duplicate schemas; fallback retains them");
+                                "only full object-mode definitions need inline JSON schemas");
                             var toolsBytes = Encoding.UTF8.GetByteCount(definitions);
                             var otherMessagesBytes = messagesBytes - toolsBytes;
                             var otherFieldsBytes = retained.Length - messagesBytes - schemaBytes;

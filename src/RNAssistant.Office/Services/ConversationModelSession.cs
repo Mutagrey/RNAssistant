@@ -472,7 +472,7 @@ namespace RNAssistant.Office.Services
             var skillDefinitions = skills.Skills;
             var surface = SkillTaskService.Compile(_session, skills,
                 ToolPackSnapshotFactory.Capture(_mode, _adapter.HostName, _runnableCatalog),
-                _runnableCatalog, tools, _requestStepId, _settings, candidateSelections);
+                _runnableCatalog, tools, _requestStepId, _settings, candidateSelections, _toolPack);
             tools = surface.Tools;
             toolGeneration = surface.Arsenal.ToolFingerprint;
             if (retainAuthority) _skills = skillDefinitions;

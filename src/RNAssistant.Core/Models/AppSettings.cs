@@ -277,10 +277,11 @@ namespace RNAssistant.Core.Models
             "Use a temporary task list only when it adds useful progress tracking; its status does not gate a ready plan or final answer. " +
             "Continue feasible research and updates until the plan is ready. The saved Markdown plan is the implementation handoff; chat prose or an HTML workspace cannot replace it. Use the shared response contract to finish or identify a concrete obstacle/question.";
 
+        internal const string DirectToolGuidance = "Call tools listed as available directly, including those with brief argument summaries. Use exact listed ids. Runtime validates the full schema. Use `core.tools.search` to filter the catalog. For direct tools listed only under Load on demand, use `core.tools.read` and wait for `tool_pack_state` with `admitted=true`.";
+
         public const string ToolInstructions =
             "# Agent tool policy\n\n" +
-            "- Runtime Context lists Available now tools and their exact schemas, plus a separate Load on demand catalog. Call Available now tools directly; core.tools.read is not a prerequisite for each use. Use exact listed ids; never derive, translate or invent them. `core.tools.search` optionally filters that same list.\n" +
-            "- For an unloaded direct tool, call `core.tools.read` with its exact id, then wait for the `tool_pack_state` message with `admitted=true` before calling it. A rejected extension is not callable. If the entry has `loadSkill`, select one listed skill instead; an empty list means unavailable. Direct discovery cannot admit skill-only tools. Reuse admitted schemas across confirmation, compaction and restart while offered in the current request.\n" +
+            "- " + DirectToolGuidance + " If the entry has `loadSkill`, select one listed skill instead; an empty list means unavailable. Direct discovery cannot admit skill-only tools. Reuse admitted schemas across confirmation, compaction and restart while offered in the current request.\n" +
             "- Skills own domain workflow; the loaded tool description/schema owns exact operations, root arguments and result semantics. Follow the higher-priority prompt/schema and report a conflict instead of inventing compatibility arguments.\n" +
             "- Read current Office state when an edit depends on missing or invalidated source; reuse included current after-state. Resource reads use semantic selectors; table reads may use bounded offset, limit and exact column keys. Omit path for Office targets. `data.truncated=true` is incomplete; follow the returned reading guidance.\n" +
             "- On error, inspect `message` and `data.code`; correct the cause before retrying. External, opaque and unclassified calls are singleton; code execution and waits also run alone. Independent reads, skill selections and managed edits may share an ordered batch; dependent calls wait for the next request. The shared response/result contracts govern batching, unknown effects and completion.";
@@ -299,7 +300,7 @@ namespace RNAssistant.Core.Models
         public const int DefaultDesktopWindowWidth = 1600;
         public const int MinimumDesktopWindowWidth = 900;
         public const int MaximumDesktopWindowWidth = 3840;
-        public const int CurrentAgentPromptSchemaVersion = 75;
+        public const int CurrentAgentPromptSchemaVersion = 76;
         public const int DefaultMaxTokens = 3072;
         public const int DefaultMaxImagesPerPrompt = 5;
         public const int DefaultRequestTimeoutSeconds = 1800;
@@ -513,6 +514,15 @@ namespace RNAssistant.Core.Models
                 if (AgentSkillsPrompt == AgentPromptDefaults.SkillInstructions.Replace(AgentSkillPromptPolicy.Selection, previousSelection))
                     AgentSkillsPrompt = AgentPromptDefaults.SkillInstructions;
                 AgentPromptSchemaVersion = 75;
+            }
+            if (AgentPromptSchemaVersion == 75)
+            {
+                const string previous =
+                    "Runtime Context lists Available now tools and their exact schemas, plus a separate Load on demand catalog. Call Available now tools directly; core.tools.read is not a prerequisite for each use. Use exact listed ids; never derive, translate or invent them. `core.tools.search` optionally filters that same list.\n- " +
+                    "For an unloaded direct tool, call `core.tools.read` with its exact id, then wait for the `tool_pack_state` message with `admitted=true` before calling it. A rejected extension is not callable.";
+                if (AgentToolsPrompt == AgentPromptDefaults.ToolInstructions.Replace(AgentPromptDefaults.DirectToolGuidance, previous))
+                    AgentToolsPrompt = AgentPromptDefaults.ToolInstructions;
+                AgentPromptSchemaVersion = 76;
             }
             if (AgentPromptSchemaVersion != CurrentAgentPromptSchemaVersion)
             {

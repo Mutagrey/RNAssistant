@@ -228,7 +228,10 @@ keeps the inner v8 decision; raw traffic diagnostics keep the actual transport.
 bypasses local parser/evidence/kernel validation; duplicate evidence IDs are checked
 locally rather than through an unsupported `uniqueItems` keyword.
 
-JSON-object prompts include short shape examples for available actions and exact argument schemas.
+JSON-object prompts include action examples, full definitions and bounded argument
+summaries for eligible built-in direct tools. Both forms are callable in the same
+request. The parser validates each proposal against its full pinned contract.
+See [tool exposure](../tool-library.md#request-exposure-through-skills).
 Strict prompts retain action/evidence/permission semantics without repeating the
 format examples or tool argument schemas. Argument descriptions stay in the supplied
 schema. The builder shares identical leaf schemas through local `$defs` references
@@ -298,7 +301,8 @@ compares its value and freezes a detached copy.
 At the user's request, the runtime context uses the earlier Markdown/YAML presentation:
 `# RUNTIME_CONTEXT`, Environment metadata, Available now tools, a filtered Load on
 demand catalog and Callable tool definitions. JSON-object mode supplies exact JSON
-argument schemas there; strict mode replaces only that section with the location of
+argument schemas there for full definitions. Short signatures appear under Available now.
+Strict mode replaces the definitions section with the location of
 the supplied response schema. Accepted JSON history and typed repair/results do not change.
 Nested feedback stays a JSON object value on its YAML line, without double encoding.
 

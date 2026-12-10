@@ -13,21 +13,23 @@ namespace RNAssistant.Core.Tools
 {
     public sealed class CapabilityCatalogService
     {
-        public static JObject BuildTool(ToolCatalogEntry tool)
+        public static JObject BuildTool(ToolCatalogEntry tool) => BuildTool(tool, null);
+
+        internal static JObject BuildTool(ToolCatalogEntry tool, string argumentSummary)
         {
             if (tool == null || string.IsNullOrWhiteSpace(tool.Id)) return null;
-            JObject schema;
-            string schemaError;
-            if (!ToolSchemaSupport.TryParse(tool, out schema, out schemaError)) return null;
+            var function = new JObject { ["name"] = tool.Id };
+            if (argumentSummary != null) function["argumentSummary"] = argumentSummary;
+            else
+            {
+                if (!ToolSchemaSupport.TryParse(tool, out var schema, out _)) return null;
+                function["description"] = BuildDescription(tool);
+                function["parameters"] = ToolSchemaSupport.ForPrompt(schema);
+            }
             return new JObject
             {
                 ["type"] = "function",
-                ["function"] = new JObject
-                {
-                    ["name"] = tool.Id,
-                    ["description"] = BuildDescription(tool),
-                    ["parameters"] = ToolSchemaSupport.ForPrompt(schema)
-                },
+                ["function"] = function,
                 ["safety"] = new JObject
                 {
                     ["mutates_document"] = tool.MutatesDocument,

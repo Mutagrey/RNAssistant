@@ -1,10 +1,10 @@
-using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.Llm;
 using RNAssistant.Core.Models;
 
 namespace RNAssistant.Core.Services
@@ -26,6 +26,7 @@ namespace RNAssistant.Core.Services
         private readonly List<string> _pendingIds = new List<string>();
         private readonly HashSet<string> _pendingSet = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _unavailableIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _argumentSummaries = new Dictionary<string, string>(StringComparer.Ordinal);
         private string _restorationFailureCode;
 
         private CallableToolSet(
@@ -124,6 +125,38 @@ namespace RNAssistant.Core.Services
         public string RevisionFor(IReadOnlyList<ToolCatalogEntry> tools)
         {
             return SnapshotRevision(tools);
+        }
+
+        // The catalog is frozen for this pack. Cache only the descriptor projection.
+        // Recheck membership, revoked pins and the available space on every request.
+        internal IDictionary<string, string> CompactOffers(ISet<string> full, AppSettings settings)
+        {
+            var offers = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (AgentResponseModes.Normalize(settings?.AgentResponseMode) != AgentResponseModes.JsonObject ||
+                !full.Contains(CapabilityToolCatalog.ReadToolId) ||
+                (_restorationFailureCode != null && _unavailableIds.Count == 0))
+                return offers;
+
+            // Bound the extra argument text over the existing ID index. The complete
+            // rendered request still goes through normal context budget admission.
+            var remaining = ModelContextBudget.InputBudgetTokens(settings) / 24;
+            foreach (var tool in _catalog)
+            {
+                if (full.Contains(tool.Id) || _unavailableIds.Contains(tool.Id) || !tool.BuiltIn ||
+                    tool.Exposure != ToolExposure.Direct || tool.Policy == null || tool.Policy.ExecutesCode ||
+                    tool.Policy.ExecutionClass == ToolExecutionClass.OpaqueAction) continue;
+                if (!_argumentSummaries.TryGetValue(tool.Id, out var summary))
+                {
+                    summary = ToolSchemaSupport.CompactArguments(tool);
+                    _argumentSummaries.Add(tool.Id, summary);
+                }
+                if (summary == null) continue;
+                var cost = ModelContextBudget.EstimateTextTokens(summary, settings);
+                if (cost > remaining) continue;
+                offers.Add(tool.Id, summary);
+                remaining -= cost;
+            }
+            return offers;
         }
 
         public bool StageReadResult(ChatMessage message)
@@ -319,7 +352,7 @@ namespace RNAssistant.Core.Services
                         : JValue.CreateNull(),
                     ["instruction"] = admitted
                         ? "The requested exact schemas are callable from this model step. Unchanged schemas can be reused in later turns of this chat after exact validation and budget admission; no schema was evicted in this turn."
-                        : "The requested schemas were not added because the complete next request would exceed its input budget. Existing schemas remain callable and no schema was evicted. Do not call a rejected tool unless a later exact read is admitted."
+                        : "The requested schemas were not added because the complete next request would exceed its input budget. Existing schemas remain callable and no schema was evicted. Use only tools offered in the current request."
                 }.ToString(Formatting.None)
             };
         }
