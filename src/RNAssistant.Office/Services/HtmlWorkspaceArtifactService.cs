@@ -25,7 +25,7 @@ namespace RNAssistant.Office.Services
             session.HtmlWorkspace = HtmlWorkspaceToolService.NormalizeWorkspace(session.HtmlWorkspace);
             RebindForkResources(session, session.HtmlWorkspace);
             session.Artifacts = session.Artifacts ?? new List<ChatArtifact>();
-            ValidateRevisionLineage(session);
+            var maximum = ValidateRevisionLineage(session);
             var snapshot = HtmlWorkspaceCopyService.CaptureSnapshot(
                 session.HtmlWorkspace,
                 string.IsNullOrWhiteSpace(title) ? "HTML workspace" : title);
@@ -45,7 +45,7 @@ namespace RNAssistant.Office.Services
             }
             var logicalId = session.PreparedHtmlWorkspaceId ?? HtmlWorkspaceIdentity.LogicalId(current?.Id) ??
                 "html_ws_" + Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
-            var revision = NextRevision(session);
+            var revision = NextRevision(maximum);
             var artifact = new ChatArtifact
             {
                 Id = ChatResourceUri.CreateSnapshotId(logicalId, revision),
@@ -175,6 +175,11 @@ namespace RNAssistant.Office.Services
 
         public static void EnsureMutable(ChatSession session)
         {
+            MutableRevisionMaximum(session);
+        }
+
+        internal static int MutableRevisionMaximum(ChatSession session)
+        {
             if (session == null)
             {
                 throw new InvalidOperationException("Chat session is required.");
@@ -186,7 +191,7 @@ namespace RNAssistant.Office.Services
                     ? "HTML workspace mutation is blocked until a healthy revision is selected."
                     : recovery.Message);
             }
-            ValidateRevisionLineage(session);
+            return ValidateRevisionLineage(session);
         }
 
 
@@ -277,11 +282,8 @@ namespace RNAssistant.Office.Services
             }
         }
 
-        private static int NextRevision(ChatSession session)
+        internal static int NextRevision(int maximum)
         {
-            var artifacts = ValidateRevisionLineage(session);
-            if (artifacts.Count == 0) return 1;
-            var maximum = artifacts.Max(item => item.Revision);
             if (maximum == int.MaxValue)
             {
                 throw new InvalidOperationException("HTML workspace revision sequence is exhausted; start a new chat.");
@@ -321,7 +323,7 @@ namespace RNAssistant.Office.Services
             return metadata.ToString(Formatting.None);
         }
 
-        private static List<ChatArtifact> ValidateRevisionLineage(ChatSession session)
+        private static int ValidateRevisionLineage(ChatSession session)
         {
             var allArtifacts = (session == null || session.Artifacts == null
                     ? new List<ChatArtifact>()
@@ -329,7 +331,7 @@ namespace RNAssistant.Office.Services
                 .Where(item => item != null)
                 .ToList();
             var logicalId = session.PreparedHtmlWorkspaceId ?? HtmlWorkspaceIdentity.LogicalId(session.ActiveHtmlArtifactId);
-            var artifacts = allArtifacts.Where(item => logicalId == null || HtmlWorkspaceIdentity.LogicalId(item.Id) == logicalId)
+            var artifacts = allArtifacts.Where(item => HtmlWorkspaceIdentity.LogicalId(item.Id) == logicalId)
                 .Where(item => item != null && string.Equals(
                     item.Kind,
                     ChatArtifactKinds.HtmlWorkspace,
@@ -359,7 +361,7 @@ namespace RNAssistant.Office.Services
                         "HTML workspace parent revision is not older than its child; start a new chat or reset the incompatible workspace.");
                 }
             }
-            return artifacts;
+            return artifacts.Count == 0 ? 0 : artifacts.Max(item => item.Revision);
         }
 
         private static ChatArtifact FindArtifact(ChatSession session, string artifactId)

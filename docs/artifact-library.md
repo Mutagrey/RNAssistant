@@ -485,7 +485,11 @@ The picker and response guards preserve newer drafts/navigation. Unlink clears
 only this chat's selected workspace, including when its body is unavailable.
 
 Undo/recovery/redo publish new causal snapshots with parent and exact restore-source
-provenance, including the corresponding logical revision. Navigation/redo metadata
+provenance, including the corresponding logical revision. When editing from a
+selected snapshot, the editor keeps that parent and assigns the next revision
+above all branches of the same workspace. Recovery blocks edits until a healthy
+snapshot is selected. Prepared model writes use the addressed published head.
+Navigation/redo metadata
 survives restart. Rewriting dialogue and fork preserve selection and historical
 message refs without publishing rollback or copying shared HTML/JSON identities.
 Origin-chat deletion and CAS collection retain historical snapshots and bindings.

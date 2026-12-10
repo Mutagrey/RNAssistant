@@ -70,6 +70,7 @@ namespace RNAssistant.Office.Services
     // Operation-local candidate, never a replacement chat or a durable store.
     internal sealed class HtmlWorkspaceMutation
     {
+        private bool _fromEditor;
         internal ChatSession Actor { get; }
         internal string LogicalId { get; }
         internal string Title { get; }
@@ -86,12 +87,15 @@ namespace RNAssistant.Office.Services
             var snapshot = actor.Artifacts.SingleOrDefault(item => item.Id == actor.ActiveHtmlArtifactId);
             return new HtmlWorkspaceMutation(actor, HtmlWorkspaceIdentity.LogicalId(snapshot?.Id) ?? actor.PreparedHtmlWorkspaceId ??
                 "html_ws_" + Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"), snapshot?.Title ?? "HTML workspace",
-                snapshot, HtmlWorkspaceCopyService.CloneCurrent(actor.HtmlWorkspace));
+                snapshot, HtmlWorkspaceCopyService.CloneCurrent(actor.HtmlWorkspace)) { _fromEditor = true };
         }
 
         internal void ProjectEditor()
         {
-            Actor.Artifacts.AddRange(Artifacts.Where(item => !Actor.Artifacts.Any(existing => existing.Id == item.Id)));
+            if (Artifacts.Any(item => Actor.Artifacts.Any(existing =>
+                string.Equals(existing.Id, item.Id, StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidOperationException("HTML workspace revision already exists.");
+            Actor.Artifacts.AddRange(Artifacts);
             Actor.HtmlWorkspace = Workspace;
             Actor.ActiveHtmlArtifactId = Snapshot?.Id;
             HtmlWorkspaceArtifactService.RebuildNavigation(Actor);
@@ -99,6 +103,10 @@ namespace RNAssistant.Office.Services
 
         internal void Capture(string label)
         {
+            // An editor can branch from an older selection. A prepared command owns its exact published head.
+            var maximum = _fromEditor && Artifacts.Count == 0
+                ? HtmlWorkspaceArtifactService.MutableRevisionMaximum(Actor)
+                : Snapshot?.Revision ?? 0;
             var body = JsonConvert.SerializeObject(new HtmlWorkspaceSnapshot {
                 ActiveFileId = Workspace.ActiveFileId, Files = Workspace.Files, DataSources = Workspace.DataSources });
             var parent = Snapshot;
@@ -110,7 +118,7 @@ namespace RNAssistant.Office.Services
                     JToken.DeepEquals(JToken.FromObject(previous.Files), JToken.FromObject(Workspace.Files)) &&
                     JToken.DeepEquals(JToken.FromObject(previous.DataSources), JToken.FromObject(Workspace.DataSources))) return;
             }
-            var revision = (parent?.Revision ?? 0) + 1;
+            var revision = HtmlWorkspaceArtifactService.NextRevision(maximum);
             Snapshot = new ChatArtifact {
                 Id = ChatResourceUri.CreateSnapshotId(LogicalId, revision), DocumentAuthorityId = Actor.DocumentAuthorityId,
                 Kind = ChatArtifactKinds.HtmlWorkspace, Title = Title, Revision = revision,
