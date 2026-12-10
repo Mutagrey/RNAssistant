@@ -81,6 +81,8 @@ namespace RNAssistant.Core.ModelProtocol
                     output.ProjectedSourceMessageIds = returned.Select(m => m.Id).ToList();
                     output.ProjectedEvidenceReferences = returned.Where(m => m.EvidenceReference != null)
                         .Select(m => m.EvidenceReference.Alias).Distinct(StringComparer.Ordinal).ToList();
+                    output.ProjectedResourceOrigins = returned.Where(m => m.ProjectedResourceOrigins != null)
+                        .SelectMany(m => m.ProjectedResourceOrigins).ToArray();
                     next.Add(decision); next.Add(output);
                 }
                 replacements[batch.First()] = next;
@@ -100,6 +102,7 @@ namespace RNAssistant.Core.ModelProtocol
         private static ChatMessage Copy(ChatMessage source)
         {
             var copy = JsonConvert.DeserializeObject<ChatMessage>(JsonConvert.SerializeObject(source));
+            copy.ProjectedResourceOrigins = source.ProjectedResourceOrigins;
             copy.ToolCallId = null; copy.ToolName = null; copy.ToolCallReference = null;
             copy.ToolResultRole = null; copy.ToolResultProtocolVersion = 0; copy.AcceptedCallOrigin = null;
             if (source.EvidenceReference != null)

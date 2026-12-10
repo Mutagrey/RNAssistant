@@ -58,10 +58,12 @@ namespace RNAssistant.Core.ModelProtocol
                 return source;
             var alias = SourceAlias(source, block, view ? "view" : "representation");
             if (alias == null) return source;
-            if (view && source.ObservationCallId != null && evidence.TryGetValue(source.ObservationCallId, out var origin))
+            var origin = view ? null : source.EvidenceReference?.Alias;
+            if (view && source.ObservationCallId != null && evidence.TryGetValue(source.ObservationCallId, out origin))
                 block.AddFirst(new JProperty("originEvidence", origin));
             block.AddFirst(new JProperty("ref", alias));
             var projected = JsonConvert.DeserializeObject<ChatMessage>(JsonConvert.SerializeObject(source));
+            projected.ProjectedResourceOrigins = new[] { new ModelResourceOrigin(alias, origin) };
             projected.Content = root.ToString(Formatting.None);
             return projected;
         }
@@ -96,6 +98,42 @@ namespace RNAssistant.Core.ModelProtocol
                         ? new List<string> { message.EvidenceReference.Alias } : new List<string>()))
                 .Concat(messages.Select(ConversationInputMessage.DeliveredAssignmentReceipt).Where(id => id != null))
                 .Distinct(StringComparer.Ordinal).ToArray());
+        }
+
+        internal static ConversationResponse RemoveRedundantCitations(ConversationResponse response,
+            IReadOnlyList<ChatMessage> messages, IReadOnlyList<string> delivered, out ModelResourceOrigin[] removed)
+        {
+            removed = null;
+            if (!response.Final || !response.Results.Any(claim => claim.Evidence.Any(id => id.StartsWith("R", StringComparison.Ordinal))))
+                return response;
+
+            // Only the exact projected blocks can establish this relationship.
+            // A second origin or an unbound occurrence makes the label ambiguous.
+            var origins = messages.Where(m => !m.ExcludeFromModelContext && m.ProjectedResourceOrigins != null)
+                .SelectMany(m => m.ProjectedResourceOrigins)
+                .GroupBy(item => item.Resource, StringComparer.Ordinal)
+                .Where(group => group.All(item => item.Evidence == group.First().Evidence))
+                .Select(group => group.First())
+                .Where(item => item.Evidence != null && delivered.Contains(item.Evidence))
+                .ToDictionary(item => item.Resource, StringComparer.Ordinal);
+            if (origins.Count == 0) return response;
+            var duplicates = new List<ModelResourceOrigin>();
+            var results = new List<ConversationResultClaim>();
+            foreach (var claim in response.Results)
+            {
+                var kept = new List<string>();
+                foreach (var id in claim.Evidence)
+                {
+                    if (origins.TryGetValue(id, out var origin) && claim.Evidence.Contains(origin.Evidence))
+                        duplicates.Add(origin);
+                    else kept.Add(id);
+                }
+                results.Add(kept.Count == claim.Evidence.Count ? claim :
+                    new ConversationResultClaim(claim.Criterion, kept, claim.Assessment));
+            }
+            if (duplicates.Count == 0) return response;
+            removed = duplicates.ToArray();
+            return new ConversationResponse(response.Action, response.Reason, response.Message, results: results, outcome: response.Outcome);
         }
 
         private static ChatMessage ProjectMessage(ChatMessage source, IDictionary<string, string> bindings, IReadOnlyDictionary<string, string> evidence)

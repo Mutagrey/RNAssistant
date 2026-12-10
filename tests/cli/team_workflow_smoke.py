@@ -8,7 +8,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 
-from conversation_transport import finish, tool_receipts
+from conversation_transport import finish, message_body, tool_receipts
 from system_pilot import CaptureServer, execute, save
 
 
@@ -54,6 +54,14 @@ def decide(request, groups):
             assert all("finish_evidence=message_id" in reply for reply in replies)
             result["results"].append(dict(criterion="Receive all assigned calculations", assessment="satisfied",
                                           evidence=[re.search(r'message_id="([^"]+)"', reply)[1] for reply in replies]))
+        else:
+            # Repeat the redundant version citation from the live browser run.
+            blocks = [message_body(m) for m in request["messages"]]
+            assert not any(b.get("type") == "decision_rejected" for b in blocks)
+            evidence = result["results"][0]["evidence"]
+            observation = next(b for b in blocks if b.get("type") == "resource_observation"
+                               and b.get("originEvidence") in evidence)
+            evidence.append(observation["ref"])
         return result
     source = next((r["data"]["text"] for r in receipts if r.get("name") == "core.read" and
                    r["data"].get("target") == "index.html"), None)
@@ -89,6 +97,15 @@ class Script(BaseHTTPRequestHandler):
             self.send_error(400)
 
 
+def saved_write_citation(run):
+    session, = json.loads((run / "sessions.json").read_text())
+    messages = session["Messages"]
+    writes = [m["EvidenceReference"]["Alias"] for m in messages
+              if m.get("ToolName") == "core.write" and m.get("EvidenceReference")]
+    claims = messages[-1]["RunViewState"]["ModelResults"]
+    return len(writes) == 1 and len(claims) == 1 and claims[0]["Evidence"] == writes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -104,6 +121,9 @@ def main():
                 passed = execute(case, run, "http://127.0.0.1:%d" % server.server_port, model="scripted-team")
             finally:
                 server.shutdown()
+            if passed and case == "solo" and not saved_write_citation(run):
+                server.errors.append("The reopened finish must cite the write exactly once.")
+                passed = False
             result = dict(scripted=True, participants=len(groups) + 1, requests=server.count,
                           seconds=round(time.monotonic() - start, 3), errors=server.errors, passed=passed)
             save(run / "result.json", result)

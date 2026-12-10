@@ -612,6 +612,9 @@ ChatStore assigns `T1`, `T2`, … at accepted-call commit and separate `E1`, `E2
 only to eligible terminal results, using trusted tool policy. T stays internal;
 JSON result batches use `call_index` for pairing and optional E for evidence.
 Finish `results[].evidence` accepts delivered E and marked assignment reply IDs.
+If a claim already cites the unique delivered E for an attached version label,
+the protocol client removes the redundant label before journal admission.
+The binding comes from the actual projected source blocks in that request.
 T/R cannot grant evidence or authority.
 Lookup normalizes reference case only. Revision 4 is explicit in the format-8 stream;
 missing/older revisions remain read-only and require a new chat. No event rewrite or

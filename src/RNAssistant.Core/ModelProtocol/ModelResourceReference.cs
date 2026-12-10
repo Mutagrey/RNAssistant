@@ -5,6 +5,20 @@ using RNAssistant.Core.Models;
 
 namespace RNAssistant.Core.ModelProtocol
 {
+    // One displayed source block. A missing origin still matters when other
+    // blocks show the same revision with an eligible result.
+    public sealed class ModelResourceOrigin
+    {
+        public string Resource { get; private set; }
+        public string Evidence { get; private set; }
+
+        public ModelResourceOrigin(string resource, string evidence)
+        {
+            Resource = resource;
+            Evidence = evidence;
+        }
+    }
+
     // An observation label, never an argument, permission or replacement ResourceRef.
     public sealed class ModelResourceReference
     {

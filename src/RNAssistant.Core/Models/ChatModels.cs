@@ -113,6 +113,7 @@ namespace RNAssistant.Core.Models
             var copy = (ChatMessage)MemberwiseClone();
             copy.ProjectedSourceMessageIds = null;
             copy.ProjectedEvidenceReferences = null;
+            copy.ProjectedResourceOrigins = null;
             copy.AgentCommunication = AgentCommunication?.CopyForContext();
             copy.RunViewState = RunViewState?.CopyForContext();
             copy.ResourceModelReferences = ResourceModelReferences?.ToList();
@@ -136,6 +137,8 @@ namespace RNAssistant.Core.Models
         public List<string> ProjectedSourceMessageIds { get; set; }
         [JsonIgnore]
         public List<string> ProjectedEvidenceReferences { get; set; }
+        [JsonIgnore]
+        internal IReadOnlyList<RNAssistant.Core.ModelProtocol.ModelResourceOrigin> ProjectedResourceOrigins { get; set; }
         public string Id { get; set; }
         public string Role { get; set; }
         public string Content { get; set; }

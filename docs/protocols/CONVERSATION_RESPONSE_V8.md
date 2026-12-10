@@ -346,6 +346,19 @@ checks and the bounded partial-finish recheck.
 
 ### Admission of evidence and references
 
+Before admission, the protocol client removes a redundant version label from
+a claim only when every displayed binding of that exact label points to one
+delivered E already cited in the same claim. The projection records these
+bindings when it labels a read result or adds `originEvidence` to an automatic
+observation. Grouped results retain each binding. An unbound occurrence or
+different origins prevent removal. Quoted text cannot create a binding.
+
+The client keeps the raw completion and records the removed pairs in
+`RemovedRedundantCitations` on the optional accepted trace. The normalized
+decision goes through ordinary journal, outcome and effect checks. A lone
+resource label, a different version or an E in another claim still fails
+admission. This rule applies to both response formats.
+
 A peer report marked `finish_evidence=message_id` supplies its own `m-…` ID.
 Copy that exact ID into `results[].evidence` for receipt of the report.
 The journal checks the applied inbox entry, retained message, sender, recipient,

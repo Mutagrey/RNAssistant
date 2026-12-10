@@ -293,7 +293,7 @@ namespace RNAssistant.Harness
             AssertTrue(ConversationResponseHistoryReader.Read(call).Success, "canonical history remains raw-decoder compatible");
         }
 
-        private static void ModelResourceReferencesBindSourceBlocks()
+        private static async Task ModelResourceReferencesBindSourceBlocks()
         {
             var scope = new ResourceAuthorityScopeId("workspace", "first");
             var foreignScope = new ResourceAuthorityScopeId("workspace", "second");
@@ -391,6 +391,52 @@ namespace RNAssistant.Harness
                 view.Content = header.ToString(Formatting.None);
                 AssertEqual(view.Content, ModelReferenceProjection.Project(new[] { view }).Single().Content,
                     "a header with an omitted body receives no source label");
+            }
+            await CheckGroupedReadCitations(reads);
+        }
+
+        private static async Task CheckGroupedReadCitations(ChatMessage[] reads)
+        {
+            // Two different excerpts share R1@v1. Only the last batch member
+            // has an unambiguous resource origin (R2@v1 from E3).
+            var calls = new List<ChatMessage>();
+            var results = new List<ChatMessage>();
+            for (int i = 0; i < reads.Length; i++)
+            {
+                var call = ContinuityCall(reads[i]);
+                call.AcceptedCallOrigin = new AcceptedToolCallOrigin("step", "attempt", i, reads.Length);
+                calls.Add(call);
+                reads[i].EvidenceReference = ModelReference.Create(ModelReferenceKind.Evidence, i + 1);
+                results.Add(new ModelResultProjection().Project(reads[i]));
+            }
+            var finish = ModelProtocolWire.WriteAcceptedDecision("finish", "Report excerpts.", "Read.",
+                outcome: ConversationOutcome.Completed, results: new[] {
+                    new ConversationResultClaim("Exact", new[] { "r2@V1", "E3" }, ConversationAssessment.Satisfied),
+                    new ConversationResultClaim("Ambiguous", new[] { "E1", "R1@v1" }, ConversationAssessment.Satisfied),
+                    new ConversationResultClaim("Other criterion", new[] { "R2@v1" }, ConversationAssessment.Satisfied),
+                    new ConversationResultClaim("Other version", new[] { "E3", "R2@v2" }, ConversationAssessment.Satisfied)
+                });
+            foreach (var strict in new[] { false, true })
+            {
+                var request = NewProtocolRequest(1, strict);
+                request.AcceptedMessages = request.AcceptedMessages.Concat(calls).Concat(results).ToArray();
+                request.ProjectReferences = ModelReferenceProjection.Project;
+                var trace = new List<LlmTraceRecord>();
+                request.Options.TraceSink = trace.Add;
+                var raw = strict ? "{\"response\":" + finish + "}" : finish;
+                var client = new ModelProtocolClient((settings, messages, options, stream, token) =>
+                    Task.FromResult(new LlmCompletionResult { Content = raw }));
+                var result = await client.GetResponseAsync(request, null, CancellationToken.None);
+                AssertTrue(result.Failure == null, "grouped read finish: " + result.Failure?.Message);
+                AssertEqual(raw, result.Completion.Content, "provider response stays exact");
+                var claims = result.Response.Results;
+                AssertEqual("E3", claims[0].Evidence.Single(), "remove only the redundant version, independent of order");
+                AssertEqual("E1,R1@v1", string.Join(",", claims[1].Evidence), "ambiguous origin needs admission");
+                AssertEqual("R2@v1", claims[2].Evidence.Single(), "never borrow evidence from another criterion");
+                AssertEqual("E3,R2@v2", string.Join(",", claims[3].Evidence), "different revision needs admission");
+                var removed = trace.Single(item => item.Type == "accepted").RemovedRedundantCitations.Single();
+                AssertEqual("R2@v1", removed.Resource, "trace records the removed duplicate");
+                AssertEqual("E3", removed.Evidence, "trace records the retained result");
             }
         }
 

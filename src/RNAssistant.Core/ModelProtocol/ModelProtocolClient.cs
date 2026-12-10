@@ -159,9 +159,10 @@ namespace RNAssistant.Core.ModelProtocol
                     var parsed = ModelProtocolWire.ParseCompletion(completion, request, options.ResponseFormat, out var normalizedReadPreamble);
                     if (parsed.Success)
                     {
-                        TraceAccepted(options, false, progress, completion.NativeToolCalls?.Count > 0, normalizedReadPreamble);
-                        var result = ModelProtocolResult.Accepted(parsed.Response, completion, contextUsage, sourceModelAttemptId,
-                            request.ProjectReferences == null ? new string[0] : ModelReferenceProjection.Delivered(wireMessages));
+                        var delivered = request.ProjectReferences == null ? new string[0] : ModelReferenceProjection.Delivered(wireMessages);
+                        var response = ModelReferenceProjection.RemoveRedundantCitations(parsed.Response, wireMessages, delivered, out var removed);
+                        TraceAccepted(options, false, progress, completion.NativeToolCalls?.Count > 0, normalizedReadPreamble, removed);
+                        var result = ModelProtocolResult.Accepted(response, completion, contextUsage, sourceModelAttemptId, delivered);
                         unadmitted = null;
                         return result;
                     }
@@ -366,13 +367,14 @@ namespace RNAssistant.Core.ModelProtocol
         }
 
         private static void TraceAccepted(LlmRequestOptions options, bool providerRefusal, ModelProtocolProgress progress,
-            bool normalizedNativeCalls = false, bool normalizedReadPreamble = false)
+            bool normalizedNativeCalls = false, bool normalizedReadPreamble = false, ModelResourceOrigin[] removed = null)
         {
             WriteOptionalTrace(options, new LlmTraceRecord
             {
                 Type = "accepted", RequestId = options.TraceRequestId, Purpose = options.TracePurpose,
                 NormalizedNativeCalls = normalizedNativeCalls,
                 NormalizedReadPreamble = normalizedReadPreamble,
+                RemovedRedundantCitations = removed,
                 Model = options.TraceSession == null ? null : options.TraceSession.Model,
                 ResponseFormat = options.ResponseFormat, ResponseStatus = providerRefusal ? AgentResponseStatuses.Refused : null,
                 // Parser diagnostics precede durable runtime acceptance and ID allocation.

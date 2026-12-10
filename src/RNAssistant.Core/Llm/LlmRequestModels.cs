@@ -170,6 +170,8 @@ namespace RNAssistant.Core.Llm
         public bool NormalizedNativeCalls { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool NormalizedReadPreamble { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public ModelResourceOrigin[] RemovedRedundantCitations { get; set; }
         public string[] ToolCallIds { get; set; }
         public string Purpose { get; set; }
         public string Endpoint { get; set; }
