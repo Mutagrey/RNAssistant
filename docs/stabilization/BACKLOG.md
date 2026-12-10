@@ -512,18 +512,16 @@ Owner: Web presentation; catalog protocol — соответствующий dom
 Owner: Application Workspace preparation / Core context и kernel admission.
 В [аудите](../audits/office-workspace-preparation-audit.md#сборка-контекста-и-стоимость-шага--2026-10-30)
 удалена eager hydration архива на каждом шаге и полный проход finish по JSONL/CAS.
-Остались линейный выбор metadata и `CaptureContextAuthority`: каждый шаг хеширует
-ранее прочитанные live files всей истории. `RestoreAcceptedHistory` при новом run
-также восстанавливает accepted bodies прежних runs. Это подтверждённая стоимость
-по исходникам; длительность на реальной машине ещё не измерена.
+При возобновлении Workspace `RestoreRunHistory` восстанавливает историю с первого
+пользовательского сообщения текущего запуска. `CaptureContextAuthority` выбирает
+источники из окна модели, заметок, задач и плана.
 
-Следующий ограниченный срез: измерить длинный чат/архив; выбрать bounded candidates
-до file refresh и сохранить current/unresolved guards; отдельно убрать ненужные
-старые тела из kernel startup, если его consumer не использует их. Acceptance:
-внешняя правка с прежними size/mtime не оставляет stale write authority; выбранный
-CAS проверяется точно, обязательные unknown/recovery facts не выпадают; compaction,
-restart, все result roles и два user turn сохраняют семантику. Без второго store,
-глобального кеша собранного prompt и инвалидации только по mtime.
+Осталось измерить на длинном чате и архиве стоимость отбора метаданных и подготовки
+контекста. При оптимизации сохранить точную проверку CAS, ограничения незавершённых
+операций и данные для восстановления. Внешняя правка с прежними размером и mtime
+должна лишать права записи по старому состоянию. Проверить compaction, перезапуск,
+все роли результатов и два последовательных запроса. Без второго хранилища
+и глобального кеша собранного промпта.
 
 ## Kernel fixture: external unknown — 2026-10-30
 

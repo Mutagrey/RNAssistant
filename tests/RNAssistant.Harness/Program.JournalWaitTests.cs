@@ -168,8 +168,7 @@ namespace RNAssistant.Harness
                                 else
                                 {
                                     var runtime = ports(session);
-                                    var continuation = AgentRunContinuation.RestoreWait(session.LastRun.KernelState, 0,
-                                        WorkspaceConversationService.RestoreAcceptedHistory(session, payloads, true));
+                                    var continuation = WorkspaceConversationService.RestoreContinuation(session, payloads);
                                     using (var input = correlated ? new ConversationRunInputChannel(inbox, session, (incoming, ct) => {
                                         PersistPeerInput(store, session, incoming, session.LastRun.RunId);
                                         return Task.FromResult(AgentMessage.User(ConversationInputMessage.ModelText(session.Messages.Single(item => item.Id == incoming.Id))));

@@ -638,48 +638,6 @@ namespace RNAssistant.Runtime
             }
         }
 
-        private async Task<WorkspaceRunResult> ExecutePendingAsync(WorkspaceDescriptor workspace,
-            string sessionId, string pendingId, bool approve, AppSettings settings,
-            Func<string> apiKeyProvider, Action<WorkspaceRunEvent> progress,
-            CancellationToken cancellationToken, string modelDigest, Action admitted, bool waitForLease)
-        {
-            if (workspace == null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(pendingId))
-                throw new ArgumentException("Workspace, session and pending confirmation are required.");
-            if (approve && (settings == null || string.IsNullOrWhiteSpace(settings.BaseUrl)))
-                throw new ArgumentException("The LLM endpoint and model are required after approval.", nameof(settings));
-            if (approve) ValidateMessageRoles(settings);
-            using (var runReservation = ReserveRun(sessionId, wait: waitForLease, cancellationToken: cancellationToken))
-            {
-                var session = _workspaces.LoadSession(_conversationStore, workspace, sessionId);
-                if (approve) ConversationRunPolicy.ForAcceptedRun(session);
-                var run = session?.LastRun?.KernelState;
-                if (run?.Summary.Lifecycle != RunLifecycle.AwaitingConfirmation ||
-                    run.Summary.PendingConfirmation?.PendingId != pendingId)
-                    throw new InvalidOperationException("Pending confirmation was not found or was already resolved.");
-                if (approve)
-                {
-                    if (ChatModes.Require(session.Mode) != ChatModes.Agent)
-                        throw new InvalidOperationException("This mode cannot approve a file mutation.");
-                    var resolved = ResolveContinuationSettings(session, settings, modelDigest);
-                    RegisterAgentScope(workspace, settings, apiKeyProvider);
-                    settings = resolved;
-                }
-                var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
-                var continuation = AgentRunContinuation.Restore(run, 0, history);
-                var ports = CreateRunPorts(workspace, session, settings ?? new AppSettings(), apiKeyProvider, progress,
-                    restorePendingObservation: approve, diagnostics: ReportModelRequestDiagnostics);
-                ports.ConfirmationClaimed += admitted;
-                return await RunControlledAsync(ports, apiKeyProvider, runReservation,
-                    cancellationToken, (token, channel) =>
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        return ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId, pendingId, continuation,
-                            ports, ports.Tools, ports, token, rejectPending: !approve, input: channel,
-                            suspendOnCancellation: SuspendOnCancellation, admission: _executionAdmission);
-                    }, acceptInput: approve).ConfigureAwait(false);
-            }
-        }
-
         private sealed class WorkspaceModelContext
         {
             [JsonProperty("completionFeedback", NullValueHandling = NullValueHandling.Ignore)]
@@ -750,34 +708,19 @@ namespace RNAssistant.Runtime
             return session;
         }
 
-        internal static IReadOnlyList<AgentMessage> RestoreAcceptedHistory(ChatSession session, ChatBlobStore payloads, bool currentRunOnly = false)
+        internal static IReadOnlyList<AgentMessage> RestoreRunHistory(ChatSession session, ChatBlobStore payloads)
         {
+            var messages = session.Messages;
+            var first = messages?.FindIndex(item => item != null && !item.ProtocolMessage &&
+                item.Role == "user" && item.RunId == session.LastRun?.RunId) ?? -1;
+            if (first < 0) throw new InvalidOperationException("Current workspace run has no durable user input.");
+
             var history = new List<AgentMessage>();
             ChatMessage previousAccepted = null;
-            var source = session.Messages ?? new List<ChatMessage>();
-            if (currentRunOnly)
+            for (var index = first; index < messages.Count; index++)
             {
-                var first = source.FindIndex(item => item != null && !item.ProtocolMessage &&
-                    item.Role == "user" && item.RunId == session.LastRun?.RunId);
-                if (first < 0) throw new InvalidOperationException("Current workspace run has no durable user input.");
-                source = source.Skip(first).ToList();
-            }
-            foreach (var item in source)
-            {
-                if (item == null || item.ExcludeFromModelContext && !item.ProtocolMessage)
-                {
-                    ConversationResponseHistoryReader.RequireCompleteBatch(previousAccepted);
-                    previousAccepted = null;
-                    continue;
-                }
-                if (item.Role == "user" && !item.ProtocolMessage)
-                {
-                    history.Add(AgentMessage.User(ConversationInputMessage.ModelText(item)));
-                    ConversationResponseHistoryReader.RequireCompleteBatch(previousAccepted);
-                    previousAccepted = null;
-                    continue;
-                }
-                if (item.Role == "assistant" && item.ProtocolMessage)
+                var item = messages[index];
+                if (item?.Role == "assistant" && item.ProtocolMessage)
                 {
                     var complete = AcceptedCallPayloadService.Hydrate(item, payloads);
                     var accepted = ConversationResponseHistoryReader.Read(complete);
@@ -791,13 +734,14 @@ namespace RNAssistant.Runtime
                 }
                 ConversationResponseHistoryReader.RequireCompleteBatch(previousAccepted);
                 previousAccepted = null;
-                if (item.ProtocolMessage && !string.IsNullOrWhiteSpace(item.ToolCallId))
+                if (item == null || item.ExcludeFromModelContext && !item.ProtocolMessage) continue;
+                if (item.Role == "user" && !item.ProtocolMessage)
+                    history.Add(AgentMessage.User(ConversationInputMessage.ModelText(item)));
+                else if (item.ProtocolMessage && !string.IsNullOrWhiteSpace(item.ToolCallId))
                 {
                     ToolResultWireReadResult parsed; string error;
                     if (!ToolResultHistoryReader.TryRead(item, out parsed, out error))
                         throw new InvalidOperationException("Stored workspace tool result is invalid: " + error);
-                    if (parsed.ToolCallId != item.ToolCallId)
-                        throw new InvalidOperationException("Stored workspace tool result is invalid: runtime ID mismatch.");
                     history.Add(AgentMessage.AcceptedToolResult(item.ToolCallId, parsed.Result.Message,
                         item.Content, item.ExecutionProgress, item.ResourceEvidence, item.ResourceEffect));
                 }

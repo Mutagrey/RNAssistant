@@ -124,8 +124,7 @@ namespace RNAssistant.Harness
                         journal.Rebuild();
                         var restored = chats.Load(actor.Id);
                         var state = restored.LastRun.KernelState;
-                        var continuation = AgentRunContinuation.Restore(state, 0,
-                            WorkspaceConversationService.RestoreAcceptedHistory(restored, payloads, true));
+                        var continuation = WorkspaceConversationService.RestoreConfirmation(restored, payloads);
                         ports = OpenPorts(restored);
                         result = ConversationRunCoordinator.ResumeAsync(id, state.Summary.PendingConfirmation.PendingId,
                             continuation, ports, ports.Tools, ports, timeout.Token).GetAwaiter().GetResult();
@@ -393,8 +392,7 @@ namespace RNAssistant.Harness
                                     new ConversationRunInput(settings, session.Context, executor.GetControllerTools().ToArray()), null).GetAwaiter().GetResult();
                                 else
                                 {
-                                    var continuation = AgentRunContinuation.Restore(session.LastRun.KernelState, 0,
-                                        WorkspaceConversationService.RestoreAcceptedHistory(session, payloads, true));
+                                    var continuation = WorkspaceConversationService.RestoreConfirmation(session, payloads);
                                     var ports = workspacePorts(session);
                                     ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId, approval.PendingId, continuation,
                                         ports, ports.Tools, ports, CancellationToken.None, rejectPending: fault == "confirm-deny").GetAwaiter().GetResult();

@@ -68,15 +68,73 @@ namespace RNAssistant.Runtime
             if (changedPolicy && pending?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
             {
                 var ports = CreateRunPorts(workspace, session, settings, apiKeyProvider, progress);
-                var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
-                await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId, pending.Summary.PendingConfirmation.PendingId,
-                    AgentRunContinuation.Restore(pending, 0, history), ports, ports.Tools, ports, cancellationToken,
-                    rejectPending: true, admission: _executionAdmission).ConfigureAwait(false);
+                var continuation = RestoreConfirmation(session, _storage.Payloads);
+                await ResumeConfirmationAsync(ports, pending.Summary.PendingConfirmation.PendingId, continuation,
+                    approve: false, token: cancellationToken).ConfigureAwait(false);
             }
             if (ConversationInboxService.HasPendingWait(session))
                 throw new InvalidOperationException("Resume the saved wait before starting another run.");
             if (session.LastRun?.KernelState?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
                 throw new InvalidOperationException("The pending approval must be resolved before another turn.");
+        }
+
+        private async Task<WorkspaceRunResult> ExecutePendingAsync(WorkspaceDescriptor workspace,
+            string sessionId, string pendingId, bool approve, AppSettings settings,
+            Func<string> apiKeyProvider, Action<WorkspaceRunEvent> progress,
+            CancellationToken cancellationToken, string modelDigest, Action admitted, bool waitForLease)
+        {
+            if (workspace == null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(pendingId))
+                throw new ArgumentException("Workspace, session and pending confirmation are required.");
+            if (approve && (settings == null || string.IsNullOrWhiteSpace(settings.BaseUrl)))
+                throw new ArgumentException("The LLM endpoint and model are required after approval.", nameof(settings));
+            if (approve) ValidateMessageRoles(settings);
+            using (var runReservation = ReserveRun(sessionId, wait: waitForLease, cancellationToken: cancellationToken))
+            {
+                var session = _workspaces.LoadSession(_conversationStore, workspace, sessionId);
+                if (approve) ConversationRunPolicy.ForAcceptedRun(session);
+                if (ConversationInboxService.PendingConfirmationId(session) != pendingId)
+                    throw new InvalidOperationException("Pending confirmation was not found or was already resolved.");
+                if (approve)
+                {
+                    if (ChatModes.Require(session.Mode) != ChatModes.Agent)
+                        throw new InvalidOperationException("This mode cannot approve a file mutation.");
+                    var resolved = ResolveContinuationSettings(session, settings, modelDigest);
+                    RegisterAgentScope(workspace, settings, apiKeyProvider);
+                    settings = resolved;
+                }
+                var continuation = RestoreConfirmation(session, _storage.Payloads);
+                var ports = CreateRunPorts(workspace, session, settings ?? new AppSettings(), apiKeyProvider, progress,
+                    restorePendingObservation: approve, diagnostics: ReportModelRequestDiagnostics);
+                ports.ConfirmationClaimed += admitted;
+                return await RunControlledAsync(ports, apiKeyProvider, runReservation,
+                    cancellationToken, (token, channel) =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return ResumeConfirmationAsync(ports, pendingId, continuation, approve, token, channel);
+                    }, acceptInput: approve).ConfigureAwait(false);
+            }
+        }
+
+        internal static AgentRunContinuation RestoreConfirmation(ChatSession session, ChatBlobStore payloads)
+        {
+            return AgentRunContinuation.Restore(session.LastRun.KernelState, 0, RestoreRunHistory(session, payloads));
+        }
+
+        private Task<AgentRunResult> ResumeConfirmationAsync(WorkspacePorts ports, string pendingId,
+            AgentRunContinuation continuation, bool approve, CancellationToken token, IRunInputChannel input = null)
+        {
+            return ConversationRunCoordinator.ResumeAsync(ports.Session.LastRun.RunId, pendingId, continuation,
+                ports, ports.Tools, ports, token, rejectPending: !approve, input: input,
+                suspendOnCancellation: SuspendOnCancellation, admission: _executionAdmission);
+        }
+
+        internal static AgentRunContinuation RestoreContinuation(ChatSession session, ChatBlobStore payloads)
+        {
+            var history = RestoreRunHistory(session, payloads);
+            var state = session.LastRun.KernelState;
+            return ConversationInboxService.HasPendingWait(session)
+                ? AgentRunContinuation.RestoreWait(state, 0, history)
+                : AgentRunContinuation.RestoreCheckpoint(state, 0, history);
         }
 
         private async Task<WorkspaceRunResult> ContinueOwnedAsync(WorkspaceDescriptor workspace,
@@ -94,10 +152,7 @@ namespace RNAssistant.Runtime
                 if (session.LastRun.InterruptedToolId != null || session.LastRun.InterruptedEffectPossible ||
                     session.Messages.Any(item => item.RunId == request.RunId && item.ProtocolMessage && item.ExcludeFromModelContext))
                     throw new InvalidOperationException("An interrupted tool exchange requires explicit inspection/new input, not same-run continuation.");
-                var waiting = ConversationInboxService.HasPendingWait(session);
-                var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
-                var continuation = waiting ? AgentRunContinuation.RestoreWait(session.LastRun.KernelState, 0, history)
-                    : AgentRunContinuation.RestoreCheckpoint(session.LastRun.KernelState, 0, history);
+                var continuation = RestoreContinuation(session, _storage.Payloads);
                 var ports = CreateRunPorts(workspace, session, settings, apiKeyProvider, progress,
                     diagnostics: ReportModelRequestDiagnostics);
                 var acceptance = ports.Acceptance;

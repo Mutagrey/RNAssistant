@@ -335,7 +335,7 @@ namespace RNAssistant.Harness
                 journal.Rebuild();
                 var restored = chats.Load(actor.Id);
                 var tracker = new AgentProgressTracker();
-                tracker.Restore(WorkspaceConversationService.RestoreAcceptedHistory(restored, new ChatBlobStore(paths), true));
+                tracker.Restore(WorkspaceConversationService.RestoreRunHistory(restored, new ChatBlobStore(paths)));
                 AssertEqual(manual, tracker.InspectionRequired, "only the matching fresh observation satisfies inspection");
                 AssertEqual(manual, tracker.RequiresManualInspection, "incomplete inspection requires manual verification after rebuild");
                 AssertEqual(1, restored.Messages.Count(item => item.ToolName == tool &&
