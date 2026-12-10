@@ -252,21 +252,13 @@ namespace RNAssistant.Runtime
             title = title.Length > 192 ? title.Substring(0, 192).TrimEnd() : title;
             var fork = store.CreateTransient("Workspace", workspace.WorkspaceId, workspace.Name, title + " (ветка)");
             fork.WorkspaceId = workspace.WorkspaceId;
-            fork.ParentSessionId = source.Id;
-            fork.ParentSessionRevision = source.Revision;
-            fork.ForkedThroughMessageId = source.Messages[index].Id;
-            fork.Model = source.Model;
-            fork.Mode = source.Mode;
-            fork.MutationPolicy = source.MutationPolicy;
-            fork.ReasoningEnabled = source.ReasoningEnabled;
             fork.Context = source.Context == null ? null :
                 JsonConvert.DeserializeObject<DocumentContext>(JsonConvert.SerializeObject(source.Context));
-            fork.Messages = JsonConvert.DeserializeObject<List<ChatMessage>>(
+            var copiedMessages = JsonConvert.DeserializeObject<List<ChatMessage>>(
                 JsonConvert.SerializeObject(source.Messages.Take(index + 1))) ?? new List<ChatMessage>();
-            ToolProtocolMessages.ExcludeUnmatchedToolCalls(fork.Messages);
+            ChatSessionNormalizer.PrepareForkHistory(source, fork, source.Messages[index].Id, copiedMessages);
 
             var retainedIds = WorkspaceMessageArtifactIds(fork.Messages, source);
-            var attachmentStore = attachments;
             foreach (var message in fork.Messages)
             {
                 for (var referenceIndex = 0; referenceIndex < (message.ResourceRefs?.Count ?? 0); referenceIndex++)
@@ -281,7 +273,7 @@ namespace RNAssistant.Runtime
                 if (ChatResourceUri.TryParseArtifactRevision(message.HtmlWorkspaceCheckpoint,
                         out checkpointOwner, out checkpointArtifact, out checkpointRevision) && checkpointOwner == source.Id)
                     message.HtmlWorkspaceCheckpoint = ChatResourceUri.RebaseArtifactRevision(message.HtmlWorkspaceCheckpoint, fork.Id);
-                attachmentStore.CloneMessageAttachments(message);
+                attachments.CloneMessageAttachments(message);
             }
             fork.Artifacts = (source.Artifacts ?? new List<ChatArtifact>())
                 .Where(artifact => artifact != null && retainedIds.Contains(artifact.Id))
@@ -293,14 +285,7 @@ namespace RNAssistant.Runtime
                 throw new InvalidOperationException("Conversation storage does not provide artifact-body reads.");
             TaskListPublication.PrepareFork(source, fork, artifactBodies.LoadArtifactBody);
             ContextCompactionRuntime.PrepareFork(source, fork, artifactBodies.LoadArtifactBody);
-            var retainedReferences = new HashSet<string>(fork.Messages
-                .SelectMany(message => message.ResourceModelReferences ?? new List<ModelResourceReference>())
-                .Select(reference => reference.ExactKey), StringComparer.Ordinal);
-            fork.ResourceReferenceIndex = (source.ResourceReferenceIndex ?? new List<ModelResourceReference>())
-                .Where(reference => retainedReferences.Contains(reference.ExactKey)).ToList();
-            fork.ToolCallReferenceSequence = source.ToolCallReferenceSequence;
-            fork.EvidenceReferenceSequence = source.EvidenceReferenceSequence;
-            fork.ReferenceContractVersion = source.ReferenceContractVersion;
+            RetainMessageReferences(fork, source.ResourceReferenceIndex);
             if (fork.Artifacts.Any(item => item.Kind == ChatArtifactKinds.TaskList))
                 new WorkspaceTaskListObserver(paths, store, new ChatBlobStore(paths), fork, authority, mutations).CommitFork();
             else store.Commit(fork, new ConversationCommit());
@@ -332,21 +317,7 @@ namespace RNAssistant.Runtime
             var previousIds = session.Messages.Select(message => message.Id).ToArray();
             var removed = ToolProtocolMessages.SelectMessagesForDeletion(session.Messages, index);
             session.Messages.RemoveAll(message => removed.Contains(message));
-            session.LastRun = null;
-            session.LastContextReceipt = null;
-            session.ContextCheckpoints = new List<ContextCheckpoint>();
-            session.ActiveContextCheckpointId = null;
-            session.ActiveTaskListArtifactId = null;
-            session.ActivePlanDocumentArtifactId = null;
-            session.ArtifactLinks = new List<ChatArtifactLink>();
-            var retainedIds = WorkspaceMessageArtifactIds(session.Messages, session);
-            session.Artifacts = (session.Artifacts ?? new List<ChatArtifact>())
-                .Where(artifact => artifact != null && retainedIds.Contains(artifact.Id)).ToList();
-            var retainedReferences = new HashSet<string>(session.Messages
-                .SelectMany(message => message.ResourceModelReferences ?? new List<ModelResourceReference>())
-                .Select(reference => reference.ExactKey), StringComparer.Ordinal);
-            session.ResourceReferenceIndex = (session.ResourceReferenceIndex ?? new List<ModelResourceReference>())
-                .Where(reference => retainedReferences.Contains(reference.ExactKey)).ToList();
+            ResetEditedHistory(session, session.Messages);
             new WorkspaceTaskListObserver(paths, store, payloads ?? new ChatBlobStore(paths), session, authority, mutations)
                 .CommitHistoryReset(ConversationCommit.RewriteHistory(previousIds, session.Messages), messageId);
         }
@@ -366,6 +337,12 @@ namespace RNAssistant.Runtime
             previousIds = session.Messages.Select(message => message.Id).ToArray();
             var source = JsonConvert.DeserializeObject<ChatMessage>(JsonConvert.SerializeObject(session.Messages[index]));
             session.Messages = session.Messages.Take(index).ToList();
+            ResetEditedHistory(session, session.Messages.Concat(new[] { source }));
+            return source;
+        }
+
+        private static void ResetEditedHistory(ChatSession session, IEnumerable<ChatMessage> artifactSources)
+        {
             session.LastRun = null;
             session.LastContextReceipt = null;
             session.ContextCheckpoints = new List<ContextCheckpoint>();
@@ -373,15 +350,19 @@ namespace RNAssistant.Runtime
             session.ActiveTaskListArtifactId = null;
             session.ActivePlanDocumentArtifactId = null;
             session.ArtifactLinks = new List<ChatArtifactLink>();
-            var retainedIds = WorkspaceMessageArtifactIds(session.Messages.Concat(new[] { source }), session);
+            var retainedIds = WorkspaceMessageArtifactIds(artifactSources, session);
             session.Artifacts = (session.Artifacts ?? new List<ChatArtifact>())
                 .Where(artifact => artifact != null && retainedIds.Contains(artifact.Id)).ToList();
-            var retainedReferences = new HashSet<string>(session.Messages
+            RetainMessageReferences(session, session.ResourceReferenceIndex);
+        }
+
+        private static void RetainMessageReferences(ChatSession session, IEnumerable<ModelResourceReference> references)
+        {
+            var keys = new HashSet<string>(session.Messages
                 .SelectMany(message => message.ResourceModelReferences ?? new List<ModelResourceReference>())
                 .Select(reference => reference.ExactKey), StringComparer.Ordinal);
-            session.ResourceReferenceIndex = (session.ResourceReferenceIndex ?? new List<ModelResourceReference>())
-                .Where(reference => retainedReferences.Contains(reference.ExactKey)).ToList();
-            return source;
+            session.ResourceReferenceIndex = (references ?? Enumerable.Empty<ModelResourceReference>())
+                .Where(reference => keys.Contains(reference.ExactKey)).ToList();
         }
 
         private static HashSet<string> WorkspaceMessageArtifactIds(IEnumerable<ChatMessage> messages, ChatSession source)

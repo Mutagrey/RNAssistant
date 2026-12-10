@@ -219,25 +219,13 @@ namespace RNAssistant.Office
                     source.DocumentKey,
                     source.DocumentTitle,
                     ChatSessionService.BuildForkTitle(source));
-                fork.ParentSessionId = source.Id;
-                fork.ToolCallReferenceSequence = source.ToolCallReferenceSequence;
-                fork.EvidenceReferenceSequence = source.EvidenceReferenceSequence;
-                fork.ReferenceContractVersion = source.ReferenceContractVersion;
                 fork.ResourceReferenceIndex = source.ResourceReferenceIndex.ToList();
                 fork.DocumentAuthorityId = source.DocumentAuthorityId;
                 fork.DocumentPath = source.DocumentPath;
-                fork.ParentSessionRevision = source.Revision;
-                fork.ForkedThroughMessageId = targetIndex < 0 ? null : sourceMessages[targetIndex].Id;
-                fork.Model = source.Model;
                 ConversationRunPolicy.RequireCurrentSession(source);
-                fork.Mode = source.Mode;
-                fork.MutationPolicy = source.MutationPolicy;
-                fork.ReasoningEnabled = source.ReasoningEnabled;
                 fork.Context = ChatCloneService.CloneContext(LoadContext(source)) ?? CreateEmptyContext();
-                fork.Messages = targetIndex < 0
-                    ? new List<ChatMessage>()
-                    : ChatCloneService.CloneMessages(sourceMessages.Take(targetIndex + 1));
-                ToolProtocolMessages.ExcludeUnmatchedToolCalls(fork.Messages);
+                ChatSessionNormalizer.PrepareForkHistory(source, fork, targetIndex < 0 ? null : sourceMessages[targetIndex].Id,
+                    targetIndex < 0 ? new List<ChatMessage>() : ChatCloneService.CloneMessages(sourceMessages.Take(targetIndex + 1)));
                 foreach (var message in fork.Messages)
                 {
                     _attachmentStore.CloneMessageAttachments(message);

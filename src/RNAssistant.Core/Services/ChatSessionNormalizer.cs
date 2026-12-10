@@ -7,6 +7,23 @@ namespace RNAssistant.Core.Services
 {
     public static class ChatSessionNormalizer
     {
+        public static void PrepareForkHistory(ChatSession source, ChatSession fork, string throughMessageId,
+            List<ChatMessage> copiedMessages)
+        {
+            fork.ParentSessionId = source.Id;
+            fork.ParentSessionRevision = source.Revision;
+            fork.ForkedThroughMessageId = throughMessageId;
+            fork.ToolCallReferenceSequence = source.ToolCallReferenceSequence;
+            fork.EvidenceReferenceSequence = source.EvidenceReferenceSequence;
+            fork.ReferenceContractVersion = source.ReferenceContractVersion;
+            fork.Model = source.Model;
+            fork.Mode = source.Mode;
+            fork.MutationPolicy = source.MutationPolicy;
+            fork.ReasoningEnabled = source.ReasoningEnabled;
+            fork.Messages = copiedMessages;
+            ToolProtocolMessages.ExcludeUnmatchedToolCalls(fork.Messages);
+        }
+
         public static void Normalize(ChatSession session, string host, string documentKey, string documentTitle)
         {
             Normalize(session, host, documentKey, documentTitle, null);
