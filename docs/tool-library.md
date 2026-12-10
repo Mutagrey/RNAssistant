@@ -1287,6 +1287,13 @@ not receive fabricated RNAssistant history.
 
 ## Custom package history and authoring
 
+The Library suggests unused ids such as `excel.new`, `excel.new2` and
+`excel.format.sales.copy`. A legacy id can stay on an existing tool. Editing
+a JavaScript tool preserves its custom title. A title equal to the saved id
+follows a rename. For VBA, the entry manifest supplies the title. Copying
+updates the manifest id and any matching default title. When renaming by
+hand, enter the same id in the editor and the manifest.
+
 Dynamic authoring follows Tool Inspector and Host Fabric target pinning. Its target
 contract is:
 

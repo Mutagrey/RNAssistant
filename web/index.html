@@ -310,7 +310,7 @@
             <div data-rna-editor-tabs="tool"></div>
             <div class="tool-form library-editor-scroll" id="toolForm">
               <div class="form-grid tool-editor-page" data-tool-page-view="main">
-                <label class="wide">Идентификатор и название<input id="toolIdInput" placeholder="excel.normalize_table"></label>
+                <label class="wide"><span id="toolIdLabel">ID инструмента</span><input id="toolIdInput" placeholder="excel.normalize.table"></label>
                 <label>Приложение<select id="toolHostInput"><option>Common</option><option>Excel</option><option>Word</option><option>PowerPoint</option><option>Outlook</option></select></label>
                 <label>Исполнитель<select id="toolExecutorInput"><option>vba</option><option>js</option><option>builtin</option></select></label>
                 <div class="tool-form-flags wide"><label class="checkline"><input type="checkbox" id="toolConfirmInput"> Подтверждение перед изменением документа</label></div>
@@ -1215,8 +1215,9 @@
   <script src="js/app-tools-structured.js?v=library-ux-20260903-1"></script>
   <script src="js/app-tools-actions.js?v=tree-actions-20261120"></script>
   <script src="js/app-tools-documentation.js?v=tool-docs-20260906-1"></script>
-  <script src="js/app-tools.js?v=tree-actions-20261120"></script>
-  <script src="js/app-skills.js?v=skill-ids-20261210"></script>
+  <script src="js/app-library-identity.js?v=20261210"></script>
+  <script src="js/app-tools.js?v=library-ids-20261210"></script>
+  <script src="js/app-skills.js?v=library-ids-20261210"></script>
   <script src="js/app-text-diff.js?v=compact-tool-card-20261029-2"></script>
   <script src="js/app-browser-source-diff.js"></script>
   <script src="js/app-vba-actions.js?v=vba-upload-20260906-1"></script>

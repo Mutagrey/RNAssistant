@@ -327,14 +327,6 @@ function inferredVbaComponentName(tool) {
   return ("RNA_" + raw).slice(0, 31);
 }
 
-function uniqueDraftToolId(base) {
-  var id = base, suffix = 2;
-  while (state.tools.some(function (tool) { return String(tool.Id || "").toLowerCase() === id.toLowerCase(); })) {
-    id = base + "_" + suffix++;
-  }
-  return id;
-}
-
 function newVbaToolSource(id, host) {
   var manifest = {
     protocolVersion: 1, id: id, host: host, name: id, description: "",
@@ -348,7 +340,7 @@ function newVbaToolSource(id, host) {
     '    Err.Raise vbObjectError + 1, "Run", "Tool implementation is not configured."\nEnd Function\n';
 }
 
-function cloneVbaToolComponents(source, id) {
+function cloneVbaToolSource(source, id) {
   var components = toolComponents(source).map(function (component) { return JSON.parse(JSON.stringify(component)); });
   var entry = components[0];
   if (!entry || entry.Type !== "StdModule") throw new Error("У пакета отсутствует входной StdModule.");
@@ -358,12 +350,13 @@ function cloneVbaToolComponents(source, id) {
     throw new Error("Для клонирования нужен корректный manifest инструмента.");
   var manifest = JSON.parse(code.slice(start + open.length, end).split(/\r\n|\n|\r/)
     .map(function (line) { return line.replace(/^\s*' ?/, ""); }).join("\n"));
+  if (manifest.name === manifest.id) manifest.name = id;
   manifest.id = id;
   var newline = code.indexOf("\r\n") >= 0 ? "\r\n" : code.indexOf("\r") >= 0 ? "\r" : "\n";
   entry.Code = code.slice(0, start + open.length) + newline +
     JSON.stringify(manifest, null, 2).split("\n").map(function (line) { return "' " + line; }).join(newline) +
     newline + "' " + code.slice(end);
-  return components;
+  return { components: components, name: manifest.name || id };
 }
 
 function writableToolLibraryItems(tools) {
@@ -720,6 +713,7 @@ function renderToolEditor() {
     (skill._sourceConflict ? " · Исходник изменился: черновик сохранён, запись заблокирована" : skill._sourceError ? " · Ошибка чтения: обновите Library" : sourceUnavailable ? " · Загрузка исходника…" : "")) : "";
   if ($("createToolFromBuiltinButton")) $("createToolFromBuiltinButton").hidden = !builtIn;
   $("toolEnabledInput").checked = skill ? skill.Enabled !== false : false;
+  $("toolIdLabel").textContent = isVba ? "ID инструмента (как в манифесте VBA)" : "ID инструмента";
   $("toolIdInput").value = skill ? (skill.Id || "") : "";
   $("toolHostInput").value = skill ? (skill.Host || "Common") : "Common";
   $("toolExecutorInput").value = skill ? (skill.Executor || (builtIn ? "builtin" : "vba")) : "vba";
@@ -831,12 +825,14 @@ function syncSelectedToolFromEditor() {
 
   syncSelectedToolComponentFromEditor(skill);
 
-  skill.Id = $("toolIdInput").value.trim();
+  var id = $("toolIdInput").value.trim();
   skill.Executor = $("toolExecutorInput").value;
   skill.RequiresConfirmation = $("toolConfirmInput").checked;
-  if (String(skill.Executor || "").toLowerCase() !== "vba") {
+  if (String(skill.Executor || "").toLowerCase() === "vba") {
+    skill.Id = id;
+  } else {
+    renameLibraryDraft(skill, id, state.toolLibraryBaselineItems);
     skill.Host = $("toolHostInput").value;
-    skill.Name = skill.Id;
     skill.Description = $("toolDescriptionInput").value;
     skill.ArgumentSchemaJson = $("toolSchemaInput").value || emptyToolSchema();
     skill.Code = $("toolCodeInput").value;
@@ -951,12 +947,12 @@ function bindToolActions() {
       log("JavaScript инструменты отключены в настройках.", "error");
       return;
     }
-    var id = uniqueDraftToolId(state.host.toLowerCase() + ".new_tool");
+    var id = nextLibraryDraftId("tool");
     var code = isJs ? "return RN.resources.names();" : newVbaToolSource(id, state.host);
     state.tools.push({
       Id: id,
       Host: state.host,
-      Name: "new_tool",
+      Name: id,
       Description: "",
       ArgumentSchemaJson: isJs ? emptyJsToolSchema() : emptyToolSchema(),
       Executor: isJs ? "js" : "vba",
@@ -991,14 +987,17 @@ function bindToolActions() {
       return;
     }
 
-    var id = uniqueDraftToolId((source.Id || "tool") + ".copy");
-    var components;
-    try { components = String(source.Executor || "").toLowerCase() === "js" ? [] : cloneVbaToolComponents(source, id); }
-    catch (error) { log(error.message, "error"); return; }
+    var id = nextLibraryDraftId("tool", source);
+    var copy = { components: [], name: id };
+    if (String(source.Executor || "").toLowerCase() !== "js") {
+      try { copy = cloneVbaToolSource(source, id); }
+      catch (error) { log(error.message, "error"); return; }
+    }
+    var components = copy.components;
     state.tools.push({
       Id: id,
       Host: source.Host || state.host || "Common",
-      Name: id,
+      Name: copy.name,
       Description: source.Description || "",
       Display: source.Display ? JSON.parse(JSON.stringify(source.Display)) : null,
       ArgumentSchemaJson: source.ArgumentSchemaJson || emptyToolSchema(),
@@ -1052,10 +1051,11 @@ function bindToolActions() {
     var control = $(id);
     if (!control) return;
     control.addEventListener(control.type === "checkbox" || control.tagName === "SELECT" ? "change" : "input", function () {
-      if (id === "toolIdInput") {
-        $("toolEditorTitle").textContent = control.value.trim() || "Инструмент";
-      }
       markToolLibraryDirty();
+      if (id === "toolIdInput") {
+        var tool = state.tools[state.selectedToolIndex];
+        $("toolEditorTitle").textContent = tool.Name || tool.Id || "Инструмент";
+      }
     });
   });
 }

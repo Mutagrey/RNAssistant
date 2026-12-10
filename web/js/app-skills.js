@@ -672,15 +672,7 @@ function syncSelectedSkillFromEditor() {
   if (!skill || skill.BuiltIn) return;
 
   captureSelectedSkillResource(skill);
-  var id = $("skillIdInput").value.trim();
-  if (id !== skill.Id) {
-    var original = skill._baseId && state.skillLibraryBaselineItems.find(function (record) {
-      return record.baseId === skill._baseId;
-    });
-    var initial = original ? original.comparable : skill;
-    if (!initial.Name || initial.Name === initial.Id) skill.Name = id;
-    skill.Id = id;
-  }
+  renameLibraryDraft(skill, $("skillIdInput").value.trim(), state.skillLibraryBaselineItems);
   skill.Host = $("skillHostInput").value;
   skill.Description = $("skillDescriptionInput").value;
   skill.Enabled = $("skillEnabledInput").checked;
@@ -1015,26 +1007,6 @@ function acknowledgeSkillBodySaves(submittedSkills, mutations, result) {
   });
 }
 
-function nextSkillDraftId(source) {
-  var base = "skills.common.new";
-  if (source) {
-    var parts = String(source.Id || "").toLowerCase().match(/[a-z][a-z0-9]*/g) || [];
-    if (parts[0] === "skills") parts.shift();
-    base = "skills." + (parts.join(".") || "common") + ".copy";
-  }
-  var taken = new Set(state.skillLibraryBaselineItems.map(function (record) { return record.id; }));
-  state.skills.concat(state.tools || []).forEach(function (item) {
-    taken.add(String(item.Id || "").toLowerCase());
-    taken.add(String(item._baseId || "").toLowerCase());
-  });
-  for (var number = 1; ; number++) {
-    var suffix = number === 1 ? "" : String(number);
-    var id = base + suffix;
-    if (id.length > 128) id = "skills.common.copy" + suffix;
-    if (!taken.has(id)) return id;
-  }
-}
-
 function skillWithBodyDraft(skill, body) {
   ensureSkillSourceState(skill);
   skill._sourceDrafts[""] = body; skill._sourceLoaded[""] = true; skill._sourceDirty[""] = true;
@@ -1142,7 +1114,7 @@ function bindSkillActions() {
   $("addSkillButton").addEventListener("click", function () {
     if (typeof syncSelectedLibraryItem === "function") syncSelectedLibraryItem();
     else if (state.selectedInstructionKind === "skill") syncSelectedSkillFromEditor();
-    var id = nextSkillDraftId();
+    var id = nextLibraryDraftId("skill");
     state.skills.push(skillWithBodyDraft({
       Id: id,
       Host: "Common",
@@ -1169,7 +1141,7 @@ function bindSkillActions() {
       return;
     }
 
-    var id = nextSkillDraftId(source);
+    var id = nextLibraryDraftId("skill", source);
     state.skills.push(skillWithBodyDraft({
       Id: id,
       Host: source.Host || "Common",

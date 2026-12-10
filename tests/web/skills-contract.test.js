@@ -18,6 +18,7 @@ context.state = {
 };
 context.$ = () => null;
 context.updateSkillSaveButton = () => {};
+vm.runInContext(fs.readFileSync(path.join(root, "web/js/app-library-identity.js"), "utf8"), context);
 vm.runInContext(source, context, { filename: "app-skills.js" });
 
 function item(id, revision, description = "Description") {
@@ -149,20 +150,20 @@ function library(skills) {
 
 {
   context.state.skills = [];
-  const first = context.nextSkillDraftId();
+  const first = context.nextLibraryDraftId("skill");
   assert.equal(first, "skills.common.new");
   context.state.skills.push({ Id: first });
-  assert.equal(context.nextSkillDraftId(), "skills.common.new2");
+  assert.equal(context.nextLibraryDraftId("skill"), "skills.common.new2");
 
   const legacy = { Id: "Excel.sales_analysis" };
-  const copy = context.nextSkillDraftId(legacy);
+  const copy = context.nextLibraryDraftId("skill", legacy);
   assert.equal(copy, "skills.excel.sales.analysis.copy");
   context.state.skills.push({ Id: "skills.other.draft", _baseId: copy });
-  assert.equal(context.nextSkillDraftId(legacy), copy + "2", "a pending rename still owns the published ID");
+  assert.equal(context.nextLibraryDraftId("skill", legacy), copy + "2", "a pending rename still owns the published ID");
   context.state.tools = [{ Id: copy.toUpperCase() + "2" }];
-  assert.equal(context.nextSkillDraftId(legacy), copy + "3");
-  assert.equal(context.nextSkillDraftId({ Id: first }), first + ".copy");
-  const longCopy = context.nextSkillDraftId({ Id: "skills." + "a".repeat(121) });
+  assert.equal(context.nextLibraryDraftId("skill", legacy), copy + "3");
+  assert.equal(context.nextLibraryDraftId("skill", { Id: first }), first + ".copy");
+  const longCopy = context.nextLibraryDraftId("skill", { Id: "skills." + "a".repeat(121) });
   assert.ok(longCopy.length <= 128);
   assert.match(longCopy, /^skills(?:\.[a-z][a-z0-9]*)+$/);
   console.log("PASS skill contract: new drafts and copies use available authoring IDs");
