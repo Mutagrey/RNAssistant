@@ -48,7 +48,7 @@ namespace RNAssistant.Runtime
                 }
                 // Empty directory-search pages are advanced inside the runtime, not by the model.
                 // The budget and exact-source revalidation remain in ResourceTextSearch.
-                var page = _search.SearchWithAutomaticPaging(request, _files.SearchSources(request, token), token);
+                var page = _search.SearchModel(request, _files.SearchSources(request, token), token);
                 _search.RecordResult(context.Execution.RunId, context.Execution.Call.Id, page);
                 _observation?.Record(request, page, context.Execution.RunId + ":" + context.Execution.StepId);
                 return Return(ToolResult.Ok(page.ScanComplete && page.SourceComplete ? "Selected text scope searched completely." :

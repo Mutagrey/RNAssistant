@@ -86,7 +86,7 @@ namespace RNAssistant.Harness
                         return open(token);
                     };
                     AssertEqual("resource_search_stale", RuntimeThrows<ResourceRequestException>(() =>
-                        new ResourceTextSearch().SearchWithAutomaticPaging(query, sources, CancellationToken.None)).ErrorCode,
+                        new ResourceTextSearch().SearchModel(query, sources, CancellationToken.None)).ErrorCode,
                         "single-page late " + change + " invalidates the total");
                     Directory.Delete(directory, true);
                 }
@@ -339,12 +339,12 @@ namespace RNAssistant.Harness
                 }).ToList()
             };
             var autoRequest = new ResourceTextSearchRequest { Scope = "workspace", Query = "needle" };
-            var autoPage = new ResourceTextSearch().SearchWithAutomaticPaging(autoRequest, sources, CancellationToken.None);
+            var autoPage = new ResourceTextSearch().SearchModel(autoRequest, sources, CancellationToken.None);
             AssertEqual("0249.txt", autoPage.Matches.Single().Target, "runtime skips empty search pages");
             AssertTrue(bodyOpens == 250 && revisionChecks == 250, "each pin is checked once before returning hidden pages");
             sources.Items[0].CurrentReference = token => new ResourceRef("rna://fixture/0", "r3");
             AssertEqual("resource_search_stale", RuntimeThrows<ResourceRequestException>(() =>
-                new ResourceTextSearch().SearchWithAutomaticPaging(autoRequest, sources, CancellationToken.None)).ErrorCode,
+                new ResourceTextSearch().SearchModel(autoRequest, sources, CancellationToken.None)).ErrorCode,
                 "a new revision of the same bytes on a hidden page invalidates the total");
             AssertTrue(autoPage.ScanComplete && autoPage.SourceComplete && autoPage.Continuation == null,
                 "runtime completed sparse search without additional model turns");

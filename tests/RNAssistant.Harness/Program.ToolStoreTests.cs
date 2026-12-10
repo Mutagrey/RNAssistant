@@ -607,11 +607,11 @@ namespace RNAssistant.Harness
                         skillParameters["anyOf"] == null &&
                         skillParameters.SelectToken("properties.referencePath") == null,
                     "prompt exposes a dedicated skill-core schema");
-                AssertTrue(promptTools.OfType<JObject>().Any(item =>
-                        string.Equals((string)item.SelectToken("function.name"),
-                            SkillAuthoringCatalog.ReferenceUpsertToolId,
-                            StringComparison.Ordinal)),
-                    "prompt exposes dedicated skill-reference authoring");
+                var names = promptTools.OfType<JObject>().Select(item => (string)item.SelectToken("function.name")).ToArray();
+                AssertTrue(names.Contains("core.write") && names.Contains("core.patch") && names.Contains("resources.delete") &&
+                    !names.Contains(SkillAuthoringCatalog.ReferenceUpsertToolId) && !names.Contains(SkillAuthoringCatalog.ReferenceDeleteToolId),
+                    "skill references use public resource tools and keep owner commands private");
+                AssertContains(prompt, "skill reference:", "authoring explains the semantic reference target");
             });
         }
 

@@ -388,6 +388,7 @@ namespace RNAssistant.Core.Tools
             var effects = prepared.Targets.Select(t => new ResourceTargetEffect { Target = t.Target, Source = t.Plan.Source, Status = ResourceTargetStatus.NotStarted }).ToList();
             var evidence = new List<ResourceEvidence>();
             var resources = new List<ResourceRef>();
+            ToolRecoveryContract inspection = null;
             for (var i = 0; i < sections.Count; i++)
             {
                 if (token.IsCancellationRequested) { result.Targets[i].Diagnostic = PatchDiagnostic.Create("cancelled", "Stopped before this target; reconcile completed targets before another call."); break; }
@@ -436,9 +437,15 @@ namespace RNAssistant.Core.Tools
                     if (completed.Result != null) resources.AddRange(completed.Result.Resources);
                     if (status == ResourceTargetStatus.Rejected || status == ResourceTargetStatus.Unknown)
                     {
+                        if (status == ResourceTargetStatus.Unknown) inspection = completed.Recovery;
                         row.Diagnostic = status == ResourceTargetStatus.Unknown
                             ? PatchDiagnostic.Unknown(completed.Result)
                             : PatchDiagnostic.From(completed.Result ?? ToolResult.Error(completed.Message), completed.Recovery);
+                        if (inspection != null)
+                        {
+                            row.Diagnostic.Message = completed.Message;
+                            row.Diagnostic = row.Diagnostic.Bounded();
+                        }
                         break;
                     }
                 }
@@ -472,7 +479,7 @@ namespace RNAssistant.Core.Tools
                 effects.Where(e => e.Effect != null).SelectMany(e => e.Effect.Impacts), targets: effects);
             return new ToolHandlerResult(toolResult, unknown ? ToolEffectEvidence.Unknown : changed ? ToolEffectEvidence.VerifiedChange : complete ? ToolEffectEvidence.VerifiedNoChange : ToolEffectEvidence.None,
                 resourceEvidence: evidence, resourceEffect: effect,
-                recovery: complete || unknown || changed ? null : new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan));
+                recovery: complete || unknown || changed ? inspection : new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan));
         }
     }
 }

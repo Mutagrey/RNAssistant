@@ -15,7 +15,7 @@ using ToolResult = RNAssistant.Core.Tools.Contracts.ToolResult;
 
 namespace RNAssistant.Core.Tools
 {
-    // One call, one captured registration, one handler invocation. The kernel
+    // One call, one captured registration, one terminal result. The kernel
     // owns response batching, accounting, pending lifecycle and the run store.
     public sealed class ToolRuntime : IToolRuntime, IToolWaitRuntime
     {
@@ -76,17 +76,38 @@ namespace RNAssistant.Core.Tools
 
         public Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
         {
-            return ExecuteAsync(context, cancellationToken, null);
+            return ExecuteAsync(context, cancellationToken, true);
+        }
+
+        internal async Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken, bool retryBusy)
+        {
+            if (!retryBusy) return await ExecuteAsync(context, cancellationToken, null, null).ConfigureAwait(false);
+            var retries = new List<ToolBusyRetry>();
+            var record = await ExecuteAsync(context, cancellationToken, null, retries).ConfigureAwait(false);
+            if (retries.Count != 0) record.BusyRetries = retries.AsReadOnly();
+            return record;
         }
 
         public Task<ToolExecutionRecord> CompleteWaitAsync(PendingToolWait pending, CancellationToken cancellationToken)
         {
             if (pending == null) throw new ArgumentNullException(nameof(pending));
-            return ExecuteAsync(pending.Context, cancellationToken, pending.Condition);
+            return ExecuteAsync(pending.Context, cancellationToken, pending.Condition, null);
+        }
+
+        private static async Task<bool> WaitForRetryAsync(List<ToolBusyRetry> retries,
+            ToolRecoveryContract recovery, ToolResult result, bool preparing, CancellationToken token)
+        {
+            if (retries == null || retries.Count >= ToolBusyRetry.Limit || result?.Status != ToolResultStatus.Error ||
+                recovery?.FailureKind != ToolFailureKind.BusyNoEffect || recovery.RetryPolicy != ToolRetryPolicy.RetryLater)
+                return false;
+            var delay = 250 * (retries.Count + 1);
+            await Task.Delay(delay, token).ConfigureAwait(false);
+            retries.Add(new ToolBusyRetry(preparing, delay, result.Message));
+            return true;
         }
 
         private async Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken,
-            RNAssistant.Core.Models.AgentWaitCondition wait)
+            RNAssistant.Core.Models.AgentWaitCondition wait, List<ToolBusyRetry> retries)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             if (cancellationToken.IsCancellationRequested) return NotDispatched(context, "Cancelled before handler dispatch.");
@@ -166,6 +187,14 @@ namespace RNAssistant.Core.Tools
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     preparation = await preparable.PrepareAsync(preparationContext, cancellationToken).ConfigureAwait(false);
+                    while (!preparationContext.MayHaveDispatched && preparation != null &&
+                        await WaitForRetryAsync(retries, preparation.Recovery, preparation.Result, true, cancellationToken).ConfigureAwait(false))
+                    {
+                        var refusal = DispatchRefusal(context);
+                        if (refusal != null) return refusal;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        preparation = await preparable.PrepareAsync(preparationContext, cancellationToken).ConfigureAwait(false);
+                    }
                     if (preparation == null) throw new InvalidOperationException("Handler returned no preparation result.");
                     if (preparationContext.MayHaveDispatched)
                         return Record(context, ToolExecutionOutcome.Unknown,
@@ -227,19 +256,26 @@ namespace RNAssistant.Core.Tools
             // Keep the kernel's execution identity intact; preparation is runtime evidence.
             var preparedState = context.PreparedStateJson ?? preparation?.PreparedStateJson;
 
-            return await ExecuteHandlerAsync(context, policy, tool.Handler, arguments, preparedState, cancellationToken).ConfigureAwait(false);
+            return await ExecuteHandlerAsync(context, policy, tool.Handler, arguments, preparedState, cancellationToken, retries).ConfigureAwait(false);
         }
 
-        private async Task<ToolExecutionRecord> ExecuteHandlerAsync(ToolExecutionContext context, ToolPolicy policy,
-            IToolHandler handler, IDictionary<string, object> arguments, string preparedState,
-            CancellationToken cancellationToken, Action parentDispatch = null, RNAssistant.Core.Models.AgentWaitCondition wait = null)
+        private ToolExecutionRecord DispatchRefusal(ToolExecutionContext context)
         {
-            string mutationAttemptId = null;
             var registered = _registry.Lookup(context.Call.Name);
             if (registered == null || !context.Policy.Matches(EffectivePolicy(registered)))
                 return Reject(context, "tool_policy_changed", "The captured policy changed before this target could execute.");
             var dispatchError = CheckDispatch(context);
             if (dispatchError != null) return Reject(context, "tool_binding_unavailable", dispatchError);
+            return null;
+        }
+
+        private async Task<ToolExecutionRecord> ExecuteHandlerAsync(ToolExecutionContext context, ToolPolicy policy,
+            IToolHandler handler, IDictionary<string, object> arguments, string preparedState,
+            CancellationToken cancellationToken, List<ToolBusyRetry> retries = null, Action parentDispatch = null, RNAssistant.Core.Models.AgentWaitCondition wait = null)
+        {
+            string mutationAttemptId = null;
+            var refusal = DispatchRefusal(context);
+            if (refusal != null) return refusal;
             if (policy.MayHaveSideEffects && _mutationObserver != null && !(handler is ResourcePatchBatchHandler))
             {
                 try { mutationAttemptId = _mutationObserver.Prepare(context, arguments, preparedState); }
@@ -271,7 +307,7 @@ namespace RNAssistant.Core.Tools
                         var child = new ToolExecutionContext(context.Call, context.Policy, context.RunId, context.TurnId,
                             context.StepId, context.StartedUtc, context.IsConfirmed, context.RemainingToolSteps,
                             state, context.ExpectedContentSha256, context.ExpectedTargetAbsent, index, context.ExpectedArtifactId);
-                        return ExecuteHandlerAsync(child, policy, owner, targetArguments, state, token, () => handlerContext.MarkTargetDispatchPossible(index));
+                        return ExecuteHandlerAsync(child, policy, owner, targetArguments, state, token, retries, () => handlerContext.MarkTargetDispatchPossible(index));
                     });
             ToolExecutionRecord terminal;
             try
@@ -280,6 +316,17 @@ namespace RNAssistant.Core.Tools
                 var result = wait == null
                     ? await handler.ExecuteAsync(handlerContext, cancellationToken).ConfigureAwait(false)
                     : await ((IWaitingToolHandler)handler).CompleteWaitAsync(handlerContext, wait, cancellationToken).ConfigureAwait(false);
+                // Local reads mark handler entry as dispatch, even when document access was refused.
+                while (!publicationAttempted && (!handlerContext.MayHaveDispatched ||
+                    policy.IndependentLocalRead && !policy.MayHaveSideEffects) &&
+                    result?.Effect == ToolEffectEvidence.None && result.AuthorityCommit == null && result.ResourceEffect == null &&
+                    await WaitForRetryAsync(retries, result.Recovery, result.Result, false, cancellationToken).ConfigureAwait(false))
+                {
+                    refusal = DispatchRefusal(context);
+                    if (refusal != null) break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result = await handler.ExecuteAsync(handlerContext, cancellationToken).ConfigureAwait(false);
+                }
                 if (wait != null && result?.WaitCondition != null)
                     throw new InvalidOperationException("A resumed observation must produce a terminal result.");
                 if (result?.WaitCondition != null && !(handler is IWaitingToolHandler))
@@ -287,7 +334,7 @@ namespace RNAssistant.Core.Tools
                 if (result == null) throw new InvalidOperationException("Handler returned no terminal result.");
                 // Cancellation cannot discard a terminal result/effect that the
                 // handler already established. The kernel observes lifecycle next.
-                terminal = FromHandler(context, policy, handlerContext, result);
+                terminal = refusal ?? FromHandler(context, policy, handlerContext, result);
             }
             catch (Exception ex)
             {
@@ -308,7 +355,25 @@ namespace RNAssistant.Core.Tools
                         result, handlerContext.MayHaveDispatched, unknown ? ToolEffectEvidence.Unknown : ToolEffectEvidence.None);
                 }
             }
-            return publishedTerminal ?? CompleteMutation(mutationAttemptId, terminal, preparedState);
+            terminal = publishedTerminal ?? CompleteMutation(mutationAttemptId, terminal, preparedState);
+            if (terminal.Outcome == ToolExecutionOutcome.Unknown && terminal.AuthorityCommitId != null &&
+                terminal.Recovery?.FailureKind == ToolFailureKind.UnconfirmedEffect && handler is IPostMutationInspection inspector)
+                return InspectAfterPublication(terminal, inspector, cancellationToken);
+            return terminal;
+        }
+
+        private static ToolExecutionRecord InspectAfterPublication(ToolExecutionRecord terminal,
+            IPostMutationInspection inspector, CancellationToken token)
+        {
+            var target = terminal.Recovery;
+            var recovery = target.InspectCurrent(() => inspector.Inspect(target, token), out var observed, out var detail);
+            var message = terminal.Message + " " + detail;
+            return new ToolExecutionRecord(terminal.Context, terminal.Outcome, terminal.CompletedUtc, message,
+                mayHaveDispatched: terminal.MayHaveDispatched, evidence: terminal.Evidence,
+                result: ToolResult.Unknown(message, terminal.Result.DataJson, terminal.Result.Resources),
+                resourceEvidence: observed == null ? terminal.ResourceEvidence : terminal.ResourceEvidence.Concat(new[] { observed }).ToArray(),
+                resourceEffect: terminal.ResourceEffect, authorityCommitId: terminal.AuthorityCommitId,
+                resourceReadBack: terminal.ResourceReadBack, recovery: recovery);
         }
 
         private ToolPolicySnapshot EffectivePolicy(ToolHandlerRegistry.RegisteredTool tool)

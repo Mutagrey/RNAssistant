@@ -54,7 +54,7 @@ namespace RNAssistant.Harness
             ExecutionHealth health, string counts)
         {
             var f = new KernelFixture(KernelResponse(KernelCall(tool)), KernelResponse());
-            f.Tools.OnExecute = (context, token) => Task.FromResult(KernelRecord(context, outcome));
+            f.Tools.OnExecute = (context, token) => Task.FromResult(InspectedKernelRecord(context, outcome));
             var result = await f.RunAsync(limits: new AgentRunLimits(2, 10));
             var needsInspection = outcome == ToolExecutionOutcome.Unknown && f.Tools.Policies[tool].Policy.ExecutionClass != ToolExecutionClass.OpaqueAction;
             AssertEqual(needsInspection ? RunLifecycle.Failed : RunLifecycle.Completed,
@@ -158,6 +158,15 @@ namespace RNAssistant.Harness
             AssertEqual(ConversationOutcome.Completed,
                 result.AcceptedMessages.Single(m => m.Action == ConversationResponse.FinishAction).Outcome.Value,
                 "the final model assessment follows the corrective tool result");
+
+            var blocked = new KernelFixture(KernelResponse(KernelCall("read")), KernelResponse(KernelCall("write")), premature);
+            blocked.Tools.OnExecute = (context, token) => Task.FromResult(context.Call.Name == "read"
+                ? KernelRecord(context, ToolExecutionOutcome.Ok)
+                : KernelRecord(context, ToolExecutionOutcome.Error,
+                    recovery: new ToolRecoveryContract(ToolFailureKind.ToolDefect, ToolRetryPolicy.None)));
+            var partial = await blocked.RunAsync();
+            AssertEqual("model_finish", partial.Summary.Reason, "a terminal tool defect permits an honest partial");
+            AssertEqual(3, blocked.Model.Requests.Count, "no extra recheck after a terminal runtime blocker");
 
             foreach (var limits in new[] { new AgentRunLimits(3, 3), new AgentRunLimits(2, 3),
                 new AgentRunLimits(3, 1) })
@@ -318,7 +327,7 @@ namespace RNAssistant.Harness
                 AgentModelResult.Accepted(KernelResponse(KernelCall())),
                 AgentModelResult.Accepted(KernelResponse()) });
             f.Model.OnSend = (request, token) => Task.FromResult(responses.Dequeue());
-            f.Tools.OnExecute = (context, token) => Task.FromResult(KernelRecord(context, ToolExecutionOutcome.Unknown));
+            f.Tools.OnExecute = (context, token) => Task.FromResult(InspectedKernelRecord(context, ToolExecutionOutcome.Unknown));
             var result = await f.RunAsync(limits: new AgentRunLimits(4, 10));
             AssertEqual("iteration_limit", result.Summary.Reason, "uninspected effect cannot finish by narration");
             AssertEqual(ExecutionHealth.Unknown, result.Summary.ExecutionHealth, "completion feedback never erases uncertain effects");
@@ -529,7 +538,10 @@ namespace RNAssistant.Harness
                         recovery: attempts == 1 && firstOutcome == ToolExecutionOutcome.Error
                             ? new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan,
                                 target, semanticTarget: "Active task list") : null,
-                        resourceEffect: context.Call.ArgumentsJson == save
+                        resourceEffect: attempts == 1 && firstOutcome == ToolExecutionOutcome.Unknown
+                            ? new ResourceEffect("unknown", context.Call.Id, ResourceEffectOutcome.UnknownAfterDispatch,
+                                new[] { new ResourceImpact(target, ResourceImpactRelation.Exact) })
+                            : context.Call.ArgumentsJson == save
                             ? new ResourceEffect("saved", context.Call.Id, ResourceEffectOutcome.VerifiedChanged,
                                 new[] { new ResourceImpact(changed, ResourceImpactRelation.ContainerMembership) }) : null));
 
@@ -862,9 +874,13 @@ namespace RNAssistant.Harness
             var f = new KernelFixture(KernelResponse(KernelCall()), KernelResponse(), KernelResponse());
             f.Tools.OnExecute = (context, token) => Task.FromResult(KernelRecord(context, ToolExecutionOutcome.Unknown));
             var result = await f.RunAsync(limits: new AgentRunLimits(3, 3));
-            AssertEqual("iteration_limit", result.Summary.Reason, "ignored inspection feedback uses the existing limit");
+            AssertEqual("model_finish", result.Summary.Reason, "an unaddressable effect permits an honest manual finish");
+            AssertEqual(2, f.Model.Requests.Count, "no model loop to locate an unknown identity");
+            AssertEqual(ModelProtocolWire.ManualInspectionGuidance, f.Model.Requests[1].CompletionFeedback,
+                "the user can verify an unaddressable effect");
             AssertEqual(1, f.Tools.Calls.Count, "no automatic mutation retry");
-            AssertEqual(0, result.AcceptedMessages.Count(m => m.Action == ConversationResponse.FinishAction), "uninspected finish is never accepted");
+            AssertEqual(ConversationOutcome.UnableToComplete, result.AcceptedMessages.Single(m =>
+                m.Action == ConversationResponse.FinishAction).Outcome.Value, "uncertainty survives finish");
 
             var tracker = new AgentProgressTracker();
             tracker.Restore(result.AcceptedMessages);
@@ -1348,7 +1364,7 @@ namespace RNAssistant.Harness
         {
             var f = new KernelFixture(KernelResponse(KernelCall()), KernelResponse(KernelCall("confirm")),
                 KernelResponse());
-            f.Tools.OnExecute = (context, token) => Task.FromResult(KernelRecord(context, context.Call.Name == "write"
+            f.Tools.OnExecute = (context, token) => Task.FromResult(InspectedKernelRecord(context, context.Call.Name == "write"
                 ? before : context.IsConfirmed ? after : ToolExecutionOutcome.AwaitingConfirmation));
             var paused = await f.RunAsync(limits: new AgentRunLimits(3, 2));
             AssertEqual(RunLifecycle.AwaitingConfirmation, paused.Summary.Lifecycle, "runtime owns pause");

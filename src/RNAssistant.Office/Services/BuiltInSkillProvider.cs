@@ -185,7 +185,7 @@ namespace RNAssistant.Office.Services
                 }
                 skill.Package = new SkillPackageManifest { PackageId = skill.Id,
                     RequiredTools = ids.Distinct(StringComparer.Ordinal).Select(id => new SkillToolDependency {
-                        Id = id, ContractVersion = id == ResourceMutationToolCatalog.Patch ? "3" : id.StartsWith("html.", StringComparison.Ordinal) ? "2" : "1"
+                        Id = id, ContractVersion = Tools.OfficeToolCatalog.ContractVersion(id)
                     }).ToList() };
             }
             result.Add(RNAssistant.Core.Services.ChatVisualizationSkillProvider.Create());

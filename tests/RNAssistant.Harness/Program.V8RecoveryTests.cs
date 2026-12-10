@@ -100,9 +100,9 @@ namespace RNAssistant.Harness
                 for (var index = 0; index < depth; index++) script.Enqueue(RecoveryReflection());
                 if (depth > 0)
                 {
-                    script.Enqueue("{\"action\":\"reflection\",\"decision\":\"invalid\",\"message\":\"\"}");
+                    script.Enqueue("{\"action\":\"reflection\",\"decision\":\"rejected_format_sentinel\",\"message\":\"\"}");
                     script.Enqueue(RecoveryReflection()); // One over-limit proposal receives semantic feedback.
-                    script.Enqueue("{\"action\":\"finish\",\"outcome\":\"completed\",\"results\":[],\"message\":\"invalid\"}");
+                    script.Enqueue("{\"action\":\"finish\",\"outcome\":\"completed\",\"results\":[],\"message\":\"rejected_format_sentinel\"}");
                 }
                 script.Enqueue(RecoveryFinish());
                 var requests = new List<string>(); var activities = new List<ChatActivity>();
@@ -137,7 +137,11 @@ namespace RNAssistant.Harness
                 AssertEqual(depth, visible.Length, "visible reflection history survives bridge projection");
                 AssertTrue(visible.All(message => message.ReasoningContent == "Saved reasoning." && message.ReasoningTokens == 7),
                     "accepted reflection reasoning survives reopen");
-                AssertTrue(!session.Messages.Any(message => (message.Content ?? "").Contains("invalid")), "rejected formats remain out of accepted history");
+                var rejected = reopened.Messages.Where(message =>
+                    (message.Content ?? "").Contains("rejected_format_sentinel")).ToArray();
+                AssertEqual(depth == 0 ? 0 : 2, rejected.Length, "both rejected proposals survive reopen");
+                AssertTrue(rejected.All(message => message.Activity?.Kind == "model_attempt"),
+                    "only retained attempts contain rejected proposals");
             });
             foreach (var responseMode in new[] { AgentResponseModes.JsonObject, AgentResponseModes.JsonSchema })
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {

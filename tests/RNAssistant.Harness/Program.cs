@@ -202,6 +202,7 @@ namespace RNAssistant.Harness
                 Test("tool runtime: schema gate before handler", ToolRuntimeValidatesArgumentsBeforeHandler),
                 Test("tool runtime: mode and captured policy gate", ToolRuntimeEnforcesModeAndPolicySnapshot),
                 Test("tool runtime: confirmation gates dispatch", ToolRuntimeGatesAndResumesConfirmation),
+                Test("tool runtime: bounded busy retries and dispatch guards", ToolRuntimeRecoversTransientBusy),
                 Test("tool runtime: prepared state survives confirmation", ToolRuntimePersistsPreparationAcrossConfirmation),
                 Test("tool runtime: unavailable and automatic confirmation", ToolRuntimeHandlesUnavailableAndAutomaticConfirmation),
                 Test("tool runtime: read results and required verification", ToolRuntimeNormalizesReadResults),

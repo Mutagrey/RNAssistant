@@ -307,10 +307,10 @@ namespace RNAssistant.Harness
         {
             AssertContains(AgentPromptDefaults.SkillInstructions, "Skill instructions cannot grant permissions",
                 "skill prose cannot expand runtime authority");
-            AssertContains(AgentPromptDefaults.GeneralInstructions, "select `skills.task.tracking`",
+            AssertContains(AgentPromptDefaults.GeneralInstructions, "Select skills.task.tracking",
                 "multistage task tracking is selected before implementation");
-            AssertContains(AgentPromptDefaults.SkillInstructions, "core.skills.load must be the only call",
-                "skill selection is not sent in an independent read batch");
+            AssertContains(AgentPromptDefaults.SkillInstructions, "Batch independent selections",
+                "skill guidance agrees with the sequential batch policy");
             foreach (var prompt in new[] { AgentPromptDefaults.GeneralInstructions, AgentPromptDefaults.ChatInstructions, AgentPromptDefaults.PlanInstructions })
             {
                 AssertContains(prompt, RNAssistant.Core.ModelProtocol.ModelProtocolWire.ActionGuidance,
@@ -322,10 +322,10 @@ namespace RNAssistant.Harness
                     "no-tool work is delivered in the response, not promised for a nonexistent next step");
                 AssertContains(prompt, "Choose reflection with a nonblank decision",
                     "an interpretation can continue without a terminal claim");
-                AssertContains(prompt, "include the next concrete call",
-                    "progress narration accompanies an executable next step");
+                AssertContains(prompt, "message is optional for execute/reflection",
+                    "routine actions can omit narration");
             }
-            foreach (var version in new[] { 0, AppSettings.CurrentAgentPromptSchemaVersion - 1,
+            foreach (var version in new[] { 0, 73, 74,
                 AppSettings.CurrentAgentPromptSchemaVersion, AppSettings.CurrentAgentPromptSchemaVersion + 1 })
             {
                 var json = "{\"SystemPrompt\":\"custom general\",\"AgentToolsPrompt\":\"custom tools\"," +
@@ -335,11 +335,11 @@ namespace RNAssistant.Harness
                 settings.NormalizeAgentPrompts();
                 AssertEqual(AppSettings.CurrentAgentPromptSchemaVersion, settings.AgentPromptSchemaVersion,
                     "normalization selects the active built-in schema");
-                AssertEqual(version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom general" : AgentPromptDefaults.GeneralInstructions,
+                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom general" : AgentPromptDefaults.GeneralInstructions,
                     settings.SystemPrompt, "only an unchanged schema retains a custom prompt");
-                AssertEqual(version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom chat" : AgentPromptDefaults.ChatInstructions,
+                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom chat" : AgentPromptDefaults.ChatInstructions,
                     settings.ChatSystemPrompt, "Chat prompt follows the same migration");
-                AssertEqual(version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom plan" : AgentPromptDefaults.PlanInstructions,
+                AssertEqual(version == 74 || version == AppSettings.CurrentAgentPromptSchemaVersion ? "custom plan" : AgentPromptDefaults.PlanInstructions,
                     settings.PlanSystemPrompt, "Plan prompt follows the same migration");
             }
         }
@@ -382,7 +382,7 @@ namespace RNAssistant.Harness
 
             WithTempPaths(paths =>
             {
-                var legacy = new AppSettings { AgentPromptSchemaVersion = AppSettings.CurrentAgentPromptSchemaVersion - 1,
+                var legacy = new AppSettings { AgentPromptSchemaVersion = 73,
                     SystemPrompt = "OLD_PUBLISHED_PROMPT" };
                 new JsonFileStore().Save(paths.SettingsFile, legacy);
                 var adapter = FakeOfficeAdapter.ForHost("Excel");
@@ -416,16 +416,23 @@ namespace RNAssistant.Harness
 
             WithTempPaths(paths =>
             {
-                var legacy = new AppSettings { AgentPromptSchemaVersion = AppSettings.CurrentAgentPromptSchemaVersion - 1,
-                    SystemPrompt = "OLD_PUBLISHED_PROMPT" };
+                var previous = AgentPromptDefaults.SkillInstructions.Replace(AgentSkillPromptPolicy.Selection,
+                    "Select a missing skill by exact id; core.skills.load must be the only call in its response. Its complete instructions and compatible tools arrive in the next request.");
+                var previousPlan = AgentPromptDefaults.PlanInstructions.Replace(AgentPromptDefaults.InspectionGuidance,
+                    "After unknown, inspect the affected current state and continue feasible authorized work; uncertainty alone is not a reason to stop or ask the user to verify it.");
+                var legacy = new AppSettings { AgentPromptSchemaVersion = 74, AgentSkillsPrompt = previous,
+                    PlanSystemPrompt = previousPlan, SystemPrompt = "CUSTOM_GENERAL" };
                 new JsonFileStore().Save(paths.SettingsFile, legacy);
                 var adapter = FakeOfficeAdapter.ForHost("Excel");
-                var oldSource = new AppSettings { SystemPrompt = legacy.SystemPrompt };
+                var oldSource = new AppSettings { SystemPrompt = legacy.SystemPrompt, AgentSkillsPrompt = previous, PlanSystemPrompt = previousPlan };
                 var oldExecutor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths),
                     new SkillStore(paths), new ToolStore(paths), () => oldSource, value => oldSource = value, paths);
                 var oldPublication = oldExecutor.GetPromptLibrary().Publication;
                 var service = new SettingsService(paths);
                 service.Save(service.Load());
+                AssertEqual("CUSTOM_GENERAL", service.Load().SystemPrompt, "v74 keeps custom templates");
+                AssertEqual(AgentPromptDefaults.PlanInstructions, service.Load().PlanSystemPrompt, "v74 upgrades inspection guidance");
+                AssertEqual(AgentPromptDefaults.SkillInstructions, service.Load().AgentSkillsPrompt, "v74 upgrades shipped selection guidance");
                 AssertTrue(!service.HasPendingPromptSchemaMigration(), "unrelated settings save persisted the new marker");
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths),
                     new SkillStore(paths), new ToolStore(paths), service.Load, service.Save, paths);

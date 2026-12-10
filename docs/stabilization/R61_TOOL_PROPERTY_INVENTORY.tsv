@@ -12,20 +12,20 @@
 # 2026-10-21: excel.upsert_chart requires an explicit nonblank sourceRange on creation; omission on update preserves the existing source; supported chartType values are explicit.
 # 2026-10-21: new built-in structural reads and HTML bindings expose table; historical records remain an internal saved-binding/transfer view.
 # 2026-11-19: regenerated from the effective host catalog after v8 agent/resource/HTML ID migration; runtime hashes and public semantic selectors reviewed.
-agents.cancel	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.cancel.v1	94305042f0cbcc5fb54cfdec822879caa0dc3f194d96efc39359243732355efe	agent_id	agent_id=stable short public peer address; no resource authority or history access
-agents.group	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.group.v1	4faa4f79b043150081a8293df6656eceaf14e9a402c86e1888fd8ecb59facc4d	action,after,agent_ids,group,name	-
-agents.list	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.list.v5	38f2b517f3e6d60621370c370bd7331aa2a5b17f0ef9f284a63b435ea2e1d809	after_agent,after_request,agent_id,assignments,group,query	agent_id=stable short public peer address; no resource authority or history access
-agents.pause	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.pause.v1	5565c30f7f0bb3313b8f2f21127fa95846084adbaaa100dfb526bbf13a5ea3df	agent_id	agent_id=stable short public peer address; no resource authority or history access
-agents.resolve	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.resolve.v1	bf06e0a31648270730787a89fa69da85c90868b835366e80dfeb6a4fe45e2b44	outcome,request_id,text	request_id=exact public assignment message_id used only for correlation and resolution routing
-agents.resume	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.resume.v1	b005239d278c1693b75df9ddcf8d9a3ac778654005f4d69bb278f7de902c1d02	agent_id	agent_id=stable short public peer address; no resource authority or history access
-agents.send	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.send.v6	3a61bd871b4f5c01f03b4fca663efb50d4d791c1a2869e317de24b23959742ad	agent_id,assignment,expect_reply,reply_to,text	agent_id=stable short public peer address; no resource authority or history access
-agents.spawn	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.spawn.v4	28f2d0baef4e2aba9b26b7b3a98995fbc00355fbcef46cd38365b304ea1ddf12	assignment,expect_reply,initial_message,title	-
-agents.wait	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.wait.v5	c67f52393d90aaa81caf61b83a117ad81bc8a7555b2f2272a883060c22a92ac4	mode,requests,timeout_seconds,until	-
+agents.cancel	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.cancel.v1	2bee20cb5170e169b7e9e6a77283d75e6d20e576521c01e1978d05cece70511e	agent_id	agent_id=stable short public peer address; no resource authority or history access
+agents.group	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.group.v1	4e500df4983070501de55deb2502ba6ba05a29da3f0c5e817901da036e9a42a6	action,after,agent_ids,group,name	-
+agents.list	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.list.v5	67a464afc450b6e3bd7aff81a63b946d9d70c6762f36c72cc263ce83bad89d05	after_agent,after_request,agent_id,assignments,group,query	agent_id=stable short public peer address; no resource authority or history access
+agents.pause	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.pause.v1	21282fb281b42793ac4ce25dbc3e22f503f131fd89dc1a846d14c41727eb485d	agent_id	agent_id=stable short public peer address; no resource authority or history access
+agents.resolve	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.resolve.v1	a795d78fe12798b57304844bc7dd3c881ddb0aeb9ac4cc89c58906cd7fbe1b88	outcome,request_id,text	request_id=exact public assignment message_id used only for correlation and resolution routing
+agents.resume	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.resume.v1	d8098f7e947c85180e9398b02efc94b01b972ede42ecc4c93ca5fddeb198c6c5	agent_id	agent_id=stable short public peer address; no resource authority or history access
+agents.send	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.send.v6	f2b92a36e978b53e1620224e3869e04d34493fac7c77e8a214d3e63307b5d004	agent_id,assignment,expect_reply,reply_to,text	agent_id=stable short public peer address; no resource authority or history access
+agents.spawn	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.spawn.v4	0b7e31dbe619d12652666f09ce090b29e26a82570851def2a850f313342af02c	assignment,expect_reply,initial_message,title	-
+agents.wait	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.agents.wait.v5	220bb6dc61f4637ccaf4163fec1aeea4a6b9dce83caa88a945c97b29caf5708e	mode,requests,timeout_seconds,until	-
 chat.rename	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.chat.rename.v2	ee19b586a7ba1cb46bb35f67fec8d17eb2a8018b94b6c6a98e9ec0dda506cbcd	title	-
 core.ask	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.questions.ask.intent.v2	699ebcc9944ec38eada66e41fc84a3f9d2550462caf809b1f66e100a07aecd47	questions,questions[].allowFreeText,questions[].header,questions[].options,questions[].options[].description,questions[].options[].label,questions[].options[].recommended,questions[].prompt,questions[].selection	-
-core.find	Excel,Outlook,PowerPoint,Word	agent,chat,plan	resources.find.v1	b3cbc07cd2f2f537ee34c6f12f9cdff87b91d1691f04f6f4c26a67f61bc41acb	query,scope	-
+core.find	Excel,Outlook,PowerPoint,Word	agent,chat,plan	resources.find.v1	d26e2e8cea433f3f3430f265fd939ed4ead48eb15d43f96dad30e568b01bb68b	query,scope	-
 core.patch	Excel,Outlook,PowerPoint,Word	agent,plan	core.patch.resource.v6	4fa246986a85b158b1dc860874aa28fb94ecfdf77b3357ccd44acefe27d2d404	targets,targets[].edits,targets[].edits[].anchors_after,targets[].edits[].anchors_before,targets[].edits[].new,targets[].edits[].old,targets[].target	-
-core.read	Excel,Outlook,PowerPoint,Word	agent,chat,plan	resources.read.intent.v2	7f835efa6ff5ab085cdd7d505cb5a97fea3196a182926c09352846e7d4095636	charCount,depth,fields,limit,lineCount,offset,pageCount,pageIndex,partNumber,path,pointer,procedure,procedureKind,representation,section,startChar,startLine,startPage,target	offset=semantic-table-row-selector-not-provider-cursor
+core.read	Excel,Outlook,PowerPoint,Word	agent,chat,plan	resources.read.intent.v3	4aab1e8d3d8b0f9e8f6f3b8e6eff1f857d3f01efcf2c2ee93b3729872f228a32	charCount,depth,fields,limit,lineCount,offset,pageCount,pageIndex,partNumber,path,pointer,procedure,procedureKind,region,representation,section,startChar,startLine,startPage,target,waitFor,waitFor.kind,waitFor.name,waitFor.state,waitFor.timeoutMs,waitFor.value	offset=semantic-table-row-selector-not-provider-cursor
 core.replace	Excel,Outlook,PowerPoint,Word	agent	core.replace.resource.v3	25b64349ed004eb243b351144dd91d8fba7cec3696c171104a4df1b4db01544c	expectedMatches,matchCase,mode,query,replacement,target	-
 core.search	Excel,Outlook,PowerPoint,Word	agent,chat,plan	resources.search.v3	a2313fe9f135df1ffaa3831ac35b8a4e0317d6d27f008c2dcb28ad938b40fb45	detail,limit,matchCase,mode,next,query,scope,target	-
 core.skills.load	Excel,Outlook,PowerPoint,Word	agent,plan	conversation.skill-load.v1	facdc4d48eb5d2b5e2790b8ffef746fd2454173b845e968d55a04c702fbd97d8	action,id	id=semantic-skill-identity
@@ -38,7 +38,7 @@ excel.chart.delete	Excel	agent	excel.chart.delete.v1	e497c0b4d08ddf339d4ded6221e
 excel.chart.upsert	Excel	agent	excel.chart.upsert.v1	18b18d61e7267b6cce0440b1f88bf2f5a089f467639ce7c02812e16a0847a48e	categoryLabelsRange,chartName,chartType,height,left,mode,sheet,sourceRange,title,top,width,xAxisTitle,yAxisTitle	-
 excel.chat.chart.create	Excel	agent	excel.chart.chat.v1	cd2502f1ee415960012c2468f445f765f8383cdb8634197c42feb3e359d1654f	address,chartType,sheet,title	-
 excel.columns.summarize	Excel	agent	excel.read.summarize-columns.v1	02926c7ff4c4a4a4408c1d0d95ba41e2c1af7cfecc96c24db2b84da9d01e41c7	address,columns,sheet	-
-excel.inspect	Excel	agent	excel.read.inspect.v1	5aa9fe67ca542802fc5fbd353c964eddabf9a8b3d5a89cddd3123dfdae527eac	chartName,kind,sheet	-
+excel.inspect	Excel	agent	excel.read.inspect.v1	36409e966e9cc32a32f95e4651915d05222c531134abe20593e1abe501ec096c	chartName,kind,sheet	-
 excel.query.create	Excel	agent	excel.query.create.v1	1de3a555717600654d3419faa5a4ada13064eeabfea32883918a68d9cff4ec6a	description,name,source	-
 excel.query.load	Excel	agent	excel.query.load.v1	12dcf6466f27749d51fae7810aa2849d49b028067d685be2b2132a0a3f20c90b	address,createSheet,sheet,table,target	-
 excel.query.refresh	Excel	agent	excel.query.refresh.v1	13b2947a64aaeab9abac85eec4ef972f328ee4a78977cdcb52767714a98ce55a	table,target	-
@@ -60,9 +60,9 @@ html.data.freeze	Excel,Outlook,PowerPoint,Word	agent	html.data.freeze.v3	833b3b8
 html.data.write	Excel,Outlook,PowerPoint,Word	agent	html.data.write.v3	b5383ce1f9110efb89fcad2b2a1dcfe28775fcac28dfdade3b87889ead9ec61c	json,name,workspace	-
 html.workspace.create	Excel,Outlook,PowerPoint,Word	agent	html.workspace.create.v3	8bc5c9288ca4fe686bc757520234fce956100d5b3c68658a5dcc46e06b2cfa3a	title	-
 office.macro.run	Excel,PowerPoint,Word	agent	vba.public.office.run.macro.intent.v2	9ca524a4bfcd3a66c31013c6db80c31a7823dd602cae04d87a7d567e0cf6b23c	arguments,macroName	-
-outlook.archive.index	Outlook	agent	outlook.index.archive.v1	53819fd887eb9029b562ab51c8b4723becb2a044774a6cbd7a8b1a5b936e579e	fromDate,includePst,maxBatches,refresh,throughDate	-
+outlook.archive.index	Outlook	agent	outlook.index.archive.v1	fd1421c24a912d79177260a470af3537299294836b3f47e4059c4aaeb659accc	fromDate,includePst,maxBatches,refresh,throughDate	-
 outlook.draft.create	Outlook	agent	outlook.draft.create.v1	7ca224ab5a3c8e114ae028293df4c68c46a40ef7f0960f9e62762f4f9fe163fd	bcc,body,cc,kind,subject,to	-
-outlook.mail.search	Outlook	agent	outlook.search.mail.resource.v1	f9431a5a5335ae96f8b734e85714a7adc79f252b415f35059e7b8afc77b14a27	contextChars,fields,limit,matchCase,maxItems,mode,query,wholeWord	-
+outlook.mail.search	Outlook	agent	outlook.search.mail.resource.v1	51460758b667ded86f3a3c3dd073d5afab2920e269f740680e8b4d623903786c	contextChars,fields,limit,matchCase,maxItems,mode,query,wholeWord	-
 outlook.mail.update	Outlook	agent	outlook.mail.update.v1	bd0688dc4d5fcac82d62289b52939c1b621aef40bb5d7ec5b963a741260bf48f	categories,kind	-
 powerpoint.object.add	PowerPoint	agent	powerpoint.object.add.v1	f7c37d7d84ab4359f58d1ab4c071b5780a1344ed897fad311e8086a5991a01d5	columns,fontSize,height,kind,left,path,rows,slideIndex,text,top,values,width	-
 powerpoint.objects.list	PowerPoint	agent	powerpoint.objects.list.v1	ec860086a85380263b4947de1ac25eff581eac47ac643f46a5ebb27aecfa23e4	kind,slideIndex	-
@@ -72,7 +72,7 @@ powerpoint.slide.move	PowerPoint	agent	powerpoint.slide.move.v1	7690e8e04e7f3f1e
 powerpoint.text.replace	PowerPoint	agent	powerpoint.text.replace.v1	117d3ba8df84c63339d6322fbe44932dbff2b7a47c14be8c7cdda32a10b1fd00	includeNotes,matchCase,maxReplacements,mode,query,replaceAll,replacement,scope,slideIndex,wholeWord	-
 powerpoint.text.search	PowerPoint	agent	powerpoint.search.text.resource.v1	277abf531faee576bc461ec168e3b0a0bd607b1915033349de070bc5f5bc77a9	contextChars,includeNotes,limit,matchCase,mode,query,scope,slideIndex,wholeWord	-
 powerpoint.text.set	PowerPoint	agent	powerpoint.text.set.v1	70e1eaf04110bb854645aaa8781f753cd4063b953f2916af3b4369a9e33ad408	shapeName,slideIndex,target,text	-
-resources.copy	Excel,Outlook,PowerPoint,Word	agent	resources.copy.resource.v2	21ebdc2a29ecc9650b9b93557b7d83b154ecbe34a4f469a0a131a506a5a9c93a	destination,target	-
+resources.copy	Excel,Outlook,PowerPoint,Word	agent	resources.copy.resource.v2	35ebe11342c6f41c5732cdf02b8ae70a052caa3b046028fef2a9f8dd88699561	destination,target	-
 resources.delete	Excel,Outlook,PowerPoint,Word	agent	resources.delete.resource.v2	5028fe6b996d0b537198f475f05455dafe2e5ac69b9d4cd71f7e7e806fd94854	target	-
 resources.derive	Excel,Outlook,PowerPoint,Word	agent	resources.derive.v1	76eed6251716e6377568100128cd497cc39a928e672ecba11353f229bad4b63b	mapping,mode,name	-
 resources.mapping.publish	Excel,Outlook,PowerPoint,Word	agent	resources.mapping.publish.v1	7fba3020fbb0917827b40d670a9772e38b7282d9a3570890a91b16076944417c	mapping,mapping[].field,mapping[].sourceField,name,schema,skipRows,source	-

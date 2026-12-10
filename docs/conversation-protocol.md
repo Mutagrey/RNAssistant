@@ -461,7 +461,8 @@ cleanup and a fresh exact observation. An unmet postcondition preserves the
 observation on an error terminal. A confirmed dialog stop resolves the inspection
 with the original replay guard still active.
 An admitted `finish/partial` after tool calls gets one bounded reconsideration while
-run budgets remain; `finish` is never itself a request to continue.
+run budgets remain. Manual verification and a single outstanding criterion after
+a terminal tool defect or exhausted busy retries can finish immediately.
 Semantic rejection supplies a bounded quoted proposal and specific correction,
 retained across reflection and checkpoint restoration. Three unchanged finish
 rejections without new tool results or input stop with `repeated_finish_no_progress`
@@ -627,10 +628,9 @@ metadata before the next turn and preserves it through compaction. Old records
 without the origin remain visible as chat text but cannot be replayed as an
 accepted call: the run explicitly asks for a new chat and retains the old history.
 
-Prompt schema 30 requires one mutation per model response; only independent local
-reads may share a batch. The next mutation is proposed after the previous result
-reaches the model. Reuse its included complete current after-state; read again only
-when the required source body is absent or invalidated.
+The callable policy exposes `batch` as `alone`, `messages_only` or `independent`.
+The runtime executes admitted batches in order. Dependent actions use the next
+request and reuse delivered current after-state when sufficient.
 Unknown mutation effects remain in cumulative run health and terminal details,
 but do not stop the current run by themselves. The v8 actions are
 `execute`, `reflection` and `finish`. A finish includes a nonblank answer, outcome and results.
@@ -639,17 +639,22 @@ explicit `WasCancelled` fact identifies cancelled/superseded calls; rejected
 replays and other undispatched work retain their error code and explanation in
 Office/Web. These presentation distinctions do not change dispatch, counts or
 the prohibition on automatically retrying an uncertain invocation.
-The model is directed to inspect affected current state after `unknown` and
-continue feasible authorized work. Core rejects finish while target inspection
-is unresolved, returning completion feedback under the existing run budgets.
+After `unknown` the model compares available current state with the intended change
+and continues feasible work. The Workspace write owner and the Excel values-clear
+owner can attach a subsequent whole observation to the terminal. Runtime checks
+the recorded evidence ID, exact identity, view, revision and mutable whole coverage.
+The model sees `inspection=current_state_observed`. The context compiler controls
+actual body delivery and freshness. The original failure, unknown health and replay
+guard survive. Other addressable targets still require inspection before finish.
 Pending targets come from typed effect impacts and recovery identity, with the
 terminal completion timestamp retained in ToolExecutionProgress. A successful
 independent local read clears only matching ResourceIdentity targets with complete
 whole coverage, non-immutable evidence and ObservedAt later than that completion.
 Unrelated catalog reads, partial/stale/historical evidence, failed reads, writes,
 confirmations and rejected replays do not satisfy this floor. Multiple unknown
-resources require each target. A managed mutation with missing identity/time
-remains unresolved rather than inferring authority from text. Opaque actions do
+resources require each target. If only manual checks remain, including missing
+identity or unavailable inspection, the model can report partial or unable to
+complete with the verification gap. Opaque actions do
 not create this inspection gate: their broad document/subtree impacts invalidate
 potentially affected resources, not a finite read-back contract. They may finish
 honestly with unknown health, including when those impacts name cached resources.
@@ -1646,9 +1651,14 @@ failures carry a typed class (`RejectedNoEffect`, `ConflictNoEffect`, `BusyNoEff
 or `ToolDefect`) and retry policy (`None`, `Replan`, `RefreshRequired`, `RetryLater`
 or `ChangeRequired`). Identical failed calls stay blocked until their declared
 recovery is satisfied; repeated ignored recovery is bounded by the existing
-kernel progress guard. `RetryLater` allows its existing bounded retry attempts.
-The model chooses the next semantic action; runtime never automatically replays a
-tool. `Replan` normally requires corrected arguments. A domain owner may attach
+kernel progress guard. For typed `BusyNoEffect/RetryLater` the agent tool runtime
+waits 250 then 500 ms at most, with cancellation and fresh dispatch checks.
+Preparation and execution share this budget within a dispatch. Publication or a
+possible mutation ends retry eligibility. An independent local read can already
+have entered its handler when the gate refuses access. Manual Office calls and
+calls under a held gate skip backoff. Terminal progress records the phase, delay
+and original refusal. The model receives one result and no identical busy retry.
+Other `RetryLater` refusals retain the bounded model-directed path. `Replan` normally requires corrected arguments. A domain owner may attach
 the exact logical `ResourceIdentity` whose state caused a validation refusal,
 including an absent state without a revision. Only a subsequent `VerifiedChanged`
 or `Restored` effect impacting that identity permits the same call again; a read,

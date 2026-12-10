@@ -922,6 +922,9 @@ namespace RNAssistant.Core.Services
             // remains a failed operation; only the separately delivered body can
             // grant observation authority for the next model-proposed operation.
             var recovery = source.ExecutionProgress?.Recovery;
+            if (source.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown && recovery?.InspectionEvidenceId != null)
+                foreach (var evidence in (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(IsSourceObservation))
+                    if (recovery.MatchesInspection(evidence)) yield return evidence;
             if (source.ExecutionProgress?.Outcome == ToolExecutionOutcome.Error && recovery?.RetryPolicy == ToolRetryPolicy.RefreshRequired)
                 foreach (var evidence in (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(IsSourceObservation))
                     if (recovery.ResourceIdentity?.Equals(evidence.Resource.Identity) == true && recovery.View == evidence.View)

@@ -2079,10 +2079,10 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(
                 OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
-                const string userText = "List workbook sheets.";
+                const string userText = "Read Data!A2:B2.";
                 var responses = new Queue<string>(new[]
                 {
-                    "{\"action\":\"execute\",\"reason\":\"Нужно прочитать листы книги.\",\"tool_calls\":[{\"name\":\"excel.inspect\",\"arguments\":{\"kind\":\"sheets\"}}],\"message\":\"Читаю листы.\"}",
+                    "{\"action\":\"execute\",\"reason\":\"Нужно прочитать диапазон.\",\"tool_calls\":[{\"name\":\"core.read\",\"arguments\":{\"target\":\"Excel range: Data!A2:B2\"}}],\"message\":\"Читаю диапазон.\"}",
                     null
                 });
                 var requests = new List<IReadOnlyList<ChatMessage>>();
@@ -2093,7 +2093,7 @@ namespace RNAssistant.Harness
                     requests.Add(messages.ToList());
                     requestOptions.Add(options);
                     var response = responses.Dequeue() ?? ScriptedVerifiedFinish(session,
-                        "Список листов получен.", "Листы прочитаны.", "Листы прочитаны.", "excel.inspect");
+                        "Диапазон получен.", "Диапазон прочитан.", "Диапазон прочитан.", "core.read");
                     return Task.FromResult(new LlmCompletionResult { Content = response });
                 };
                 var settings = new AppSettings
@@ -2135,10 +2135,11 @@ namespace RNAssistant.Harness
                     currentMessages, currentOptions, settings, repairReserve, continuationReserve);
                 var legacyTokens = ModelContextBudget.EstimateAdmittedRequestTokens(
                     legacyMessages, legacyOptions, settings, repairReserve, continuationReserve);
-                AssertEqual(6, currentPack.Tools.Count,
-                    "Excel Agent core contains five bootstrap tools and inspection");
-                AssertEqual(21, legacyCore.Length,
-                    "counterfactual Excel core retains the current Excel schemas");
+                AssertTrue(currentPack.Tools.Any(tool => tool.Id == "core.read") &&
+                    currentPack.Tools.All(tool => tool.Id != "excel.inspect"),
+                    "routine range reads use the shared initial profile");
+                AssertTrue(legacyCore.Any(tool => tool.Id == "excel.inspect"),
+                    "counterfactual profile also carries specialized Excel schemas");
                 AssertTrue(currentTokens < legacyTokens,
                     "R61 core lowers deterministic initial input estimate; before=" +
                     legacyTokens + ", after=" + currentTokens);
@@ -2147,12 +2148,12 @@ namespace RNAssistant.Harness
                     ChatModes.Agent, userText, session, context, settings, tools, null)
                     .GetAwaiter().GetResult();
 
-                AssertEqual("Листы прочитаны.", result.AssistantText,
+                AssertEqual("Диапазон прочитан.", result.AssistantText,
                     "routine Excel task completes with the reduced core");
                 AssertEqual(2, requests.Count,
                     "routine Excel read uses one execution step and one final response");
                 AssertEqual(1, adapter.ExcelBackendCalls.Count(operation =>
-                    operation == FakeOfficeAdapter.ExcelInspectOperation),
+                    operation == FakeOfficeAdapter.ExcelRangeReadOperation),
                     "routine Excel read dispatches once");
                 AssertEqual(1, result.RunViewState.SuccessfulReads,
                     "routine Excel read retains typed effect evidence");
@@ -2163,7 +2164,7 @@ namespace RNAssistant.Harness
                     ModelProtocolWire.ReadServiceMessage(message, "format_repair") == null),
                     "routine Excel task needs no format repair");
                 AssertTrue(ResponseSchemaCallNames(requestOptions[0].ResponseSchemaJson)
-                    .Any(name => name == "excel.inspect"),
+                    .Any(name => name == "core.read"),
                     "routine Excel intent remains callable on the initial step");
             });
         }
@@ -2694,10 +2695,11 @@ namespace RNAssistant.Harness
                     requestSettings.AgentResponseMode = AgentResponseModes.JsonSchema;
                     requestSettings.MaxTokens = 4096;
                 }
-                // Fill the compact request enough to exercise next-request admission refusal,
-                // while the pre-selection request and its explicit rejection still fit.
+                // With the current collaboration schemas, 32,000 filler characters already
+                // overflow the first request. Exercise the narrower selection boundary here:
+                // the prior reads and the explicit refusal must fit alongside the user text.
                 var userRequest = "Исправь незакрытый If в UniLoader." +
-                    (tightBudget ? "\nRequired fixture context: " + new string('x', 32000) : "");
+                    (tightBudget ? "\nRequired fixture context: " + new string('x', 15000) : "");
                 var result = CreateConversationRunService(adapter, executor, complete).ExecuteAsync(
                     ChatModes.Agent, userRequest, session, NewContext(adapter),
                     requestSettings,

@@ -647,6 +647,10 @@ is open, including empty tables, totals, formulas, protection and partial COM fa
 
 The independent CLI advertises `core.find/read/search`, `core.write/patch/replace`
 and optional `resources.copy/move/delete/restore` for writable workspaces.
+For an exact copy to a new path, `resources.copy` pins the current file at
+preparation and checks it again at execution. A stale delivered observation
+blocks the copy. Move, delete and editing keep their observation requirements.
+See [resource guards and automatic paging](resource-fabric.md).
 CLI `core.find` accepts an optional `directory` and filename `query`.
 By default it returns at most 200 semantic targets from a single directory, with
 explicit completeness/unavailable-scope information. Scanned-entry counts remain

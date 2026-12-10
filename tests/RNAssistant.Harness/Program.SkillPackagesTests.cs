@@ -221,15 +221,15 @@ namespace RNAssistant.Harness
             var pluginAuthoring = WorkspaceSkillProvider.GetSkills().Single(skill => skill.Id == WorkspaceSkillProvider.PluginId);
             AssertTrue(pluginAuthoring.BodyMarkdown.Contains(VisualAnnotationSourceWorkflow.Common),
                 "plugin source authoring includes the shared annotation-to-source procedure");
-            AssertEqual(ResourceMutationToolCatalog.GetTools().Single(tool => tool.Id == ResourceMutationToolCatalog.Patch).ContractVersion, pluginAuthoring.Package.RequiredTools.Single(tool => tool.Id == ResourceMutationToolCatalog.Patch).ContractVersion,
-                "workspace skill requires the current patch contract");
+            var mutations = ResourceMutationToolCatalog.GetTools().ToDictionary(tool => tool.Id);
+            foreach (var skill in WorkspaceSkillProvider.GetSkills())
+                foreach (var dependency in skill.Package.RequiredTools.Concat(skill.Package.OptionalTools))
+                    if (mutations.TryGetValue(dependency.Id, out var mutation))
+                        AssertEqual(mutation.ContractVersion, dependency.ContractVersion, skill.Id + " admits " + dependency.Id);
 
             var pluginCatalog = new SkillCatalogSnapshot(new[] { pluginAuthoring });
-            var fileTools = pluginAuthoring.Package.RequiredTools.Select(item => {
-                var tool = PackageTool(item.Id);
-                tool.ContractVersion = item.ContractVersion;
-                return tool;
-            }).ToArray();
+            var fileTools = pluginAuthoring.Package.RequiredTools.Select(item =>
+                mutations.TryGetValue(item.Id, out var mutation) ? mutation : PackageTool(item.Id)).ToArray();
             var withoutPlugins = SkillTaskService.Select(PackageSession(), pluginAuthoring.Id,
                 pluginCatalog, PackageTools(fileTools), "plugin-without-capabilities");
             AssertContains(withoutPlugins.Reason, "package validation", "missing check has explicit fallback");

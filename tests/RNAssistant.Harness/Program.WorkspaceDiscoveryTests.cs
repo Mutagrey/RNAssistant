@@ -279,7 +279,6 @@ namespace RNAssistant.Harness
                 var context = new CountingContextStore(journal);
                 var path = Path.Combine(workspace.RootPath, "a.txt");
                 File.WriteAllText(path, "old");
-                File.WriteAllText(Path.Combine(workspace.RootPath, "b.txt"), "independent");
                 var writes = 0;
                 files.FaultPoint = stage => {
                     if (stage != "after-dispatch") return;
@@ -295,32 +294,29 @@ namespace RNAssistant.Harness
                 var requests = 0;
                 var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, request => {
                     requests++;
-                    if (requests == 4)
-                    {
-                        var prior = new AgentProgressTracker();
-                        prior.Restore(WorkspaceConversationService.RestoreAcceptedHistory(chats.Load(actor.Id), new ChatBlobStore(paths), true));
-                        AssertTrue(prior.InspectionRequired && !prior.RequiresManualInspection, "reading B cannot clear A");
-                        AssertEqual(1, resources.Unresolved().Count, "context and B leave the original attempt pending");
-                    }
-                    if (requests == 1 || requests == 4) return NativeCall("core.read", new JObject { ["target"] = "a.txt" });
+                    if (requests == 1) return NativeCall("core.read", new JObject { ["target"] = "a.txt" });
                     if (requests == 2) return NativeCall(tool, edit);
-                    if (requests == 3) return NativeCall("core.read", new JObject { ["target"] = "b.txt" });
+                    var uncertain = chats.Load(actor.Id).Messages.Single(item => item.ToolName == tool &&
+                        item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown);
+                    var prompt = request["messages"].ToString();
                     if (manual)
+                        AssertContains(prompt, "manual verification", "incomplete inspection has a concrete exit");
+                    else
                     {
-                        var uncertain = chats.Load(actor.Id).Messages.Single(item => item.ToolName == tool &&
-                            item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown);
-                        return ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                            "Full inspection unavailable.", "Please verify the interrupted edit of a.txt manually.",
-                            results: new[] { new ConversationResultClaim("The edit remains uncertain.",
-                                new[] { uncertain.EvidenceReference.Alias }, ConversationAssessment.Unverified) },
-                            outcome: ConversationOutcome.UnableToComplete);
+                        AssertContains(prompt, "current_state_observed", "the owner inspected the exact write");
+                        AssertTrue(uncertain.ResourceEvidence.Any(uncertain.ExecutionProgress.Recovery.MatchesInspection),
+                            "the receipt pins the observed file");
+                        AssertTrue(request["messages"].Any(message => {
+                            var content = (string)message["content"];
+                            return content != null && content.Contains("\"type\":\"resource_observation\"") &&
+                                (string)JObject.Parse(content)["text"] == "new";
+                        }), "the next request receives the current file body");
                     }
-                    var read = chats.Load(actor.Id).Messages.Last(item => item.Activity != null &&
-                        item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Ok && item.EvidenceReference != null);
                     return ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                        "Report the observed state.", "Current file inspected. Earlier write remains uncertain.",
-                        results: new[] { new ConversationResultClaim("Current file inspected.", new[] { read.EvidenceReference.Alias },
-                            ConversationAssessment.Satisfied) }, outcome: ConversationOutcome.Completed);
+                        "Report the uncertain write.", manual ? "Verify a.txt manually." : "Current contents observed. The original write remains uncertain.",
+                        results: new[] { new ConversationResultClaim("The edit remains uncertain.",
+                            new[] { uncertain.EvidenceReference.Alias }, ConversationAssessment.Unverified) },
+                        outcome: ConversationOutcome.UnableToComplete);
                 }, tool == ResourceMutationToolCatalog.Patch, diagnostics.Add, context);
                 AssertEqual(requests, context.Restores, "one bounded restore per ordinary request");
                 var afterWrite = diagnostics.First(update => update.ContextPreparation?.PreviousWork?.LastMutation == tool);
@@ -330,7 +326,7 @@ namespace RNAssistant.Harness
                 AssertEqual("Unknown", dto.ContextPreparation.LastEffect, "diagnostics preserve unknown verification");
                 AssertEqual(1, dto.ContextPreparation.ToolCount.Value, "one tool before this request");
                 AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, tool + " " + run.Summary.Reason + " " + run.Summary.AssistantMessage);
-                AssertEqual(5, requests, "independent read and explicit inspection permit finish");
+                AssertEqual(3, requests, "read, write and finish without a model-directed inspection");
                 AssertEqual(1, writes, "one physical write");
                 if (missing) AssertTrue(!File.Exists(path), "inspection does not recreate the missing file");
                 else if (!manual) AssertEqual("new", File.ReadAllText(path), "actual content survived");

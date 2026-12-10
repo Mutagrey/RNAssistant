@@ -87,10 +87,28 @@ namespace RNAssistant.Core.Tools
 
     public enum ToolExecutionOutcome { Ok, Error, Unknown, AwaitingConfirmation, NotDispatched, Waiting }
 
+    public sealed class ToolBusyRetry
+    {
+        internal const int Limit = 2;
+        public bool DuringPreparation { get; private set; }
+        public int DelayMilliseconds { get; private set; }
+        public string Reason { get; private set; }
+
+        [JsonConstructor]
+        public ToolBusyRetry(bool duringPreparation, int delayMilliseconds, string reason)
+        {
+            DuringPreparation = duringPreparation;
+            DelayMilliseconds = delayMilliseconds;
+            Reason = reason != null && reason.Length > 512 ? reason.Substring(0, 512) : reason;
+        }
+    }
+
     // Small terminal metadata carried by the existing accepted result event.
     // Bodies, resource evidence and effects retain their existing owners.
     public sealed class ToolExecutionProgress
     {
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public System.Collections.Generic.IReadOnlyList<ToolBusyRetry> BusyRetries { get; private set; }
         public ToolExecutionOutcome Outcome { get; private set; }
         public ToolRecoveryContract Recovery { get; private set; }
         public string ResultFingerprint { get; private set; }
@@ -113,8 +131,9 @@ namespace RNAssistant.Core.Tools
             DateTime? completedUtc = null, bool opaqueAction = false, EvidenceEligibility evidenceEligibility = EvidenceEligibility.None,
             bool opaqueActionCompleted = false, bool waitTimedOut = false,
             RNAssistant.Core.Models.ToolOperationReference operation = null, bool manualVerificationRequired = false,
-            bool observedAfterInput = false)
+            bool observedAfterInput = false, System.Collections.Generic.IReadOnlyList<ToolBusyRetry> busyRetries = null)
         {
+            BusyRetries = busyRetries;
             Outcome = outcome; Recovery = recovery; ResultFingerprint = resultFingerprint;
             CompletedUtc = completedUtc;
             IndependentLocalRead = independentLocalRead;
@@ -159,7 +178,7 @@ namespace RNAssistant.Core.Tools
                     .FirstOrDefault(item => item != null && item.RunId == record.Context.RunId &&
                         item.CallId == record.Context.Call.Id && item.CallSignature == AgentProgressTracker.Signature(record.Context.Call)),
                 record.Context.Policy.Policy?.ManualVerificationAfterUnknown == true,
-                record.Evidence.Effect == ToolEffectEvidence.ObservedAfterInput);
+                record.Evidence.Effect == ToolEffectEvidence.ObservedAfterInput, record.BusyRetries);
         }
     }
 
@@ -213,6 +232,7 @@ namespace RNAssistant.Core.Tools
     // adapter and stays opaque here; it is not a new model-facing Tool Result format.
     public sealed class ToolExecutionRecord
     {
+        public System.Collections.Generic.IReadOnlyList<ToolBusyRetry> BusyRetries { get; internal set; }
         public ToolExecutionContext Context { get; private set; }
         public ToolExecutionOutcome Outcome { get; private set; }
         public DateTime CompletedUtc { get; private set; }

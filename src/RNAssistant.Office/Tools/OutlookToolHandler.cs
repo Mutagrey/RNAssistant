@@ -109,7 +109,8 @@ namespace RNAssistant.Office.Tools
             var to = through.AddDays(1);
             var includePst = ToolArgumentReader.Boolean(context.Arguments, "includePst", true);
             var refresh = ToolArgumentReader.Boolean(context.Arguments, "refresh", false);
-            var maxBatches = ToolArgumentReader.Int32(context.Arguments, "maxBatches", 20);
+            int? maxBatches = context.Arguments.ContainsKey("maxBatches")
+                ? ToolArgumentReader.Int32(context.Arguments, "maxBatches", 20) : (int?)null;
             if (from >= to || maxBatches < 1 || maxBatches > 20)
                 return new ToolHandlerResult(RuntimeResult.Error("Invalid archive period or batch count."),
                     ToolEffectEvidence.None);
@@ -118,18 +119,16 @@ namespace RNAssistant.Office.Tools
                 return new ToolHandlerResult(RuntimeResult.Error("Outlook archive indexing is unavailable."),
                     ToolEffectEvidence.None);
             var manifest = index.Open(_session.DocumentKey, from, to, includePst, refresh);
-            for (var i = 0; i < maxBatches && !manifest.Complete; i++)
+            index.Advance(manifest, maxBatches, token, () =>
             {
-                token.ThrowIfCancellationRequested();
                 var request = new OutlookArchiveScanRequest { FromUtc = from, ToUtc = to,
                     IncludePst = includePst, Cursor = manifest.Cursor,
                     ExpectedSourceSignature = manifest.SourceSignature, MaxMessages = 25 };
-                var batch = _runtime.ReadDocument(Target(_session), token, delegate {
+                return _runtime.ReadDocument(Target(_session), token, delegate {
                     context.MarkDispatchPossible();
                     return _adapter.ScanArchive(request, token);
                 });
-                index.Append(manifest, batch);
-            }
+            });
             var summary = new { fromDate = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 throughDate = through.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 includePst, manifest.Complete, manifest.ExaminedItems, manifest.IndexedMessages,
@@ -148,7 +147,7 @@ namespace RNAssistant.Office.Tools
                     ? "Enumerated folders scanned with no observed read errors; messages can change during a scan. Attachment contents remain unexamined."
                     : "Incomplete: inspect errors, failed bodies, remaining scan or unexamined attachments." };
             return new ToolHandlerResult(RuntimeResult.Ok(
-                manifest.Complete ? "Archive scan finished." : "Archive scan checkpoint saved; repeat to continue.",
+                manifest.Complete ? "Archive scan finished." : "Archive checkpoint saved. Resume the returned period and includePst with refresh=false.",
                 JsonConvert.SerializeObject(summary)), ToolEffectEvidence.None);
         }
 

@@ -665,9 +665,9 @@ namespace RNAssistant.Harness
                     AssertEqual("BusyNoEffect",
                         (string)blocked.Recovery?.ModelProjection()?["failureKind"],
                         "occupied document gate is a typed no-effect busy failure");
-                    AssertEqual("RetryLater",
-                        (string)blocked.Recovery?.ModelProjection()?["retryPolicy"],
-                        "busy resource admission is deferred without automatic replay");
+                    AssertEqual("None", (string)blocked.Recovery?.ModelProjection()?["retryPolicy"],
+                        "the model is not asked to repeat busy admission");
+                    AssertTrue(blocked.BusyRetries == null, "no wait or thread hop under an already held gate");
                     AssertEqual(backendCalls, adapter.TotalBackendCallCount, "blocked native live find never reaches Office backend");
                 }
 

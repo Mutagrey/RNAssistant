@@ -671,8 +671,8 @@ namespace RNAssistant.Harness
             var busy = new KernelFixture(Enumerable.Range(0, 6).Select(_ => KernelResponse(KernelCall("read"))).ToArray());
             busy.Tools.OnExecute = (context, token) => Task.FromResult(KernelRecord(context, ToolExecutionOutcome.Error,
                 recovery: new ToolRecoveryContract(ToolFailureKind.BusyNoEffect, ToolRetryPolicy.RetryLater)));
-            AssertEqual("repeated_tool_no_progress", (await busy.RunAsync()).Summary.Reason, "only repeated ignored recovery ends the run");
-            AssertEqual(3, busy.Tools.Calls.Count, "RetryLater allows three attempts");
+            AssertEqual("repeated_tool_no_progress", (await busy.RunAsync()).Summary.Reason, "ignored busy refusals are bounded");
+            AssertEqual(1, busy.Tools.Calls.Count, "the kernel cannot start another identical busy retry cycle");
 
             var unchanged = new KernelFixture(Enumerable.Range(0, 6).Select(_ => KernelResponse(KernelCall("read"))).ToArray());
             unchanged.Tools.OnExecute = (context, token) => Task.FromResult(new ToolExecutionRecord(context,

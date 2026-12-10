@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -10,7 +11,7 @@ using RNAssistant.Office.Runtime;
 
 namespace RNAssistant.Office.Tools
 {
-    internal class ExcelRangeMutationToolHandler : IManagedMutationToolHandler
+    internal class ExcelRangeMutationToolHandler : IManagedMutationToolHandler, IPostMutationInspection
     {
         private static readonly ToolBinding FormatBinding =
             new ToolBinding("excel.range.format.v1");
@@ -24,6 +25,7 @@ namespace RNAssistant.Office.Tools
             new ToolBinding("excel.range.filter.v1");
 
         private readonly string _toolId;
+        private readonly Services.ResourceGatewayService _gateway;
         protected readonly ExcelRangeMutationToolAdapter _adapter;
         protected readonly HostRuntime _runtime;
         protected readonly ChatSession _session;
@@ -32,7 +34,7 @@ namespace RNAssistant.Office.Tools
             string toolId,
             ExcelRangeMutationToolAdapter adapter,
             HostRuntime runtime,
-            ChatSession session)
+            ChatSession session, Services.ResourceGatewayService gateway = null)
         {
             if (!ExcelRangeMutationToolIds.Owns(toolId))
                 throw new ArgumentException(
@@ -42,6 +44,20 @@ namespace RNAssistant.Office.Tools
             _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
             _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
             _session = session;
+            _gateway = gateway;
+        }
+
+        public ResourceEvidence Inspect(ToolRecoveryContract target, CancellationToken token)
+        {
+            if (_gateway == null) return null;
+            using (DocumentAccessGate.BeginOperation())
+            {
+                var read = _gateway.Read(_session, new ResourceReadRequest {
+                    Reference = new ResourceRef(target.ResourceIdentity.Uri), Representation = target.View,
+                    MaxChars = ResourceReadRequest.MaximumCharacters
+                }, token);
+                return _gateway.Evidence(_session, read.Result).SingleOrDefault();
+            }
         }
 
         internal static ToolBinding BindingFor(string toolId)

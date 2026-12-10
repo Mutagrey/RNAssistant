@@ -167,10 +167,16 @@ The resolver captures exact descriptor/policy/binding revisions, deduplicates sh
 tools, and never silently chooses a different conflicting version. The manifest
 participates in the package fingerprint; editor saves and clones preserve it.
 
+Built-in Office and Workspace manifests use the catalog contract versions for
+search and mutation tools. Workspace files also selects compatible copy and move
+tools when available. The web and plugin packages include shared file-edit guidance
+directly. Prompt schema 75 updates exact shipped templates from 74 and preserves
+custom templates. The normal migration archive records the previous text.
+
 The model calls `core.skills.load` with `{ "id": "report-check" }`; optional
-`action:"remove"` clears that selection for the next request. The loader is a
-singleton call. Success changes `ChatRunRecord.SelectedSkills`, not the already
-accepted request. On the next step `SkillTaskService.Compile` combines direct core,
+`action:"remove"` clears that selection for the next request. Independent selections can share an ordered
+batch with other calls already admitted for that request when their policies allow it.
+Success updates `ChatRunRecord.SelectedSkills` for the next request. On the next step `SkillTaskService.Compile` combines direct core,
 existing direct admissions and selected dependencies. The compiler injects complete
 `SELECTED_SKILL` instructions alongside exactly those schemas. Words in Markdown,
 a source read, attached files and historical results cannot select a skill.

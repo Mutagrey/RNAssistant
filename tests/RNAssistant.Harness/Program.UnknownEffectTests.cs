@@ -32,15 +32,11 @@ namespace RNAssistant.Harness
                     ["sheet"] = "Data", ["address"] = "A2:B2" }, "Очищаю диапазон.");
                 System.Func<string, string> loadSchema = id => execute(CapabilityToolCatalog.ReadToolId,
                     new JObject { ["id"] = id }, "Загружаю схему инструмента.");
-                var premature = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
-                    "The clear has not been inspected yet.", "Проверка ещё нужна.", results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed);
                 var responses = new Queue<string>(new[] {
                     read,
                     loadSchema("excel.range.clear"),
                     clear,
-                    premature,
                     clear,
-                    read,
                     loadSchema("excel.sheet.add"),
                     execute("excel.sheet.add", new JObject { ["name"] = "Report" },
                         "Диапазон пуст. Создаю оставшийся лист.")
@@ -60,15 +56,15 @@ namespace RNAssistant.Harness
                     if (++finishCount > 2) throw new System.InvalidOperationException("Unexpected extra finish request.");
                     var clearResult = session.Messages.Last(item => item.ToolName == "excel.range.clear" &&
                         item.ExecutionProgress?.Outcome == RNAssistant.Core.Tools.ToolExecutionOutcome.Unknown);
-                    var inspected = session.Messages.Last(item => item.ToolName == "core.read" &&
-                        item.ExecutionProgress?.Outcome == RNAssistant.Core.Tools.ToolExecutionOutcome.Ok);
+                    AssertTrue(clearResult.ResourceEvidence.Any(clearResult.ExecutionProgress.Recovery.MatchesInspection),
+                        "the exact post-publication range observation is attached to the uncertain result");
                     var sheet = session.Messages.Last(item => item.ToolName == "excel.sheet.add" &&
                         item.ExecutionProgress?.Outcome == RNAssistant.Core.Tools.ToolExecutionOutcome.Ok);
                     var finish = ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
                         "Inspection observed an empty range and the sheet write completed.",
                         "Диапазон проверен чтением; лист Report создан.", results: new[] {
                             new ConversationResultClaim("Direct clear verification was uncertain; a later read observed an empty range.",
-                                new[] { clearResult.EvidenceReference.Alias, inspected.EvidenceReference.Alias }, ConversationAssessment.Unverified),
+                                new[] { clearResult.EvidenceReference.Alias }, ConversationAssessment.Unverified),
                             new ConversationResultClaim("Report sheet was created.",
                                 new[] { sheet.EvidenceReference.Alias }, ConversationAssessment.Satisfied)
                         }, outcome: ConversationOutcome.Partial);
@@ -99,21 +95,18 @@ namespace RNAssistant.Harness
                     "the uncertain clear is dispatched exactly once");
                 AssertContains(FlattenSimple(requests[3]), "Excel range: 'Data'!A2:B2", "exact inspection target");
                 AssertContains(FlattenSimple(requests[3]), "excel_range_mutation_verification_failed", "the reported failure reaches the model");
-                foreach (var index in new[] { 3, 4, 5 })
-                {
-                    AssertTrue(requests[index].Any(message => (message.Content ?? "").Contains(ModelProtocolWire.UnknownEffectGuidance)),
-                        "unknown and premature finish require inspection in the v8 request " + index);
-                }
-                AssertContains(FlattenSimple(requests[5]), "may have had an effect", "blind replay is rejected before inspection");
-                AssertTrue(!requests[6].Any(message => (message.Content ?? "").Contains(ModelProtocolWire.UnknownEffectGuidance)),
-                    "unknown-effect reminder ends after inspection; reflection budget may remain: " + role + "/" + format);
+                AssertTrue(requests[3].Any(message => message.Content != null &&
+                    message.Content.Contains("\"type\":\"resource_observation\"") &&
+                    (string)JObject.Parse(message.Content)["text"] == "[[\"\",\"\"]]"),
+                    "the model receives both current empty cells");
+                AssertContains(FlattenSimple(requests[3]), "current_state_observed", "runtime inspected the range before returning to the model");
+                AssertTrue(!requests[3].Any(message => (message.Content ?? "").Contains(ModelProtocolWire.UnknownEffectGuidance)),
+                    "inspection needs no extra decision");
+                AssertContains(FlattenSimple(requests[4]), "may have had an effect", "blind replay stays blocked after inspection");
                 AssertContains(result.AssistantText, "Report создан", "the final answer includes the completed remaining work");
                 var loaded = new ChatStore(FixturePaths.Value).Load(session.Id);
-                AssertEqual(2, loaded.Messages.Count(message => message.ToolName == "core.read" &&
-                    message.ExecutionProgress?.IndependentLocalRead == true), "durable read policy supports continuation replay");
-                AssertTrue(!loaded.Messages.Any(message => message.Role == "assistant" && message.ProtocolMessage &&
-                    message.Content == premature),
-                    "the rejected premature completion is not accepted history");
+                AssertEqual(1, loaded.Messages.Count(message => message.ToolName == "core.read" &&
+                    message.ExecutionProgress?.IndependentLocalRead == true), "only the initial read was requested by the model");
             });
         }
     }

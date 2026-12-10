@@ -174,7 +174,7 @@ namespace RNAssistant.Core.Storage
             {
                 if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; }
                 throw new WorkspaceFileException("effect_unknown",
-                    "Large-file restore or publication is uncertain; reconcile before retrying. " + error.Message, attempt.Target);
+                    "Large-file restore or publication is uncertain. " + error.Message, attempt.Target, attempt.AttemptId);
             }
         }
 
@@ -360,7 +360,7 @@ namespace RNAssistant.Core.Storage
                 catch (Exception error)
                 {
                     if (!dispatched) { _journal.AbandonBeforeDispatch(attempt.AttemptId); throw; }
-                    throw new WorkspaceFileException("effect_unknown", "File publication is uncertain; inspect before retrying. " + error.Message, attempt.Target);
+                    throw new WorkspaceFileException("effect_unknown", "File publication is uncertain. " + error.Message, attempt.Target, attempt.AttemptId);
                 }
                 finally
                 {

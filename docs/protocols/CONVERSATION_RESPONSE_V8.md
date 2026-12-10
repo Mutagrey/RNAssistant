@@ -33,7 +33,7 @@ and progress limits; an uncertain invocation is still not retried automatically,
 normal return never proves its effect.
 The existing prompt-schema migration applies these defaults with its recovery copy.
 It retains the fresh-call rule shared between object output, strict-schema
-instructions/field descriptions and format repair: only `name` and object
+instructions and format repair. Only `name` and object
 `arguments` belong to a new call. Historical `id`, `tool_call_id`, `type` and
 `function` are runtime/transport fields, not response examples to copy. This
 restriction is at the call level: tool arguments such as `core.tools.read`'s
@@ -115,7 +115,11 @@ The question/answer distinction is a semantic model instruction; punctuation is
 not an admission rule (quoted questions and source code can contain `?`).
 
 After accepted calls, a first admitted `finish/partial` receives one bounded
-recheck when model iterations and tool steps remain. The draft is not accepted into
+recheck when model iterations and tool steps remain. Manual verification can
+finish immediately. The kernel also skips reconsideration for one outstanding
+criterion when the last dispatched result reports a tool defect or exhausted
+busy retries. A restored pending recheck counts toward the limit. During
+reconsideration the draft is not accepted into
 history; runtime asks the model to execute feasible authorized work or explain the
 concrete obstacle and repeat the honest partial finish. A repeated partial finish
 is accepted. Exhausted limits do not replace an available partial answer with a
@@ -249,7 +253,9 @@ no mandatory internal template and does not replace execution or evidence.
 Every **new** execute proposal must still include nonempty `tool_calls` inside
 its decision JSON in content (inside `response` in schema mode). An `action/reason/message` object without calls is invalid; runtime never removes
 calls from accepted decision content.
-Object/schema instructions, schema description and format repair share this rule.
+Object/schema instructions and format repair share this rule. Strict branches
+carry short field hints. The full decision guidance appears in the default
+instructions once. Tool argument descriptions and validation stay in the schema.
 `empty_execute_calls` never borrows a call from history, accepts a narration as
 execution or silently converts provider-native calls into a V8 proposal.
 JSON/SSE captures retain `NativeToolCallsObserved` even outside diagnostic native

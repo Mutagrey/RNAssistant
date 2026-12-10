@@ -831,7 +831,11 @@ namespace RNAssistant.Harness
                     AssertTrue(result.Targets.Select(t => t.Status).SequenceEqual(expected), scenario + " preserves per-target truth");
                     AssertEqual(scenario == "success" ? ToolExecutionOutcome.Ok : scenario == "unknown" ? ToolExecutionOutcome.Unknown : ToolExecutionOutcome.Error, completed.Outcome, "top status follows actual effects");
                     AssertEqual(scenario != "success", result.Partial, "partial flag preserves first verified write");
-                    AssertTrue(completed.Recovery == null, "never automatically replay a changed package");
+                    AssertTrue(completed.Recovery == null || completed.Recovery.RetryPolicy == ToolRetryPolicy.None,
+                        "never automatically replay a changed package");
+                    if (scenario == "unknown")
+                        AssertTrue(completed.ResourceEvidence.Any(completed.Recovery.MatchesInspection),
+                            "the uncertain second target retains its own observed state");
                     AssertEqual("a.txt new\r\n", File.ReadAllText(Path.Combine(workspace.RootPath, "a.txt")), "first result survives subsequent failure");
                     if (scenario != "success") AssertEqual("c.txt old\r\n", File.ReadAllText(Path.Combine(workspace.RootPath, "c.txt")), "remainder never starts");
                     var accepted = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall { Id = call.Id, Name = call.Name,
@@ -951,6 +955,17 @@ namespace RNAssistant.Harness
                     AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Outcome, id + " preparation: " + pending.Result?.Message);
                     var result = confirm(pending); AssertEqual(ToolExecutionOutcome.Ok, result.Outcome, id + ": " + result.Result.Message); return result;
                 };
+                var original = Path.Combine(workspace.RootPath, "copy-source.txt");
+                File.WriteAllText(original, "initial");
+                var copyArgs = new JObject { ["target"] = "copy-source.txt", ["destination"] = "copied.txt" };
+                var pinned = prepare("resources.copy", copyArgs);
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pinned.Outcome, "runtime pins an unread copy source");
+                File.WriteAllText(original, "changed");
+                AssertTrue(!confirm(pinned).MayHaveDispatched && !File.Exists(Path.Combine(workspace.RootPath, "copied.txt")),
+                    "a change during confirmation prevents copying a different version");
+                apply("resources.copy", copyArgs);
+                AssertEqual("changed", File.ReadAllText(Path.Combine(workspace.RootPath, "copied.txt")), "exact copy without a model read");
+
                 var first = prepare("core.write", new JObject { ["target"] = "collision.txt", ["content"] = "intent" });
                 File.WriteAllText(Path.Combine(workspace.RootPath, "collision.txt"), "external");
                 var collision = confirm(first);
@@ -963,6 +978,8 @@ namespace RNAssistant.Harness
                 var pendingUpdate = prepare("core.write", new JObject { ["target"] = "collision.txt", ["content"] = "prepared" });
                 File.WriteAllText(Path.Combine(workspace.RootPath, "collision.txt"), "changed while waiting");
                 AssertTrue(!confirm(pendingUpdate).MayHaveDispatched, "source is checked again before overwrite");
+                AssertEqual(ToolExecutionOutcome.Error, prepare("resources.copy", new JObject {
+                    ["target"] = "collision.txt", ["destination"] = "stale.txt" }).Outcome, "copy rejects a stale delivered source");
                 apply("core.write", new JObject { ["target"] = "a.txt", ["content"] = "first\nrepeat\nrepeat" });
                 observed["a.txt"] = files.ReadText(workspace, "a.txt").Evidence;
                 var whole = observed["a.txt"];

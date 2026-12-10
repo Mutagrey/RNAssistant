@@ -186,7 +186,7 @@ namespace RNAssistant.Office.Runtime
                     binding = ExcelRangeMutationToolHandler.BindingFor(registration.Descriptor.Id);
                     handler = registration.Descriptor.Id == ExcelRangeMutationToolIds.DeleteRowsColumns
                         ? (IToolHandler)new ExcelDeleteRowsColumnsToolHandler(excelRangeMutations, hostRuntime, session)
-                        : new ExcelRangeMutationToolHandler(registration.Descriptor.Id, excelRangeMutations, hostRuntime, session);
+                        : new ExcelRangeMutationToolHandler(registration.Descriptor.Id, excelRangeMutations, hostRuntime, session, gateway);
                 }
                 else if (ExcelTableToolIds.Owns(registration.Descriptor.Id))
                 {
@@ -404,12 +404,18 @@ namespace RNAssistant.Office.Runtime
 
         public ToolPolicySnapshot Describe(ToolCall call) { return _runtime.Describe(call); }
 
-        public async Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+        public Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+        {
+            // A caller holding the gate cannot release it while waiting for this invocation.
+            return ExecuteAsync(context, cancellationToken, !DocumentAccessGate.HasHeldAccess);
+        }
+
+        private async Task<ToolExecutionRecord> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken, bool retryBusy)
         {
             Trace(context, SessionEventKind.ToolExecutionStartedObservation, null);
             try
             {
-                var record = await _runtime.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
+                var record = await _runtime.ExecuteAsync(context, cancellationToken, retryBusy).ConfigureAwait(false);
                 if (record.Outcome != ToolExecutionOutcome.Waiting)
                     Trace(context, SessionEventKind.ToolExecutionCompletedObservation, record.Outcome.ToString());
                 return record;
@@ -458,7 +464,8 @@ namespace RNAssistant.Office.Runtime
                 DateTime.UtcNow, confirmed, remainingSteps,
                 expectedContentSha256: command.ExpectedContentSha256, expectedTargetAbsent: command.ExpectedTargetAbsent,
                 expectedArtifactId: command.ExpectedArtifactId);
-            var record = ExecuteAsync(context, token).GetAwaiter().GetResult();
+            // Manual execution may synchronously occupy the Office STA.
+            var record = ExecuteAsync(context, token, false).GetAwaiter().GetResult();
             var materialized = TakeMaterialization(record);
             return ToolRunResultFactory.Create(record, materialized);
         }

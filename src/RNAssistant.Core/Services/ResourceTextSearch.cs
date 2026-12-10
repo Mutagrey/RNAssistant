@@ -16,7 +16,7 @@ namespace RNAssistant.Core.Services
     {
         public const int MaximumLineCharacters = 65536;
         public const int MaximumScanCharacters = 8 * 1024 * 1024;
-        // Bounded runtime-only continuation for sparse Workspace text searches.
+        // Bounded runtime-only continuation for sparse text searches.
         public const int MaximumAutomaticEmptyPages = 4;
         private const int ContextNeighborLines = 2;
         private const int ContextLineCharacters = 240;
@@ -54,51 +54,45 @@ namespace RNAssistant.Core.Services
                 request.Recursive, request.IncludeGlobs, request.ExcludeGlobs, request.Query, request.Mode, request.MatchCase, request.Limit, request.Detail }); }
 
         public ResourceWithinSearchPage Search(ResourceTextSearchRequest request, ResourceSearchSources sources, CancellationToken token)
-        { return RunSearch(request, sources, token, modelNext: false, automatic: false); }
+        { return RunSearch(request, sources, token, automatic: false); }
 
         public ResourceWithinSearchPage SearchModel(ResourceTextSearchRequest request,
             ResourceSearchSources sources, CancellationToken token)
-        { return RunSearch(request, sources, token, modelNext: true, automatic: false); }
-
-        public ResourceWithinSearchPage SearchWithAutomaticPaging(ResourceTextSearchRequest request,
-            ResourceSearchSources sources, CancellationToken token)
-        { return RunSearch(request, sources, token, modelNext: true, automatic: true); }
+        { return RunSearch(request, sources, token, automatic: true); }
 
         private ResourceWithinSearchPage RunSearch(ResourceTextSearchRequest request, ResourceSearchSources sources,
-            CancellationToken token, bool modelNext, bool automatic)
+            CancellationToken token, bool automatic)
         {
             lock (_sync)
             {
                 var original = request?.Continuation;
                 try
                 {
-                    if (modelNext && request?.Next == true)
+                    if (automatic && request?.Next == true)
                     {
                         if (original != null || _next == null) throw Stale();
                         request.Continuation = _next;
                     }
-                    if (!automatic)
+                    var validate = sources?.ValidateOnReturn == true;
+                    var page = SearchLocked(request, sources, token, deferValidation: validate);
+                    List<ResourceRef> observed = null;
+                    for (var count = 1; automatic && count < MaximumAutomaticEmptyPages &&
+                        page.Continuation != null && page.SourceComplete && page.Matches.Count == 0 &&
+                        page.IncompleteReasons.All(reason => reason == "page_limit"); count++)
                     {
-                        var validate = sources?.ValidateOnReturn == true;
-                        var single = SearchLocked(request, sources, token, validate);
-                        if (validate) ValidatePins(sources, token);
-                        return single;
-                    }
-                    ResourceWithinSearchPage page = null;
-                    var observed = new List<ResourceRef>();
-                    var seen = new HashSet<string>(StringComparer.Ordinal);
-                    for (var i = 0; i < MaximumAutomaticEmptyPages; i++)
-                    {
+                        // Keep exact evidence for hidden pages and revalidate all pins once before delivery.
+                        if (observed == null) observed = new List<ResourceRef>();
+                        observed.AddRange(page.ExactReferences);
+                        request.Continuation = page.Continuation;
                         page = SearchLocked(request, sources, token, deferValidation: true);
-                        // Hidden intermediate pages still contribute durable exact evidence.
-                        foreach (var reference in page.ExactReferences)
-                            if (seen.Add(reference.Uri + "\u001f" + reference.Revision)) observed.Add(reference.Copy());
-                        page.ExactReferences = new List<ResourceRef>(observed);
-                        if (page.Continuation == null || !page.SourceComplete || page.Matches.Count != 0 ||
-                            page.IncompleteReasons.Any(reason => reason != "page_limit")) break;
-                        if (i + 1 < MaximumAutomaticEmptyPages) request.Continuation = page.Continuation;
                     }
-                    ValidatePins(sources, token);
+                    if (observed != null)
+                    {
+                        page.ExactReferences = observed.Concat(page.ExactReferences)
+                            .GroupBy(reference => new { reference.Uri, reference.Revision })
+                            .Select(group => group.First().Copy()).ToList();
+                    }
+                    if (validate || observed != null) ValidatePins(sources, token);
                     return page;
                 }
                 catch

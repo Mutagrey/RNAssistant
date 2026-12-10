@@ -61,6 +61,8 @@ namespace RNAssistant.Core.Tools
         public bool CurrentContentComplete { get; private set; }
         public string Diff { get; private set; }
         public ToolRecoveryReadScope ReadScope { get; private set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string InspectionEvidenceId { get; private set; }
         // Exact dependency versions of the failed observation. Runtime-only;
         // semantic targets, not these references, are delivered to the model.
         public IReadOnlyList<ResourceRef> ChangeDependencies { get; private set; }
@@ -71,7 +73,7 @@ namespace RNAssistant.Core.Tools
             string semanticTarget = null, string currentContent = null,
             bool currentContentComplete = false, string diff = null,
             IEnumerable<ResourceRef> changeDependencies = null,
-            ToolRecoveryReadScope readScope = ToolRecoveryReadScope.None)
+            ToolRecoveryReadScope readScope = ToolRecoveryReadScope.None, string inspectionEvidenceId = null)
         {
             if (!Enum.IsDefined(typeof(ToolFailureKind), failureKind))
                 throw new ArgumentOutOfRangeException(nameof(failureKind));
@@ -112,7 +114,46 @@ namespace RNAssistant.Core.Tools
             CurrentContentComplete = currentContentComplete;
             Diff = diff;
             ReadScope = readScope;
+            if (inspectionEvidenceId != null && (failureKind != ToolFailureKind.UnconfirmedEffect ||
+                retryPolicy != ToolRetryPolicy.None || readScope != ToolRecoveryReadScope.Whole ||
+                string.IsNullOrWhiteSpace(inspectionEvidenceId)))
+                throw new ArgumentException("Post-dispatch inspection requires an exact observation and an uncertain effect.");
+            InspectionEvidenceId = inspectionEvidenceId;
             ChangeDependencies = Array.AsReadOnly(dependencies.Select(item => item.Copy()).ToArray());
+        }
+
+        internal ToolRecoveryContract InspectCurrent(Func<ResourceEvidence> read, out ResourceEvidence observed, out string detail)
+        {
+            observed = null;
+            try
+            {
+                var candidate = ToolReadBackTiming.Measure(read);
+                if (IsWholeObservation(candidate) && candidate.Payload != null && !string.IsNullOrWhiteSpace(candidate.EvidenceId))
+                    observed = candidate;
+                detail = observed == null ? "Whole-resource inspection was incomplete." :
+                    "Runtime inspected the current state. Compare it with the requested change.";
+            }
+            catch (Exception error)
+            {
+                // Observation failure must preserve the already published uncertain outcome.
+                var reason = error.Message;
+                detail = "Current state inspection failed. " + (reason.Length <= 512 ? reason : reason.Substring(0, 512));
+            }
+            return new ToolRecoveryContract(observed == null ? ToolFailureKind.InspectionUnavailable :
+                ToolFailureKind.UnconfirmedEffect, ToolRetryPolicy.None, ResourceIdentity, View, SemanticTarget,
+                readScope: ToolRecoveryReadScope.Whole, inspectionEvidenceId: observed?.EvidenceId);
+        }
+
+        private bool IsWholeObservation(ResourceEvidence evidence)
+        {
+            return evidence != null && !evidence.Immutable && evidence.Complete && evidence.Resource.IsExact &&
+                evidence.Coverage.Kind == ResourceCoverageKinds.Whole && evidence.View == View &&
+                ResourceIdentity.Equals(evidence.Resource.Identity);
+        }
+
+        public bool MatchesInspection(ResourceEvidence evidence)
+        {
+            return InspectionEvidenceId != null && evidence?.EvidenceId == InspectionEvidenceId && IsWholeObservation(evidence);
         }
 
         public bool IsSatisfiedBy(ResourceEvidence evidence)
@@ -159,7 +200,7 @@ namespace RNAssistant.Core.Tools
             var result = new Newtonsoft.Json.Linq.JObject
             {
                 ["failureKind"] = FailureKind.ToString(),
-                ["retryPolicy"] = RetryPolicy.ToString()
+                ["retryPolicy"] = (FailureKind == ToolFailureKind.BusyNoEffect ? ToolRetryPolicy.None : RetryPolicy).ToString()
             };
             if (!string.IsNullOrWhiteSpace(SemanticTarget)) result["target"] = SemanticTarget;
             if (!string.IsNullOrWhiteSpace(View)) result["representation"] = View;
@@ -171,6 +212,7 @@ namespace RNAssistant.Core.Tools
             if (!string.IsNullOrWhiteSpace(Diff)) result["changesSinceObservation"] = Diff;
             if (ReadScope != ToolRecoveryReadScope.None)
                 result["readScope"] = ReadScope == ToolRecoveryReadScope.Whole ? "whole" : "relevant_lines";
+            if (InspectionEvidenceId != null) result["inspection"] = "current_state_observed";
             return result;
         }
     }
@@ -187,6 +229,12 @@ namespace RNAssistant.Core.Tools
 
     public interface IReadOnlyToolHandler : IToolHandler { }
     public interface IManagedMutationToolHandler : IToolHandler { }
+
+    // The mutation journal must publish Unknown before a fresh live observation.
+    internal interface IPostMutationInspection
+    {
+        ResourceEvidence Inspect(ToolRecoveryContract target, CancellationToken token);
+    }
     // Trusted built-in planning handlers, including host-gated wrappers. This
     // marker grants an exception only with the exact planning id and binding.
     public interface IPlanningArtifactToolHandler : IManagedMutationToolHandler { }

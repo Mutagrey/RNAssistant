@@ -18,6 +18,20 @@ namespace RNAssistant.Harness
                 var index = new OutlookArchiveIndexService(paths, new ChatBlobStore(paths));
                 var from = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                 var to = from.AddMonths(6);
+                var pages = index.Open("outlook-mailbox:paging", from, to, false);
+                var reads = 0;
+                Func<OutlookArchiveScanBatch> next = () => new OutlookArchiveScanBatch {
+                    SourceSignature = "paging", NextCursor = "0:" + (++reads), Complete = reads == 23,
+                    Messages = new OutlookArchiveMail[0], Errors = new string[0] };
+                index.Advance(pages, 1, default, next);
+                AssertEqual(1, reads, "explicit caller bound wins");
+                index.Advance(pages, null, default, next);
+                AssertTrue(reads >= 21 && reads <= 23, "automatic paging honors the bounded extension");
+                pages = index.Open("outlook-mailbox:paging", from, to, false);
+                AssertEqual("0:" + reads, pages.Cursor, "last automatic page is durable");
+                index.Advance(pages, null, default, next);
+                AssertTrue(pages.Complete && reads == 23, "resume stops at completion without duplicate reads");
+
                 const string mailbox = "outlook-mailbox:test";
                 var manifest = index.Open(mailbox, from, to, true);
                 index.Append(manifest, new OutlookArchiveScanBatch {

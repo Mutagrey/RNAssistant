@@ -22,6 +22,17 @@ from urllib.request import Request, urlopen
 
 
 TASKS = {
+    "copy": {
+        "prompt": "Используй навык Workspace files. Скопируй файл source.txt в archive.txt операцией копирования, сохрани оригинал без изменений.",
+        "initial": {"source.txt": "code=amber-41\n"}, "expected": {"archive.txt": "code=amber-41\n"},
+        "required_tools": ["core.skills.load", "resources.copy"],
+        "min_reads": 0, "min_writes": 1, "iterations": 8, "tool_steps": 12,
+    },
+    "extract": {
+        "prompt": "Прочитай source.txt и создай result.txt, содержащий только значение code и один перевод строки LF. Сохрани исходник.",
+        "initial": {"source.txt": "code=amber-41\n"}, "expected": {"result.txt": "amber-41\n"},
+        "min_reads": 0, "min_writes": 1, "iterations": 8, "tool_steps": 12,
+    },
     "ready": {
         "prompt": "Create report.txt containing exactly ready, then read it back.",
         "initial": {}, "expected": {"report.txt": "ready"},
@@ -254,6 +265,9 @@ class CaptureProxy(BaseHTTPRequestHandler):
 
 
 class CaptureServer(ThreadingHTTPServer):
+    # Wait for auxiliary responses (notably the chat title) before reading the capture index.
+    daemon_threads = False
+
     def handle_error(self, request, client_address):
         # The CLI may close an idle keep-alive socket after receiving a response.
         if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
@@ -297,53 +311,101 @@ def run_case(name, dll, task_name, task, output, origin, model, response_mode="j
         thread.join()
     if proxy.policy_errors:
         raise RuntimeError("Benchmark request policy failed: " + "; ".join(proxy.policy_errors))
+    return summarize_case(name, dll, task_name, task, output, response_mode, proxy.request_policy,
+                          exit_code, round(time.monotonic() - started, 2))
+
+
+def captured_decision(path):
+    envelope, _ = response_envelope(path.read_bytes())
+    return envelope.get("response", envelope) if isinstance(envelope, dict) else None
+
+
+def summarize_case(name, dll, task_name, task, output, response_mode, request_policy, exit_code, seconds):
+    workspace, captures = output / "workspace", output / "http"
     records = [json.loads(line) for line in (output / "stdout.jsonl").read_text().splitlines() if line.strip()]
-    terminal = next((item["data"] for item in reversed(records) if item.get("type") == "run.completed"), {})
+    end = next((item for item in reversed(records) if item.get("type") in
+                ("run.completed", "run.needs_input", "run.failed", "run.cancelled")), {})
+    terminal = end.get("data", {})
+    completed = end.get("type") == "run.completed" and terminal.get("lifecycle") == "Completed"
+    successful_tools = {item["data"]["ToolId"] for item in records if item.get("type") == "tool.completed"
+                        and (item["data"].get("activity") or {}).get("Outcome") == "Ok"}
     exact = {relative: (workspace / relative).is_file() and
              (workspace / relative).read_bytes() == content.encode("utf-8")
              for relative, content in task["expected"].items()}
-    unchanged = {relative: (workspace / relative).read_bytes() == content.encode("utf-8")
+    unchanged = {relative: (workspace / relative).is_file() and
+                 (workspace / relative).read_bytes() == content.encode("utf-8")
                  for relative, content in task["initial"].items()}
     capture_index = captures / "requests.jsonl"
     http = [json.loads(line) for line in capture_index.read_text().splitlines()] if capture_index.exists() else []
     usages = [item["usage"] for item in http if item["usage"]]
-    responses = [response_envelope((captures / ("%04d.response.body" % item["index"])).read_bytes())[0]
-                 for item in http if item["path"].startswith("/v1/chat/completions")]
-    upstream_responses = [response_envelope((captures / ("%04d.upstream_response.body" % item["index"])).read_bytes()
-                       if (captures / ("%04d.upstream_response.body" % item["index"])).exists()
-                       else (captures / ("%04d.response.body" % item["index"])).read_bytes())[0]
-                       for item in http if item["path"].startswith("/v1/chat/completions")]
-    responses = [item.get("response", item) if isinstance(item, dict) else item for item in responses]
-    upstream_responses = [item.get("response", item) if isinstance(item, dict) else item for item in upstream_responses]
-    proposed_calls = [call for item in responses if isinstance(item, dict) and item.get("action") in ("execute", "tool")
-                      for call in item.get("tool_calls", []) if isinstance(call, dict)]
-    signatures = [json.dumps(call, sort_keys=True, ensure_ascii=False) for call in proposed_calls]
+    responses = []
+    upstream_responses = []
     terminal_results = {}
+    requests_by_kind = {}
+    invalid_evidence = set()
     for item in http:
         if not item["path"].startswith("/v1/chat/completions"):
             continue
         request = json.loads((captures / ("%04d.request.body" % item["index"])).read_bytes())
-        for message in request.get("messages", []):
+        messages = request.get("messages", [])
+        first = messages[0].get("content") if messages else None
+        schema = (request.get("response_format") or {}).get("json_schema") or {}
+        if isinstance(first, str) and first.startswith("# Chat title"):
+            kind = "title"
+        elif schema.get("name", "").startswith("rnassistant_conversation_response") or item["action"]:
+            kind = "agent"
+        else:
+            kind = "other"
+        requests_by_kind[kind] = requests_by_kind.get(kind, 0) + 1
+        delivered = {}
+        for message in messages:
             content = message.get("content")
-            if isinstance(content, str) and content.startswith("TOOL_RESULT:\n"):
-                try:
-                    result = json.loads(content[len("TOOL_RESULT:\n"):])
-                    terminal_results[result["tool_call_id"]] = result.get("status")
-                except (ValueError, KeyError, TypeError):
-                    pass
+            if message.get("role") not in ("user", "tool", "developer") or not isinstance(content, str):
+                continue
+            legacy = "TOOL_RESULT:\n"
+            try:
+                if content.startswith(legacy):
+                    result = json.loads(content[len(legacy):])
+                    delivered[result["tool_call_id"]] = result.get("status")
+                elif content.startswith("{"):
+                    envelope = json.loads(content)
+                    if envelope.get("type") == "tool_results":
+                        for result in envelope.get("results", []):
+                            if isinstance(result.get("evidence"), str):
+                                delivered[result["evidence"]] = result.get("status")
+            except (ValueError, KeyError, TypeError):
+                continue
+        terminal_results.update(delivered)
+        response = captured_decision(captures / ("%04d.response.body" % item["index"]))
+        upstream = captures / ("%04d.upstream_response.body" % item["index"])
+        responses.append(response)
+        upstream_responses.append(captured_decision(upstream) if upstream.exists() else response)
+        if isinstance(response, dict) and response.get("action") == "finish":
+            for claim in response.get("results") or []:
+                if isinstance(claim, dict):
+                    invalid_evidence.update(ref for ref in claim.get("evidence") or []
+                                            if isinstance(ref, str) and ref not in delivered)
+    proposed_calls = [call for item in responses if isinstance(item, dict) and item.get("action") in ("execute", "tool")
+                      for call in item.get("tool_calls") or [] if isinstance(call, dict)]
+    signatures = [json.dumps(call, sort_keys=True, ensure_ascii=False) for call in proposed_calls]
     claims = [claim for item in responses if isinstance(item, dict) and item.get("action") == "finish"
-              for claim in item.get("results", []) if isinstance(claim, dict)]
-    citations = [citation for claim in claims for citation in claim.get("evidence", []) if isinstance(citation, str)]
+              for claim in item.get("results") or [] if isinstance(claim, dict)]
+    citations = [citation for claim in claims for citation in claim.get("evidence") or [] if isinstance(citation, str)]
     external_success = all(exact.values()) and all(unchanged.values())
     readback_met = (terminal.get("completeFileReads") or 0) >= task["min_reads"]
-    summary = {"variant": name, "request_policy": proxy.request_policy, "response_mode": response_mode, "task": task_name,
+    missing_tools = sorted(set(task.get("required_tools", [])) - successful_tools)
+    accepted = (completed and exit_code == 0 and terminal.get("acceptance") == "passed" and
+                external_success and readback_met and not missing_tools)
+    summary = {"variant": name, "request_policy": request_policy, "response_mode": response_mode, "task": task_name,
                "dll_sha256": sha256(dll.read_bytes()),
-               "exit": exit_code, "seconds": round(time.monotonic() - started, 2),
+               "exit": exit_code, "seconds": seconds, "terminal_event": end.get("type"),
+               "model_requests": sum(requests_by_kind.values()), "requests_by_kind": requests_by_kind,
+               "task_accepted": accepted, "missing_required_tools": missing_tools,
                "external_exact_files": exact, "external_inputs_unchanged": unchanged,
                "external_artifact_success": external_success,
                "required_readback_met": readback_met,
-               "completed_without_external_artifact": terminal.get("lifecycle") == "Completed" and not external_success,
-               "completed_without_required_readback": terminal.get("lifecycle") == "Completed" and not readback_met,
+               "completed_without_external_artifact": completed and not external_success,
+               "completed_without_required_readback": completed and not readback_met,
                "runtime_readback_count": terminal.get("completeFileReads"),
                "runtime_verified_writes": terminal.get("verifiedFileChanges"),
                "lifecycle": terminal.get("lifecycle"), "reason": terminal.get("reason"),
@@ -353,7 +415,7 @@ def run_case(name, dll, task_name, task, output, origin, model, response_mode="j
                "reflection_count": sum(item == "reflection" for item in (entry.get("action") for entry in responses if isinstance(entry, dict))),
                "repeated_identical_calls": len(signatures) - len(set(signatures)),
                "uncited_terminal_ids": sorted(set(terminal_results) - set(citations)),
-               "invalid_evidence_ids": sorted(set(citations) - set(terminal_results)),
+               "invalid_evidence_ids": sorted(invalid_evidence),
                "satisfied_claim_without_external_artifact": any(claim.get("assessment") == "satisfied" for claim in claims) and not external_success,
                "message_first_envelopes": sum(next(iter(item), None) == "message" for item in responses if isinstance(item, dict)),
                "upstream_reason_field_count": sum("reason" in item for item in upstream_responses if isinstance(item, dict)),
@@ -383,7 +445,7 @@ def main():
         parser.error("--repeats must be 1..10")
     tasks = args.tasks.split(",")
     if not tasks or any(task not in TASKS for task in tasks):
-        parser.error("--tasks must select ready, uppercase and/or two_files")
+        parser.error("--tasks must select from " + ", ".join(TASKS))
     selected_variants = args.variants.split(",")
     if not selected_variants or len(selected_variants) != len(set(selected_variants)) or \
             any(variant not in ("v7", "v8", "v8_direct", "v8_message_first", "v8_no_reason") for variant in selected_variants):
@@ -419,7 +481,14 @@ def main():
                                    args.origin.rstrip("/"), args.model)
                 manifest["runs"].append(summary)
                 (args.output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-                print("DONE", task_name, name, summary["lifecycle"], summary["acceptance"], flush=True)
+                print("DONE", task_name, name, summary["terminal_event"], summary["task_accepted"],
+                      summary["requests_by_kind"], flush=True)
+    for name, _ in variants:
+        runs = [run for run in manifest["runs"] if run["variant"] == name]
+        accepted = sum(run["task_accepted"] for run in runs)
+        requests = sum(run["model_requests"] for run in runs)
+        print(name, "accepted", accepted, "/", len(runs), "requests", requests,
+              "requests per accepted task", requests / accepted if accepted else "n/a")
 
 
 if __name__ == "__main__":

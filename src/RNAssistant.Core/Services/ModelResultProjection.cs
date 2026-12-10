@@ -87,6 +87,11 @@ namespace RNAssistant.Core.Services
             {
                 var visible = model.Data as JObject ?? new JObject { ["content"] = model.Data };
                 visible["recovery"] = recovery.ModelProjection();
+                if (recovery.FailureKind == ToolFailureKind.BusyNoEffect)
+                {
+                    visible["retryable"] = false;
+                    visible["runtimeRetries"] = source.ExecutionProgress.BusyRetries?.Count ?? 0;
+                }
                 model.ReplaceResult(model.Result, visible);
             }
             recordPresentation?.Invoke(DescribeProjectedData(data, model.Data));

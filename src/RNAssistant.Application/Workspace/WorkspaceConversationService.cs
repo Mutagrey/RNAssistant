@@ -2359,8 +2359,11 @@ namespace RNAssistant.Runtime
                                     .OrderByDescending(item => item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole).FirstOrDefault();
                                 if (source == null && candidates.Any(item => item.Resource.Revision != current.Reference.Revision))
                                     throw new WorkspaceFileException("target_conflict", "Source changed after the delivered read.");
-                                if (!CanUse(source, context) ||
-                                    source.Resource.Uri != current.Reference.Uri || source.Resource.Revision != current.Reference.Revision)
+                                // A copy to a new path needs only the exact source pin. CopyText
+                                // validates that pin again after confirmation. Never rebase a delivered read.
+                                if (_operation == ResourceMutationToolCatalog.Copy && candidates.Length == 0)
+                                    source = current.Evidence;
+                                if (source == null)
                                     throw new WorkspaceFileException("source_observation_required", "Read the current source before editing; core.write requires its complete content.");
                             }
                         }
@@ -2468,7 +2471,17 @@ namespace RNAssistant.Runtime
                             ? Value(context, "destination") : Value(context, "target");
                         var inspection = identity == null ? null : new ToolRecoveryContract(ToolFailureKind.UnconfirmedEffect,
                             ToolRetryPolicy.None, identity, ResourceRepresentations.Text, target, readScope: ToolRecoveryReadScope.Whole);
-                        return Return(ToolResult.Unknown(error.Message + " Inspect the current file with core.read: " + target),
+                        if (inspection != null && error is WorkspaceFileException uncertain && uncertain.InspectionAttemptId != null)
+                        {
+                            var inspected = inspection.InspectCurrent(() =>
+                                new WorkspaceFileResourceProvider(_files, _workspace)
+                                    .InspectModelText(target, 16384, token, uncertain.InspectionAttemptId).Evidence.SingleOrDefault(),
+                                out var observed, out var detail);
+                            return Return(ToolResult.Unknown(error.Message + " " + detail, JsonConvert.SerializeObject(new { target })),
+                                ToolEffectEvidence.Unknown, observed, recovery: inspected);
+                        }
+                        return Return(ToolResult.Unknown(error.Message + (identity == null ? " Manual verification required." :
+                            " Inspect the current file with core.read: " + target)),
                             ToolEffectEvidence.Unknown, recovery: inspection);
                     }
                     var recovery = Recovery(context, failure);

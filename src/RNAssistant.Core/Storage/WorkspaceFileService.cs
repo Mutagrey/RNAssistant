@@ -16,8 +16,10 @@ namespace RNAssistant.Core.Storage
     {
         public string Code { get; private set; }
         public ResourceIdentity InspectionTarget { get; private set; }
-        public WorkspaceFileException(string code, string message, ResourceIdentity inspectionTarget = null) : base(message)
-        { Code = code; InspectionTarget = inspectionTarget; }
+        internal string InspectionAttemptId { get; private set; }
+        public WorkspaceFileException(string code, string message, ResourceIdentity inspectionTarget = null,
+            string inspectionAttemptId = null) : base(message)
+        { Code = code; InspectionTarget = inspectionTarget; InspectionAttemptId = inspectionAttemptId; }
     }
 
     public sealed class WorkspaceFileObservation
@@ -431,14 +433,14 @@ namespace RNAssistant.Core.Storage
             bool markUnknownOnSizeRefusal = false)
         { return CaptureFileCore(workspace, relativePath, maximumBytes, token, progress, markUnknownOnSizeRefusal, false); }
 
-        // Only a direct, whole-file model read requests inspection. Search, previews,
-        // ordinary reads and mutation preparation must never resolve an attempt.
+        // Only explicit inspection or the owner of this exact failed write can
+        // reconcile it. Check the attempt under the same lease as the observation.
         internal WorkspaceFileObservation InspectModelText(WorkspaceDescriptor workspace, string relativePath,
-            int maximumCharacters, CancellationToken token)
+            int maximumCharacters, CancellationToken token, string expectedAttemptId = null)
         {
             if (maximumCharacters < 1 || maximumCharacters > MaximumWindowTextCharacters)
                 throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
-            var snapshot = CaptureFileCore(workspace, relativePath, long.MaxValue, token, null, false, true);
+            var snapshot = CaptureFileCore(workspace, relativePath, long.MaxValue, token, null, false, true, expectedAttemptId);
             try
             {
                 return ReadTextWindow(workspace, relativePath,
@@ -449,7 +451,8 @@ namespace RNAssistant.Core.Storage
         }
 
         private WorkspaceFileSnapshot CaptureFileCore(WorkspaceDescriptor workspace, string relativePath, long maximumBytes,
-            CancellationToken token, Action<FileTransferProgress> progress, bool markUnknownOnSizeRefusal, bool inspect)
+            CancellationToken token, Action<FileTransferProgress> progress, bool markUnknownOnSizeRefusal, bool inspect,
+            string expectedAttemptId = null)
         {
             if (maximumBytes < 1) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             token.ThrowIfCancellationRequested();
@@ -459,6 +462,8 @@ namespace RNAssistant.Core.Storage
                 token.ThrowIfCancellationRequested();
                 ResolvePath(workspace, relativePath, false);
                 var pending = _journal.Unresolved(scope);
+                if (expectedAttemptId != null && (pending.Count != 1 || pending[0].AttemptId != expectedAttemptId))
+                    throw new WorkspaceFileException("inspection_changed", "The pending file operation changed before inspection.");
                 if (pending.Count != 0)
                 {
                     if (!inspect) throw UnresolvedFile();
@@ -1472,7 +1477,7 @@ namespace RNAssistant.Core.Storage
                     throw;
                 }
                 throw new WorkspaceFileException("effect_unknown",
-                    "File dispatch or publication is uncertain; inspect the file and mutation journal before retry. " + ex.Message, attempt.Target);
+                    "File dispatch or publication is uncertain. " + ex.Message, attempt.Target, attempt.AttemptId);
             }
         }
 

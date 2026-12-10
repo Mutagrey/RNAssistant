@@ -116,7 +116,8 @@ namespace RNAssistant.Core.Agent
                 _failures.Remove(key);
                 return true; // The normal runtime still checks exposure, policy and live bindings.
             }
-            if (previous.Recovery?.RetryPolicy == ToolRetryPolicy.RetryLater && previous.Attempts < 3)
+            if (previous.Recovery?.RetryPolicy == ToolRetryPolicy.RetryLater &&
+                previous.Recovery.FailureKind != ToolFailureKind.BusyNoEffect && previous.Attempts < 3)
             {
                 delayMilliseconds = 250 * previous.Attempts;
                 return true;
@@ -174,11 +175,17 @@ namespace RNAssistant.Core.Agent
                 {
                     if (targets.Length == 0) targets = new ResourceIdentity[] { null };
                     foreach (var target in targets)
+                    {
+                        var recovery = progress.Recovery;
+                        var exact = target != null && target.Equals(recovery?.ResourceIdentity);
+                        if (exact && progress.Operation == null && evidence != null && evidence.Any(recovery.MatchesInspection))
+                            continue;
                         _inspections.Add(new PendingInspection { Target = target, AfterUtc = progress.CompletedUtc,
-                            Operation = progress.Operation, ManualVerification = progress.ManualVerificationRequired,
+                            Operation = progress.Operation, ManualVerification = progress.ManualVerificationRequired || target == null,
+                            InspectionUnavailable = exact && recovery.FailureKind == ToolFailureKind.InspectionUnavailable,
                             View = progress.Operation != null ? progress.Operation.StatusView :
-                                target != null && target.Equals(progress.Recovery?.ResourceIdentity)
-                                ? progress.Recovery.View : null });
+                                exact ? recovery.View : null });
+                    }
                 }
                 if (!progress.OpaqueActionCompleted) return;
                 // A new model-proposed invocation after normal return is allowed

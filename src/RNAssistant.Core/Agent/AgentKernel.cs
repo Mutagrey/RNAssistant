@@ -261,7 +261,7 @@ namespace RNAssistant.Core.Agent
             string completionFeedback = state.ReflectionFeedbackIssued ? ReflectionLimitFeedback(state) : null;
             ModelRequestCause requestCause = completionFeedback == null ? null :
                 new ModelRequestCause(ModelRequestCauseKind.ReflectionLimit, null, completionFeedback);
-            var partialFinishRechecked = false;
+            var partialFinishRechecked = state.FinishCorrection?.Kind == ModelRequestCauseKind.PartialFinishRecheck;
             while (state.Iterations < state.Limits.MaxIterations)
             using (var permit = await EnterExecutionAsync(state, cancellationToken).ConfigureAwait(false))
             {
@@ -439,7 +439,7 @@ namespace RNAssistant.Core.Agent
                     // Keep the available terminal answer when another step cannot fit.
                     if (!manualFinish && response.Outcome == ConversationOutcome.Partial && state.AcceptedIds.Count > 0 &&
                         !partialFinishRechecked && state.Iterations < state.Limits.MaxIterations &&
-                        state.ToolSteps < state.Limits.MaxToolSteps)
+                        state.ToolSteps < state.Limits.MaxToolSteps && !HasTerminalToolBlocker(state.Messages, response.Results))
                     {
                         await RetainModelAsync(state, stepId, model, ModelRuntimeDisposition.Rejected, ModelProtocolWire.PartialFinishRecheckGuidance).ConfigureAwait(false);
                         partialFinishRechecked = true;
@@ -481,6 +481,18 @@ namespace RNAssistant.Core.Agent
                         "Three consecutive model responses repeated only rejected calls. No repeated operation was dispatched; change the approach or reconcile the earlier result.").ConfigureAwait(false);
             }
             return await FinishAsync(state, RunLifecycle.Failed, "iteration_limit", "Model iteration limit reached.").ConfigureAwait(false);
+        }
+
+        private static bool HasTerminalToolBlocker(IEnumerable<AgentMessage> messages, IReadOnlyList<ConversationResultClaim> results)
+        {
+            // A single refusal cannot account for several outstanding requirements.
+            if (results.Count(claim => claim.Assessment != ConversationAssessment.Satisfied) != 1) return false;
+            // Ignore the undispatched tail of the same batch.
+            var last = messages.LastOrDefault(message => message.Kind == AgentMessageKind.User ||
+                message.Kind == AgentMessageKind.ToolResult && message.Progress?.Outcome != ToolExecutionOutcome.NotDispatched);
+            var recovery = last?.Progress?.Recovery;
+            return recovery?.FailureKind == ToolFailureKind.ToolDefect ||
+                recovery?.FailureKind == ToolFailureKind.BusyNoEffect && last.Progress.BusyRetries?.Count == ToolBusyRetry.Limit;
         }
 
         private Task RetainModelAsync(State state, string stepId, AgentModelResult model,

@@ -400,6 +400,52 @@ namespace RNAssistant.Harness
             AssertEqual(1, registrations, "resume does not register another pending action");
         }
 
+        private static async Task ToolRuntimeRecoversTransientBusy()
+        {
+            var busy = new ToolRuntimeFixture();
+            var refusal = new ToolHandlerResult(RuntimeResult.Error("locked"), ToolEffectEvidence.None,
+                recovery: new ToolRecoveryContract(ToolFailureKind.BusyNoEffect, ToolRetryPolicy.RetryLater));
+            busy.Handler.Run = (context, token) => Task.FromResult(busy.Handler.Calls < 3 ? refusal :
+                new ToolHandlerResult(RuntimeResult.Ok("read"), ToolEffectEvidence.None));
+            var accepted = busy.Context();
+            var recovered = await busy.Runtime.ExecuteAsync(accepted, CancellationToken.None);
+            AssertEqual(ToolExecutionOutcome.Ok, recovered.Outcome, "one accepted call survives two transient locks");
+            AssertEqual(3, busy.Handler.Calls, "bounded attempts stay inside dispatch");
+            var busyProgress = JsonConvert.DeserializeObject<ToolExecutionProgress>(
+                JsonConvert.SerializeObject(ToolExecutionProgress.Capture(recovered)));
+            AssertEqual("250,500", string.Join(",", busyProgress.BusyRetries.Select(item => item.DelayMilliseconds)), "retry evidence survives replay");
+            AssertTrue(busyProgress.BusyRetries.All(item => item.Reason == "locked"), "original refusal retained");
+
+            var occupied = new ToolRuntimeFixture(RuntimeRegistration(policy: Policy(independent: true)));
+            occupied.Handler.Run = (context, token) => { context.MarkDispatchPossible(); return Task.FromResult(refusal); };
+            var exhausted = await occupied.Runtime.ExecuteAsync(occupied.Context(), CancellationToken.None);
+            AssertEqual(2, exhausted.BusyRetries.Count, "local read entry permits bounded retries on certified busy");
+            AssertEqual(3, occupied.Handler.Calls, "per-call budget exhausted");
+            AssertEqual(ToolExecutionOutcome.Error, exhausted.Outcome, "last refusal retained");
+
+            var revoked = new ToolRuntimeFixture();
+            revoked.Handler.Run = (context, token) => Task.FromResult(refusal);
+            var guarded = new ToolRuntime(revoked.Registry, "agent", false, true,
+                dispatchGuard: context => revoked.Handler.Calls == 0 ? null : "Binding revoked.");
+            var rejected = await guarded.ExecuteAsync(revoked.Context(), CancellationToken.None);
+            AssertEqual("Binding revoked.", rejected.Message, "recheck exact admission after waiting");
+            AssertEqual(1, revoked.Handler.Calls, "revocation prevents retry");
+
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var cancelled = new ToolRuntimeFixture();
+                cancelled.Handler.Run = (context, token) => { cancellation.Cancel(); return Task.FromResult(refusal); };
+                var stopped = await cancelled.Runtime.ExecuteAsync(cancelled.Context(), cancellation.Token);
+                AssertEqual(ToolExecutionOutcome.NotDispatched, stopped.Outcome, "cancellable busy backoff");
+                AssertEqual(1, cancelled.Handler.Calls, "cancelled call never retries");
+            }
+
+            var dispatched = new ToolRuntimeFixture(RuntimeRegistration(policy: Policy(ToolEffect.Write)));
+            dispatched.Handler.Run = (context, token) => { context.MarkDispatchPossible(); return Task.FromResult(refusal); };
+            await dispatched.Runtime.ExecuteAsync(dispatched.Context(), CancellationToken.None);
+            AssertEqual(1, dispatched.Handler.Calls, "a dispatch boundary vetoes even a typed busy refusal");
+        }
+
         private static async Task ToolRuntimePersistsPreparationAcrossConfirmation()
         {
             var registration = RuntimeRegistration(policy: Policy(
@@ -459,6 +505,21 @@ namespace RNAssistant.Harness
                 "missing state has a stable code");
             AssertEqual(1, handler.ExecuteCalls,
                 "missing prepared state never dispatches");
+
+            var transient = new RuntimePreparableHandler();
+            transient.Prepare = context => transient.PrepareCalls == 1
+                ? new ToolPreparationResult(RuntimeResult.Error("locked"), recovery:
+                    new ToolRecoveryContract(ToolFailureKind.BusyNoEffect, ToolRetryPolicy.RetryLater))
+                : new ToolPreparationResult(RuntimeResult.Ok("Prepared"), "{\"guard\":2}");
+            var preparationRegistry = new ToolHandlerRegistry();
+            preparationRegistry.Register(registration, transient);
+            var automatic = new ToolRuntime(preparationRegistry, "agent", true, true);
+            var prepared = await automatic.ExecuteAsync(new ToolExecutionContext(call, automatic.Describe(call),
+                "run", "turn", "step", DateTime.UtcNow, false, 5), CancellationToken.None);
+            AssertEqual(ToolExecutionOutcome.Ok, prepared.Outcome, "transient preparation recovered before dispatch");
+            AssertTrue(prepared.BusyRetries.Single().DuringPreparation, "preparation refusal recorded");
+            AssertEqual(1, transient.ExecuteCalls, "one dispatch after preparation retry");
+            AssertEqual("{\"guard\":2}", transient.ExecutedState, "use the successfully prepared guard");
 
             var unsafeHandler = new RuntimePreparableHandler
             {

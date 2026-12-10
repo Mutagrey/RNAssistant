@@ -21,6 +21,16 @@ namespace RNAssistant.Office.Runtime
         [ThreadStatic]
         private static OperationScope _current;
 
+        internal static bool HasHeldAccess
+        {
+            get
+            {
+                for (var frame = _current?.Held; frame != null; frame = frame.Previous)
+                    if (!frame.Disposed) return true;
+                return false;
+            }
+        }
+
         internal static IDisposable BeginOperation()
         {
             var previous = _current;

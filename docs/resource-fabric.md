@@ -191,17 +191,22 @@ Office unknown terminal requires manual inspection of both paths (`recovery_ambi
 For model context, the resource journal checks pending dispatch and freezes
 heads at one cursor. It omits blocked file scopes, so their old evidence is
 unavailable and independent files remain usable. Other scopes keep their
-publication barrier. Only an explicit whole-file `core.read` can inspect a
-single matching dispatched file attempt under the file lease. Search, range
+publication barrier. The file owner can inspect a single matching dispatched
+write under the file lease, checking the failed attempt ID before reconciliation.
+An explicit whole-file `core.read` also supports later inspection. Search, range
 reads and preparation keep the barrier. See [mutation outcomes](text-mutations.md).
 
 For `excel.range.clear` of values on an explicit sheet and A1 rectangle, the
 rectangle owns its cells and views. Other observed resources still receive
 conservative invalidation. The synthetic root belongs to unaddressed operations.
-An uncertain clear carries its exact whole-text inspection target. Reading it
-permits further work while preserving the original Unknown. A verified change
+After an uncertain clear has a terminal authority commit, the bound gateway
+reads that exact whole-text target once. A complete observation permits comparison
+while preserving the original Unknown. A verified change
 can invalidate the aggregate before another independently guarded call.
 
+Office and Workspace model text searches can scan up to four pages per call
+while pages are empty and only the page limit interrupts coverage. Hidden pages
+contribute their exact references. The owner rechecks pins before delivery.
 Workspace search rechecks the observed revisions and directory membership
 before returning a page, including any skipped empty pages. Detected drift
 invalidates the continuation with `resource_search_stale`. External editors
@@ -362,7 +367,10 @@ current bytes without replay or automatic rollback.
 Overlapping starts count separately. Empty, missing and ambiguous anchors return
 `invalid_edit`, `context_not_found` and `ambiguous_context`; external drift returns
 `target_conflict`. Patch leaves untouched line endings intact. `core.write`
-retains the complete-read prerequisite. `resources.copy/move/delete` accept a current
+retains the complete-read prerequisite. For a copy to a new path with no delivered
+source, preparation pins the current Workspace file. A conflicting delivered
+revision or a change during confirmation blocks the copy.
+`resources.copy/move/delete` accept a current
 delivered exact text window as the source guard; the file owner validates the
 whole retained UTF-8 source and rechecks the live revision before dispatch.
 Large copies stage exact retained bytes, preserve source provenance through a
@@ -1901,8 +1909,10 @@ Real Windows/COM, OOM pre-materialization and WebView/model qualification remain
 
 Desktop offers stable mailbox chats keyed from StoreID. `outlook.archive.index`
 scans the selected mailbox and optionally attached PST stores for an inclusive UTC
-date range; each call persists up to 20 batches of 25 matching mails and may be
-repeated to resume. Folder or mail chats receive `outlook_mailbox_required`; the
+date range. Each batch checkpoints up to 25 matching mails. Explicit
+`maxBatches` accepts 1–20. By default the runtime can start additional batches
+after the first 20 while elapsed time is below two seconds, up to 80 total.
+Each native read releases its gate. Resume the same period with `refresh=false`. Folder or mail chats receive `outlook_mailbox_required`; the
 user must select the Outlook account chat for a mailbox scan. The backend walks
 folders, excludes recognised search folders, reads each matching body once, and
 records folder/read errors. A source signature

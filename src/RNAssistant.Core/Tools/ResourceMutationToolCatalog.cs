@@ -13,6 +13,13 @@ namespace RNAssistant.Core.Tools
         public static bool Owns(string id) { return id == Write || id == Patch || id == Replace || id == Move || id == Copy || id == Delete || id == Restore; }
         public static ToolBinding BindingFor(string id) { return Owns(id) ? new ToolBinding(id + (id == Patch ? ".resource.v6" : id == Replace ? ".resource.v3" : ".resource.v2")) : null; }
 
+        public static string ContractVersion(string id)
+        {
+            if (id == Patch) return "3";
+            if (id == Replace) return "2";
+            return "1";
+        }
+
         public static IEnumerable<ToolCatalogEntry> GetTools(int maximumPatchTargets = ResourcePatch.MaximumTargets)
         {
             if (maximumPatchTargets < 1 || maximumPatchTargets > ResourcePatch.MaximumTargets)
@@ -68,7 +75,7 @@ namespace RNAssistant.Core.Tools
                 else if (id == Move || id == Copy)
                 {
                     properties["destination"] = String("Explicit new semantic destination; never overwrite an existing target."); required.Add("destination");
-                    description = id == Move ? "Move or rename an observed resource through its owner. Source and destination are verified; unsupported cross-owner moves fail explicitly." : "Create an independent copy of an observed source at a new destination. Never overwrite.";
+                    description = id == Move ? "Move or rename an observed resource through its owner. Source and destination are verified; unsupported cross-owner moves fail explicitly." : "Copy to a new destination without overwriting. For a known workspace file path call directly. Runtime pins the current source. Office sources require a current observation.";
                 }
                 else if (id == Restore)
                 {
@@ -81,7 +88,7 @@ namespace RNAssistant.Core.Tools
                     ArgumentSchemaJson = Object(properties, required).ToString(Formatting.None),
                     BuiltIn = true, Enabled = true, AgentCanRun = true, MutatesLocalState = true,
                     Policy = new ToolPolicy(ToolEffect.Write, ToolVerification.Tool, true, false, (id == Write || id == Patch ? new[] { "agent", "plan" } : new[] { "agent" }), 1),
-                    RequiresConfirmation = true, RiskLevel = 1, Binding = BindingFor(id), ContractVersion = id == Patch ? "3" : id == Replace ? "2" : "1" };
+                    RequiresConfirmation = true, RiskLevel = 1, Binding = BindingFor(id), ContractVersion = ContractVersion(id) };
             }
         }
 

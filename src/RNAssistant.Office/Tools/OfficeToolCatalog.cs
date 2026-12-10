@@ -91,11 +91,28 @@ namespace RNAssistant.Office.Tools
         {
             return new[]
             {
-                Define("Outlook", "outlook.mail.search", OutlookToolHandler.BindingFor("outlook.mail.search"), "Read-only: Search bounded mail-field snapshots in the bound Outlook folder. On aggregate RESOURCE_SNAPSHOT_TOO_LARGE retry with smaller maxItems; sourceTruncated marks incomplete searched fields. Returns semantic mail targets, field coordinates and snippets; use resources_read for complete bodies.", "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Non-empty literal or regular-expression search query.\",\"minLength\":1},\"mode\":{\"type\":\"string\",\"description\":\"Text matching mode: literal or regex.\",\"default\":\"literal\",\"enum\":[\"literal\",\"regex\"]},\"matchCase\":{\"type\":\"boolean\",\"description\":\"Whether matching is case-sensitive.\",\"default\":false},\"wholeWord\":{\"type\":\"boolean\",\"description\":\"Whether only whole-word matches are accepted.\",\"default\":false},\"fields\":{\"type\":\"string\",\"description\":\"Comma-separated mail fields to search: subject, sender, recipients, body.\",\"default\":\"subject,sender,body\"},\"maxItems\":{\"type\":\"integer\",\"description\":\"Maximum newest folder items inspected (1-500); reduce for large captures. Body search uses complete captured text; sourceTruncated reports an incomplete backend capture.\",\"default\":100},\"maxResults\":{\"type\":\"integer\",\"description\":\"Maximum number of matches returned.\",\"default\":50},\"contextChars\":{\"type\":\"integer\",\"description\":\"Maximum context characters returned around each match.\",\"default\":80}},\"required\":[\"query\"],\"additionalProperties\":false}", independentLocalRead: true),
-                Define("Outlook", "outlook.archive.index", OutlookToolHandler.BindingFor("outlook.archive.index"), "Reads Outlook without changing mail and checkpoints a local archive index. Available only in an Outlook mailbox/account chat. Run again until complete, then read archive pages through core.find/read. Report coverage and unexamined attachments.", "{\"type\":\"object\",\"properties\":{\"fromDate\":{\"type\":\"string\",\"description\":\"Inclusive UTC date yyyy-MM-dd; default six months ago.\"},\"throughDate\":{\"type\":\"string\",\"description\":\"Inclusive UTC date yyyy-MM-dd; default today.\"},\"includePst\":{\"type\":\"boolean\",\"description\":\"Include attached PST files in this mailbox archive scan.\",\"default\":true},\"refresh\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Explicitly start a new scan for this period.\"},\"maxBatches\":{\"type\":\"integer\",\"description\":\"Maximum persisted scan batches in this call.\",\"minimum\":1,\"maximum\":20,\"default\":20}},\"required\":[],\"additionalProperties\":false}"),
+                Define("Outlook", "outlook.mail.search", OutlookToolHandler.BindingFor("outlook.mail.search"), "Read-only: Search bounded mail-field snapshots in the bound Outlook folder. On aggregate RESOURCE_SNAPSHOT_TOO_LARGE retry with smaller maxItems; sourceTruncated marks incomplete searched fields. Returns semantic mail targets, field coordinates and snippets; use core.read for complete bodies.", "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Non-empty literal or regular-expression search query.\",\"minLength\":1},\"mode\":{\"type\":\"string\",\"description\":\"Text matching mode: literal or regex.\",\"default\":\"literal\",\"enum\":[\"literal\",\"regex\"]},\"matchCase\":{\"type\":\"boolean\",\"description\":\"Whether matching is case-sensitive.\",\"default\":false},\"wholeWord\":{\"type\":\"boolean\",\"description\":\"Whether only whole-word matches are accepted.\",\"default\":false},\"fields\":{\"type\":\"string\",\"description\":\"Comma-separated mail fields to search: subject, sender, recipients, body.\",\"default\":\"subject,sender,body\"},\"maxItems\":{\"type\":\"integer\",\"description\":\"Maximum newest folder items inspected (1-500); reduce for large captures. Body search uses complete captured text; sourceTruncated reports an incomplete backend capture.\",\"default\":100},\"maxResults\":{\"type\":\"integer\",\"description\":\"Maximum number of matches returned.\",\"default\":50},\"contextChars\":{\"type\":\"integer\",\"description\":\"Maximum context characters returned around each match.\",\"default\":80}},\"required\":[\"query\"],\"additionalProperties\":false}", independentLocalRead: true),
+                Define("Outlook", "outlook.archive.index", OutlookToolHandler.BindingFor("outlook.archive.index"), "Reads Outlook without changing mail and checkpoints a local archive index. Available only in an Outlook mailbox/account chat. Omit maxBatches for automatic paging. On a checkpoint continue the same period with refresh=false. Read archive pages through core.find/read. Report coverage and unexamined attachments.", "{\"type\":\"object\",\"properties\":{\"fromDate\":{\"type\":\"string\",\"description\":\"Inclusive UTC date yyyy-MM-dd; default six months ago.\"},\"throughDate\":{\"type\":\"string\",\"description\":\"Inclusive UTC date yyyy-MM-dd; default today.\"},\"includePst\":{\"type\":\"boolean\",\"description\":\"Include attached PST files in this mailbox archive scan.\",\"default\":true},\"refresh\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Explicitly start a new scan for this period.\"},\"maxBatches\":{\"type\":\"integer\",\"description\":\"Optional smaller work limit. Omit for bounded automatic continuation.\",\"minimum\":1,\"maximum\":20}},\"required\":[],\"additionalProperties\":false}"),
                 Define("Outlook", "outlook.draft.create", OutlookToolHandler.BindingFor("outlook.draft.create"), "Mutates document: Create and display a new, reply, reply-all, or forward draft without sending it.", "{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"new\",\"reply\",\"replyAll\",\"forward\"],\"description\":\"Draft operation.\"},\"to\":{\"type\":\"string\",\"description\":\"Semicolon-separated primary recipients for new/forward drafts.\"},\"cc\":{\"type\":\"string\",\"description\":\"Semicolon-separated CC recipients for a new draft.\"},\"bcc\":{\"type\":\"string\",\"description\":\"Semicolon-separated BCC recipients for a new draft.\"},\"subject\":{\"type\":\"string\",\"description\":\"Subject for a new draft.\"},\"body\":{\"type\":\"string\",\"description\":\"Body text for the draft.\"}},\"required\":[\"kind\"],\"additionalProperties\":false}", true, true, 1, verification: ToolVerification.Tool),
                 Define("Outlook", "outlook.mail.update", OutlookToolHandler.BindingFor("outlook.mail.update"), "Mutates document: Set categories or mark the selected mail as read with one explicit operation.", "{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":[\"categories\",\"markRead\"],\"description\":\"Mail update operation.\"},\"categories\":{\"type\":\"string\",\"description\":\"Comma-separated categories for kind=categories; empty text clears them.\"}},\"required\":[\"kind\"],\"additionalProperties\":false}", true, true, 1, verification: ToolVerification.Tool),
             };
+        }
+
+        private static bool IsSearch(string id)
+        {
+            return id == "excel.cells.find" || id == "word.text.find" ||
+                id == "powerpoint.text.search" || id == "outlook.mail.search";
+        }
+
+        private static bool IsReplacement(string id)
+        {
+            return id == "excel.cells.replace" || id == "word.text.replace" || id == "powerpoint.text.replace";
+        }
+
+        internal static string ContractVersion(string id)
+        {
+            if (ResourceMutationToolCatalog.Owns(id)) return ResourceMutationToolCatalog.ContractVersion(id);
+            return IsSearch(id) || IsReplacement(id) || id.StartsWith("html.", StringComparison.Ordinal) ? "2" : "1";
         }
 
         private static ToolCatalogEntry HardenContract(ToolCatalogEntry tool)
@@ -105,18 +122,13 @@ namespace RNAssistant.Office.Tools
             // Only semantic intent is model-facing. Search uses query/limit and
             // text replacement uses query/replacement across Office hosts.
             // No dual aliases: older frozen tool packs must be re-admitted.
-            if (tool.Id == "excel.cells.find" || tool.Id == "word.text.find" ||
-                tool.Id == "powerpoint.text.search" || tool.Id == "outlook.mail.search")
-            {
+            tool.ContractVersion = ContractVersion(tool.Id);
+            if (IsSearch(tool.Id))
                 RenameContractField(schema, "maxResults", "limit");
-                tool.ContractVersion = "2";
-            }
-            if (tool.Id == "excel.cells.replace" || tool.Id == "word.text.replace" ||
-                tool.Id == "powerpoint.text.replace")
+            if (IsReplacement(tool.Id))
             {
                 RenameContractField(schema, "find", "query");
                 RenameContractField(schema, "replace", "replacement");
-                tool.ContractVersion = "2";
             }
             switch (tool.Id)
             {

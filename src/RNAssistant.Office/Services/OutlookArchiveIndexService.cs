@@ -65,6 +65,20 @@ namespace RNAssistant.Office.Services
             _root = Path.Combine(paths.ResourceAuthorityDirectory, "outlook-archive-cache");
         }
 
+        internal void Advance(OutlookArchiveIndexManifest manifest, int? maxBatches,
+            System.Threading.CancellationToken token, Func<OutlookArchiveScanBatch> read)
+        {
+            // Each native call releases its document gate before the checkpoint.
+            // Give fast scans a bounded extension beyond the ordinary 20 batches.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < (maxBatches ?? 80) && !manifest.Complete; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (i >= 20 && elapsed.ElapsedMilliseconds >= 2000) break;
+                Append(manifest, read());
+            }
+        }
+
         internal OutlookArchiveIndexManifest Open(string documentKey, DateTime fromUtc, DateTime toUtc, bool includePst,
             bool refresh = false)
         {

@@ -202,3 +202,42 @@ reproduced admission defect, not general local-model finish reliability.
 scripted requests/responses, context/budget receipts, acceptance, exact source/store,
 model digest, baseline revision, source patch, binary and file hashes. Archive SHA-256:
 `ac3ebc1e8dfbdb7f2a95c91fea0b94e357f78b0bd9f242ccc8fe5610c416435d`.
+
+## Runtime-owned work — 2026-12-10
+
+Compared local Workspace CLI builds from `075bead0` and the working tree then labeled
+17.12.31-dev. The changes landed under 17.12.36-dev after concurrent updates. Both use conversation v8. Each run has fresh state, the same
+`source.txt`, local Gemma 12B (digest `cf94f3793da5`, full digest above),
+32K, strict schema, thinking off and automatic confirmation.
+
+| Task | Earlier agent + title requests | Updated agent + title requests | Independent acceptance |
+|---|---:|---:|---|
+| Load Workspace files and copy the file | 8 + 0 | 3 + 1 | Earlier hit the iteration limit. Updated selected the skill, copied once and finished. |
+| Extract the value into a new file | 3 + 1 | 3 + 1 | Both passed. |
+
+The final repeat uses the shorter strict hints and grouped policies. Total HTTP
+requests were 12 and 8 respectively, with 1/2 and 2/2 accepted tasks. An earlier
+baseline copy run asked for input after five decisions. Fixing the manifest alone
+still led to a skill-catalog lookup for a known file. Pinning the source in the file
+owner removed the extra read. Two small examples cannot estimate average savings.
+Reported prompt tokens across the two tasks were 76,396 and 34,282, including titles
+and repeated prompts. Auxiliary title requests can vary with run termination.
+
+[Comparison runner](../../tests/cli/conversation_v8_model_compare.py) accepts
+`--tasks copy,extract`. Pass the earlier and later CLI DLLs as `--v7` and `--v8`
+respectively with their revision labels, the pinned model and digest, and a fresh
+output directory. The two default variants forward requests unchanged. The runner
+waits for HTTP captures, counts failed runs in cost, and checks completion, CLI
+acceptance, exact output bytes, original bytes and required successful tools.
+It validates citations against evidence visible on the corresponding request.
+`run.needs_input` remains pending even when the CLI lifecycle says Completed.
+
+In the 32K Excel fixture the previous built-in manifest failed on
+`excel.cells.find`. All host manifests now resolve. The ordinary VBA edit completes.
+For the synthetic admission-refusal case, 15,000 padding characters keep the initial
+request and refusal deliverable. The old 32,000-character padding already overflowed
+the initial request on the baseline. The separate strict VBA fixture still refuses
+selection at approximately 21,369 required versus 18,818 budgeted message tokens.
+The initial profile includes all available collaboration tools. The Excel routine
+read fixture uses an explicit range through `core.read`. Specialized sheet inspection
+still requires admission. Real Windows Office behavior remains open.

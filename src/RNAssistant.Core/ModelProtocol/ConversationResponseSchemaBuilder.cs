@@ -43,14 +43,15 @@ namespace RNAssistant.Core.ModelProtocol
                 if (batches.Count > 0) arrays.Add(CallArray(batches, MaximumToolCalls));
                 if (agentBatches.Count > 0) arrays.Add(CallArray(agentBatches, MaximumToolCalls));
                 var calls = arrays.Count == 1 ? (JObject)arrays[0] : new JObject { ["anyOf"] = arrays };
-                calls["description"] = ModelProtocolWire.ExecuteGuidance;
+                // The request carries the full protocol guidance once. Keep branch hints local.
+                calls["description"] = "Supply actual calls. Batch only independent calls allowed by the current policies.";
                 definitions["calls"] = calls;
                 AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
-                    new JObject { ["$ref"] = "#/$defs/calls" }, context.ReflectionEnabled);
+                    new JObject { ["$ref"] = "#/$defs/calls" });
             }
             if (context.ReflectionEnabled)
                 AddOptionalMessageBranches(branches, ConversationResponse.ReflectionAction, "decision",
-                    new JObject(NonblankString()) { ["description"] = ModelProtocolWire.DecisionGuidance }, true);
+                    new JObject(NonblankString()) { ["description"] = "Brief decision and next check. Omit private reasoning." });
             branches.Add(Branch(ConversationResponse.FinishAction, "results", new JObject
             {
                 ["type"] = "array",
@@ -68,7 +69,7 @@ namespace RNAssistant.Core.ModelProtocol
                         ["enum"] = new JArray("satisfied", "partially_satisfied", "unverified", "not_satisfied")
                     }
                 })
-            }, context.ReflectionEnabled));
+            }));
             // Structured Outputs requires an object root; the closed action union
             // lives inside an explicit transport envelope, never a permissive root.
             var root = ClosedObject(new JObject
@@ -79,9 +80,9 @@ namespace RNAssistant.Core.ModelProtocol
             return root.ToString(Formatting.None);
         }
 
-        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema, bool reflectionEnabled)
+        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema)
         {
-            var withMessage = Branch(action, field, schema, reflectionEnabled);
+            var withMessage = Branch(action, field, schema);
             var withoutMessage = (JObject)withMessage.DeepClone();
             ((JObject)withoutMessage["properties"]).Remove("message");
             withoutMessage["required"] = new JArray(((JObject)withoutMessage["properties"]).Properties().Select(item => item.Name));
@@ -89,20 +90,22 @@ namespace RNAssistant.Core.ModelProtocol
             branches.Add(withMessage);
         }
 
-        private static JObject Branch(string action, string field, JObject schema, bool reflectionEnabled)
+        private static JObject Branch(string action, string field, JObject schema)
         {
             var properties = new JObject
             {
                 ["action"] = new JObject { ["type"] = "string", ["const"] = action },
-                ["reason"] = new JObject(NonblankString()) { ["description"] = ModelProtocolWire.ReasonGuidance }
+                ["reason"] = new JObject(NonblankString()) { ["description"] = "One short sentence explaining this action." }
             };
             if (action == ConversationResponse.FinishAction)
                 properties["outcome"] = new JObject { ["type"] = "string",
                     ["enum"] = new JArray("completed", "partial", "unable_to_complete"),
-                    ["description"] = ModelProtocolWire.FinishGuidance };
+                    ["description"] = "Assess the requested results using delivered evidence. Preserve failed and uncertain effects." };
             properties[field] = schema;
             var message = action == ConversationResponse.FinishAction ? NonblankString() : new JObject { ["type"] = "string" };
-            message["description"] = ModelProtocolWire.MessageGuidanceFor(reflectionEnabled);
+            message["description"] = action == ConversationResponse.FinishAction
+                ? "Give the final answer, including relevant limits."
+                : "Progress message is optional. Omit routine narration.";
             properties["message"] = message;
             return ClosedObject(properties);
         }

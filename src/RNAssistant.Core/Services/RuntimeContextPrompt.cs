@@ -30,12 +30,12 @@ namespace RNAssistant.Core.Services
             var tools = (context["tools"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
             var callable = new HashSet<string>(tools.Select(t => (string)t.SelectToken("function.name")), StringComparer.Ordinal);
             text.Append("\n## Capabilities — available now\n");
-            foreach (var tool in tools)
+            foreach (var group in tools.GroupBy(tool => tool["safety"]?.ToString(Formatting.None)))
             {
-                text.Append("- `").Append((string)tool.SelectToken("function.name")).Append("` — ")
-                    .Append(Line((string)tool.SelectToken("function.description"))).Append('\n');
-                if (tool["safety"] is JObject safety)
-                    text.Append("  policy: ").Append(safety.ToString(Formatting.None)).Append('\n');
+                if (group.Key != null) text.Append("\nPolicy for this group: ").Append(group.Key).Append('\n');
+                foreach (var tool in group)
+                    text.Append("- `").Append((string)tool.SelectToken("function.name")).Append("` — ")
+                        .Append(Line((string)tool.SelectToken("function.description"))).Append('\n');
             }
             if (tools.Length == 0) text.Append("- None.\n");
             if (hasAgentMessages || callable.Contains(AgentCommunicationToolCatalog.Send))
@@ -87,7 +87,18 @@ namespace RNAssistant.Core.Services
         }
 
         public static JArray Tools(IEnumerable<ToolCatalogEntry> tools)
-        { return new JArray((tools ?? new ToolCatalogEntry[0]).Select(CapabilityCatalogService.BuildTool).Where(t => t != null)); }
+        {
+            var result = new JArray();
+            foreach (var tool in tools ?? new ToolCatalogEntry[0])
+            {
+                var entry = CapabilityCatalogService.BuildTool(tool);
+                if (entry == null) continue;
+                entry["safety"]["batch"] = tool.Policy?.AllowsSequentialBatch != true ? "alone" :
+                    tool.Policy.IndependentAgentMessage ? "messages_only" : "independent";
+                result.Add(entry);
+            }
+            return result;
+        }
 
         public static string Definitions(IEnumerable<JObject> tools)
         {

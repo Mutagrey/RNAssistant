@@ -40,27 +40,22 @@ namespace RNAssistant.Core.Storage
             if (HasPendingPromptSchemaMigration()) return true;
             if (published == null) return false;
             var current = Load();
-            if (SamePromptBodies(published, current) || !SamePromptBodies(current, new AppSettings())) return false;
+            if (SamePromptBodies(published, current)) return false;
             var directory = Path.Combine(_paths.Root, "prompt-backups");
             if (!Directory.Exists(directory)) return false;
             foreach (var path in Directory.GetFiles(directory, "prompts-v*.json"))
             {
-                var backup = _json.Load<PromptMigrationBackup>(path, null);
-                if (backup != null && backup.AgentPromptSchemaVersion != AppSettings.CurrentAgentPromptSchemaVersion &&
-                    SamePromptBodies(published, backup)) return true;
+                // The archive contains just the prompt fields of AppSettings.
+                var backup = _json.Load<AppSettings>(path, null);
+                if (backup == null || backup.AgentPromptSchemaVersion == AppSettings.CurrentAgentPromptSchemaVersion ||
+                    !SamePromptBodies(published, backup)) continue;
+                backup.NormalizeAgentPrompts();
+                if (SamePromptBodies(current, backup)) return true;
             }
             return false;
         }
 
         private static bool SamePromptBodies(AppSettings left, AppSettings right)
-        {
-            return left.SystemPrompt == right.SystemPrompt && left.AgentToolsPrompt == right.AgentToolsPrompt &&
-                left.AgentSkillsPrompt == right.AgentSkillsPrompt && left.ChatSystemPrompt == right.ChatSystemPrompt &&
-                left.PlanSystemPrompt == right.PlanSystemPrompt && left.ContextCompactionPrompt == right.ContextCompactionPrompt &&
-                left.ChatTitlePrompt == right.ChatTitlePrompt && left.AttachmentAnalysisPrompt == right.AttachmentAnalysisPrompt;
-        }
-
-        private static bool SamePromptBodies(AppSettings left, PromptMigrationBackup right)
         {
             return left.SystemPrompt == right.SystemPrompt && left.AgentToolsPrompt == right.AgentToolsPrompt &&
                 left.AgentSkillsPrompt == right.AgentSkillsPrompt && left.ChatSystemPrompt == right.ChatSystemPrompt &&
