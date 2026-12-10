@@ -72,7 +72,7 @@ async function runWorkspace(page, panel, root, fixture, submit, finish) {
   console.log('PASS Workspace chat through MockDemo and reload');
 }
 
-async function withMockDemo(root, flags, env, exercise) {
+async function withMockDemo(root, flags, env, exercise, headless = true) {
   const port = await freePort();
   const server = spawn('dotnet', ['demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll',
     ...flags, '--port', String(port), '--data-root', root], { env, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -90,7 +90,7 @@ async function withMockDemo(root, flags, env, exercise) {
         }
       });
     });
-    browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE || undefined });
+    browser = await chromium.launch({ headless, executablePath: process.env.BROWSER_EXECUTABLE || undefined });
     await exercise(browser, 'http://127.0.0.1:' + port + '/');
   } finally {
     try { if (browser) await browser.close(); }
@@ -145,5 +145,5 @@ async function run() {
   });
 }
 
-module.exports = { withMockDemo };
+module.exports = { withMockDemo, enableTeam };
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });

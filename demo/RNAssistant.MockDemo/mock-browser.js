@@ -78,6 +78,10 @@
 
   chrome.webview.addEventListener('message', event => {
     if (event.data.type === 'browserPageState') observe(event.data.payload);
+    if (event.data.type === 'plainComparisonChanged') {
+      const target = { source: 'workspace', workspaceId: startup.workspace, sessionId: startup.chat };
+      window.RNAssistantConversationPanel?.find(target)?.refresh({ latestMessages: true });
+    }
   });
   setInterval(() => pages.forEach(refresh), 180);
 

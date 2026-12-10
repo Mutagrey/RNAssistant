@@ -30,7 +30,8 @@ namespace RNAssistant.MockDemo
             if ((args ?? new string[0]).Contains("--native-tool-recovery-test")) return await RunNativeToolRecoveryTestAsync().ConfigureAwait(false);
             if ((args ?? new string[0]).Contains("--resource-workflow-test")) return await RunResourceWorkflowTestAsync().ConfigureAwait(false);
             if (options.UnifiedAgentTest) return await RunUnifiedAgentTestAsync().ConfigureAwait(false);
-            SettingsService.ConfigureDemoDefaults(options.LiveEndpoint ?? options.BaseUrl, options.LiveModel ?? "mock-strict",
+            // Only the external text client gets the provider address in a plain comparison.
+            SettingsService.ConfigureDemoDefaults(options.PlainChat ? options.BaseUrl : options.LiveEndpoint ?? options.BaseUrl, options.LiveModel ?? "mock-strict",
                 options.AutoConfirm);
             if ((args ?? new string[0]).Contains("--browser-html-export-test")) return RunBrowserHtmlExportTest();
             if ((args ?? new string[0]).Contains("--artifact-transfer-test")) return RunArtifactTransferTest();
@@ -100,13 +101,14 @@ namespace RNAssistant.MockDemo
                     Model = options.LiveModel, ModelsConfigUrl = options.BaseUrl + "/config/models.json",
                     AgentResponseMode = AgentResponseModes.JsonObject, SystemPromptRole = "developer",
                     ReasoningRequestMode = ReasoningRequestModes.ReasoningEffort,
-                    ContextWindowOverrideTokens = 32768, MaxTokens = 4096, Temperature = 0,
+                    ContextWindowOverrideTokens = options.LiveContextTokens, MaxTokens = options.LiveOutputTokens, Temperature = 0,
                     SmartChatTitles = false, AutoConfirmToolActions = options.AutoConfirm,
                     ChatFollowUpSuggestions = !options.LiveWorkspace,
                     MaxCollaborationAgents = options.LiveWorkspace ? 0 : AppSettings.DefaultMaxCollaborationAgents
                 });
                 return new MockBridgeHost(new AssistantController(adapter, paths, null),
-                    workspaceWebRoot: options.LiveWorkspace ? webRoot : null);
+                    workspaceWebRoot: options.LiveWorkspace ? webRoot : null,
+                    plainEndpoint: options.PlainChat ? options.LiveEndpoint : null);
             }
             var llm = new ScriptedDemoLlm(adapter.HostName);
             var controller = new AssistantController(adapter, paths, llm.CompleteAsync);

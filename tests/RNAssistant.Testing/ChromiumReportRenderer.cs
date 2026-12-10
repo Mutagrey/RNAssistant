@@ -197,7 +197,8 @@ namespace RNAssistant.Harness
             {
                 Invalidate();
                 try { StopWorker(); }
-                finally { Content.Dispose(); }
+                // The Browser runtime owns the transient chat document for the tab lifetime.
+                finally { if (Content.Target.Kind != BrowserTargetKind.InlineHtml) Content.Dispose(); }
             }
         }
 
@@ -231,9 +232,14 @@ namespace RNAssistant.Harness
                 if (page == null)
                 {
                     if (state.Status != BrowserPageStatus.Starting && state.Status != BrowserPageStatus.Ready) return state;
-                    if (state.Target.Kind != BrowserTargetKind.WorkspaceHtmlProject)
-                        throw new NotSupportedException("Этот стенд открывает HTML-проекты Workspace.");
-                    page = new Page(state, _open(state.Target, token), _reportPageError);
+                    BrowserContentSession content;
+                    if (state.Target.Kind == BrowserTargetKind.InlineHtml && command.TransientContent != null)
+                        content = command.TransientContent;
+                    else if (state.Target.Kind == BrowserTargetKind.WorkspaceHtmlProject)
+                        content = _open(state.Target, token);
+                    else
+                        throw new NotSupportedException("Этот стенд открывает HTML из чата и проекты Workspace.");
+                    page = new Page(state, content, _reportPageError);
                     try
                     {
                         await page.OpenAsync(token);

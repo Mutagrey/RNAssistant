@@ -2,7 +2,8 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
+const execFileAsync = require('node:util').promisify(execFile);
 const { setTimeout: delay } = require('node:timers/promises');
 
 // Capture the actual viewport, including time spent waiting for the provider.
@@ -30,6 +31,9 @@ async function startRecording(page, root) {
   }
 
   await capture();
+  await fs.writeFile(path.join(directory, 'start.json'), JSON.stringify({
+    epochMs: performance.timeOrigin + frames[0].time
+  }));
   const pending = sample().catch(error => { failure = error; });
   await delay(1500);
   return async function finish() {
@@ -46,7 +50,7 @@ async function startRecording(page, root) {
     });
     lines.push("file '" + frames.at(-1).name + "'");
     await fs.writeFile(path.join(directory, 'frames.txt'), lines.join('\n') + '\n');
-    execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'concat', '-i', 'frames.txt',
+    await execFileAsync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'concat', '-i', 'frames.txt',
       '-vf', 'fps=25,scale=in_range=full:out_range=limited', '-color_range', 'tv',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '../run.mp4'], { cwd: directory });

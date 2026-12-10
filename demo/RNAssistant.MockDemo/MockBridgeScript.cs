@@ -27,7 +27,19 @@ namespace RNAssistant.MockDemo
   window.addEventListener(""pagehide"", function () { events.close(); });
   window.addEventListener(""pageshow"", function (event) { if (event.persisted) resync(); });
   function deliver(packet) {
-    if (packet.response) dispatch(parseJson(packet.response));
+    if (!packet.response) return;
+    var response = parseJson(packet.response);
+    var chat = response.payload;
+    if (config.plainChat && chat && chat.sessionId === config.plainChat && Array.isArray(chat.messages)) {
+      // External text has no kernel outcome. Render it as a local message.
+      chat.messages.forEach(function (message) {
+        if (message.Role !== ""assistant"") return;
+        message.Local = true;
+        if (/^\s*<!doctype html>/i.test(message.Content))
+          message.Content = ""```html\n"" + message.Content + ""\n```"";
+      });
+    }
+    dispatch(response);
   }
   function dispatch(data) {
     listeners.slice().forEach(function (listener) {

@@ -12,6 +12,10 @@ namespace RNAssistant.MockDemo
         public string LiveModel { get; private set; }
         public string LiveEndpoint { get; private set; }
         public bool LiveWorkspace { get; private set; }
+        public bool PlainChat { get; private set; }
+        private bool HtmlComparison { get; set; }
+        public int LiveContextTokens => HtmlComparison ? 262144 : 32768;
+        public int LiveOutputTokens => HtmlComparison ? 12288 : 4096;
         public bool AutoConfirm { get; private set; } = true;
         public bool SelfTest { get; set; }
         public bool UnifiedAgentTest { get; set; }
@@ -50,9 +54,11 @@ namespace RNAssistant.MockDemo
                     explicitRoot = true;
                 }
                 else if (arg == "--live") live = true;
+                else if (arg == "--html-comparison") options.HtmlComparison = true;
                 else if (arg == "--manual-confirm") options.AutoConfirm = false;
-                else if (arg == "--live-workspace")
+                else if (arg == "--live-workspace" || arg == "--plain-chat")
                 {
+                    options.PlainChat = arg == "--plain-chat";
                     live = true;
                     options.LiveWorkspace = true;
                 }
@@ -74,6 +80,8 @@ namespace RNAssistant.MockDemo
                 }
             }
 
+            if (options.HtmlComparison && !options.LiveWorkspace)
+                throw new ArgumentException("--html-comparison requires --live-workspace or --plain-chat.");
             if (live)
             {
                 if (!explicitRoot || options.Reset || Directory.Exists(options.DataRoot))

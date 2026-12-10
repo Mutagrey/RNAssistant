@@ -155,7 +155,8 @@ namespace RNAssistant.MockDemo
                     var model = _options.LiveModel;
                     var catalog = model == null ? ScriptedDemoLlm.CatalogJson() : JsonConvert.SerializeObject(new {
                         default_model = model, models = new[] { new {
-                            value = model, title = model, max_context_tokens = 32768, max_tokens = 4096, temperature = 0
+                            value = model, title = model, max_context_tokens = _options.LiveContextTokens,
+                            max_tokens = _options.LiveOutputTokens, temperature = 0
                         } }
                     });
                     WriteText(context, 200, catalog, "application/json");
@@ -200,7 +201,8 @@ namespace RNAssistant.MockDemo
             var html = File.ReadAllText(indexPath);
             html = html.Replace("connect-src https://rnassistant.local-resource/v1/;", "connect-src 'self' https://rnassistant.local-resource/v1/;");
             var scripts = "<script src=\"/mock-bridge.js\" data-instance=\"" + _instance +
-                "\" data-cursor=\"" + _bridgeHost.Events.Cursor + "\"></script>\n";
+                "\" data-cursor=\"" + _bridgeHost.Events.Cursor + "\" data-plain-chat=\"" +
+                (_options.PlainChat ? _bridgeHost.ChatId : "") + "\"></script>\n";
             if (_options.LiveWorkspace)
                 scripts += "<script src=\"/mock-browser.js\" data-workspace=\"" + WebUtility.HtmlEncode(_bridgeHost.WorkspaceId) +
                     "\" data-chat=\"" + WebUtility.HtmlEncode(_bridgeHost.ChatId) + "\"></script>\n";

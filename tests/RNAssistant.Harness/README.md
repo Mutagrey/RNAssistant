@@ -108,6 +108,56 @@ CLI-прогонах задавайте `--auto-confirm on`. Для `compaction_
 Для [записи окна](../../docs/testing/VIDEO_CAPTURE.md) в `system_pilot.py`
 задайте `RNA_RECORD_VIDEO=1`. Файл появится в `demo/run.mp4` у сценариев UI.
 
+<a id="html-comparison"></a>
+
+#### Сравнение HTML в MockDemo
+
+Из корня проекта используйте актуальную Debug-сборку `demo/RNAssistant.MockDemo`,
+Python 3, Node с Playwright, Chromium, `ffmpeg` и `ffprobe`. Для системного Chrome
+задайте `BROWSER_EXECUTABLE` и `RNA_BROWSER_EXECUTABLE`. Для офлайн проверки
+достаточно следующих команд.
+
+```bash
+node tests/web/html-comparison.test.js
+python3 -B tests/cli/system_pilot_smoke.py
+python3 -B tests/cli/html_comparison_smoke.py "$run_dir/offline" plain solo team
+```
+
+Живой запуск обращается к локальному Ollama на порту 11434 с моделью
+`deepseek-v4.1-flash:cloud`. Укажите согласованные пределы. Все серии одного
+бюджета запускайте последовательно в общем каталоге. `--max-requests` задаёт
+суммарный потолок с учётом уже занятых слотов, `--per-turn` делят все
+участники одной подачи. При смене условий задайте новое имя `--series`.
+Исходные запросы, ответы и профили остаются в локальном каталоге.
+
+```bash
+python3 -B tests/cli/html_comparison.py "$run_dir/live" plain solo team --live --series auto --max-requests "$total" --per-turn "$turn_limit"
+python3 -B tests/cli/html_comparison.py "$run_dir/live" team --live --directed --series review --max-requests "$total" --per-turn "$review_limit"
+```
+
+`--plain-chat` в MockDemo подключает внешний текстовый клиент к панели
+Workspace. Он передаёт только переписку, одну генерацию на подачу.
+Агентские режимы используют обычный runtime. `--html-comparison` задаёт
+профиль 262 144 / 12 288 для всех трёх. Драйвер включает запись и проверяет
+автоподтверждение. `--manual` открывает видимый браузер для отправки двух
+подготовленных реплик оператором. `--directed` отдельно запрашивает двух
+помощников во второй подаче. При ошибке изучите `budget.json`, `turn-*/result.json`
+и сохранённый файл. Проверка доступна и после прерванного запуска.
+
+```bash
+series="$run_dir/live/auto"
+review="$run_dir/live/review/team"
+node tests/web/check-html-comparison.js "$series"/*/turn-* "$review"/turn-*
+python3 -B tests/cli/export_html_comparison.py "$run_dir/view" --plain "$series/plain" --solo "$series/solo" --team "$series/team" --directed "$review" --video-font "$font"
+```
+
+Для экспорта тройки опустите `--directed` и пути пробы `review`. Без
+`--video-font` создаются просмотрщик и отдельные ролики. Для монтажа нужен
+путь к кириллическому TTF и фильтр `drawtext`. Откройте `view/index.html`.
+См. [ограничения записи](../../docs/testing/VIDEO_CAPTURE.md).
+
+#### Остальные сценарии пилота
+
 Для пользовательских задач начинайте с [правил сквозной проверки](../../docs/development-rules.md#product-scenarios).
 Сценарии Workspace выше требуют сборки MockDemo с `--live-workspace`,
 CLI для независимой проверки HTML и доступного Chromium. Укажите

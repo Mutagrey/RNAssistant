@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNAssistant · Баланс куста</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#edf4f8;font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:2300px;margin:auto;padding:24px 3vw}header,nav,.controls,.links{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:26px;margin:0}h2{font-size:20px;margin:0 0 8px}
+p{color:#b9cad7;margin:6px 0 14px}button,select,a{font:inherit;color:inherit}
+button,select{background:#20303e;border:1px solid #496070;border-radius:7px;padding:7px 14px;cursor:pointer}
+button[aria-pressed=true],#play{background:#9ee4d2;color:#10272c;border-color:transparent}
+a{color:#9ee4d2}nav,.controls{margin:22px 0}input{flex:1;accent-color:#9ee4d2;min-width:120px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px}
+article{min-width:0}video,iframe{width:100%;border:0;border-radius:8px;background:#090d11;display:block}
+video{aspect-ratio:16/9;cursor:zoom-in}iframe{height:61vh}.screen{position:relative}
+.wait{position:absolute;inset:0;display:grid;place-items:center;background:#192634;color:#b9cad7;border-radius:8px}
+[hidden]{display:none!important}output{font-variant-numeric:tabular-nums}small{color:#b9cad7}
+.links{margin:10px 0}details{margin-top:18px}summary{cursor:pointer}pre{white-space:pre-wrap;font:inherit}
+</style>
+<main>
+<header><h1>RNAssistant · Баланс куста</h1><small id="profile"></small></header>
+<nav><button id="compare">Сравнить режимы</button><button id="directed">Команда по поручению</button></nav>
+<p id="note"></p>
+<nav><button id="record">Запись работы</button><button id="first">Схема скважин</button><button id="second">Схема с лимитом воды</button></nav>
+<div class="controls" id="controls">
+<button id="play">Смотреть</button><button id="again">С начала</button><button id="turn">К доработке</button>
+<input id="seek" aria-label="Время" type="range" min="0" value="0" step=".05">
+<output id="time"></output>
+<select id="rate" aria-label="Скорость"><option value="1">1×</option><option value="1.5">1,5×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+<section id="grid"></section>
+<p id="hint"></p>
+</main>
+<script>
+const data = /* RUN_DATA */ null;
+const byId = id => document.getElementById(id);
+const make = (parent, tag, text) => {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  parent.append(el);
+  return el;
+};
+function link(parent, label, url) {
+  const el = make(parent, 'a', label);
+  el.href = url;
+  el.target = '_blank';
+  el.rel = 'noopener';
+}
+const format = s => Math.floor(s / 60) + '∶' + String(Math.floor(s % 60)).padStart(2, '0');
+let directed = false, version = 0, clips = [], position = 0, playing = false, last = 0, duration = 0;
+const labels = { completed: 'завершён', failed: 'ошибка', cancelled: 'остановлен' };
+function status(turn) {
+  if (!turn) return 'нет записи';
+  const checks = turn.expected ? ' · ' + turn.passed + '/' + turn.expected + ' проверок итогов' : '';
+  return (labels[turn.status.toLowerCase()] || turn.status) + checks +
+    (turn.issues ? ' · есть ошибки проверки' : '') + (turn.fits === false ? ' · нужна прокрутка' : '');
+}
+function sync(force) {
+  byId('time').value = format(position) + ' / ' + format(duration);
+  byId('seek').value = position;
+  byId('play').textContent = playing ? 'Пауза' : 'Смотреть';
+  for (const {video, offset, wait, length} of clips) {
+    const t = position - offset;
+    wait.hidden = t >= 0;
+    const target = Math.min(Math.max(0, t), Math.max(0, length - .05));
+    if (force || Math.abs(video.currentTime - target) > .35) video.currentTime = target;
+    video.playbackRate = Number(byId('rate').value);
+    if (!playing || t < 0 || t >= length) video.pause();
+    else if (video.paused) video.play().catch(() => { playing = false; sync(false); });
+  }
+}
+function tick(now) {
+  if (!playing) return;
+  position = Math.min(duration, position + Math.max(0, now - last) * Number(byId('rate').value) / 1000);
+  last = now;
+  if (position >= duration) playing = false;
+  sync(false);
+  if (playing) requestAnimationFrame(tick);
+}
+function render() {
+  playing = false;
+  clips.forEach(c => c.video.pause());
+  clips = []; position = 0; duration = 0;
+  byId('grid').replaceChildren();
+  byId('controls').hidden = !!version;
+  byId('directed').hidden = !data.runs.directed;
+  for (const [id, active] of Object.entries({compare: !directed, directed, record: !version, first: version===1, second: version===2}))
+    byId(id).setAttribute('aria-pressed', String(active));
+  const keys = directed ? ['directed'] : ['plain','solo','team'];
+  byId('note').textContent = directed
+    ? 'Во втором сообщении пользователь просит двух помощников независимо проверить расчёт и граничные случаи. Записи совмещены по времени захвата.'
+    : 'Одна задача, затем одинаковое изменение условий. Записи совмещены по началу первой подачи. В свободном режиме модель сама решает, кого подключить.';
+  byId('hint').textContent = version
+    ? 'Откройте схему отдельно для полного размера. Остановите скважину 103 и сравните итог. При лимите добыча должна вырасти с 72 до 90 т/сут.'
+    : 'Нажмите на видео для полноэкранного просмотра. После окончания короткой записи остаётся последний кадр. Отдельные MP4 содержат начало каждого захвата.';
+  let next = Infinity;
+  for (const key of keys) {
+    const run = data.runs[key];
+    const zero = directed ? run.start : (run.turns[0]?.start || run.start) - 2000;
+    if (run.turns[1]) next = Math.min(next, (run.turns[1].start - zero) / 1000);
+    const views = version ? [run] : [run, ...run.peers];
+    for (const [i, item] of views.entries()) {
+      const dir = key + '/' + (i ? 'participant-' + i + '/' : '');
+      const card = make(byId('grid'), 'article');
+      make(card, 'h2', item.label);
+      if (version) {
+        if (!run.turns[version-1]?.sha256) { make(card,'p','Файл недоступен'); continue; }
+        const frame = make(card, 'iframe');
+        frame.setAttribute('sandbox','allow-scripts');
+        frame.title = item.label;
+        frame.src = dir + 'v' + version + '.html';
+      } else {
+        const screen = make(card, 'div'); screen.className = 'screen';
+        const video = make(screen, 'video');
+        video.muted = true; video.playsInline = true; video.preload = 'auto';
+        video.src = dir + 'run.mp4';
+        video.onclick = () => video.requestFullscreen();
+        video.onloadedmetadata = () => sync(true);
+        const wait = make(screen, 'div', 'Запись начнётся позже'); wait.className = 'wait';
+        const offset = (item.start - zero) / 1000;
+        clips.push({ video, offset, wait, length:item.duration });
+        duration = Math.max(duration, offset + item.duration);
+      }
+      const links = make(card, 'div'); links.className = 'links';
+      link(links, version ? 'Открыть схему' : 'Полная запись', dir + (version ? 'v' + version + '.html' : 'run.mp4'));
+      if (i) { make(card,'p',labels[item.status?.toLowerCase()] || item.status || ''); continue; }
+      link(links, 'Запросы', dir + 'prompts.json');
+      make(card, 'small', 'Запросов к модели ' + run.requests + ' · помощников в записи ' + run.peers.length);
+      if (run.exhausted) make(card, 'p', 'Стенд остановил дальнейшие запросы.');
+      run.turns.forEach((turn, j) => make(card, 'p', 'Версия ' + (j+1) + ' · запуск ' + status(turn)));
+    }
+  }
+  byId('turn').disabled = !Number.isFinite(next);
+  byId('turn').onclick = () => { position = Math.max(0, next - 1); sync(true); };
+  byId('seek').max = duration;
+  sync(true);
+}
+byId('profile').textContent = data.model + ' · контекст ' + data.context.toLocaleString('ru') + ' · ответ до ' + data.output.toLocaleString('ru');
+byId('compare').onclick = () => { directed = false; version = 0; render(); };
+byId('directed').onclick = () => { directed = true; version = 0; render(); };
+['record','first','second'].forEach((id,i) => byId(id).onclick = () => { version = i; render(); });
+byId('play').onclick = () => {
+  if (position >= duration) position = 0;
+  playing = !playing; last = performance.now(); sync(true);
+  if (playing) requestAnimationFrame(tick);
+};
+byId('again').onclick = () => { position = 0; sync(true); };
+byId('seek').oninput = e => { position = Number(e.target.value); sync(true); };
+render();
+</script>
+</html>

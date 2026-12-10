@@ -25,13 +25,14 @@ namespace RNAssistant.MockDemo
         private readonly Action<string> _eventObserver;
         private readonly LocalBrowserPageRuntime _browser;
         private readonly PluginApplicationService _projects;
+        private readonly PlainComparisonChat _plain;
         public BridgeEventStream Events { get; } = new BridgeEventStream();
         public ChromiumReportRenderer Renderer { get; }
         public string WorkspaceId { get; }
         public string ChatId { get; }
 
         public MockBridgeHost(AssistantController controller, Action<string> eventObserver = null,
-            string workspaceWebRoot = null)
+            string workspaceWebRoot = null, string plainEndpoint = null)
         {
             _controller = controller;
             _eventObserver = eventObserver;
@@ -48,8 +49,10 @@ namespace RNAssistant.MockDemo
                     RootPath = Path.Combine(controller.StoragePaths.Root, "workspace")
                 }).SelectedWorkspaceId;
                 ChatId = _projects.CreateProjectChat(new ProjectChatRequest {
-                    WorkspaceId = WorkspaceId, Title = "Проверка HTML"
+                    WorkspaceId = WorkspaceId, Title = plainEndpoint == null ? "Проверка HTML" : "Обычный чат · без инструментов"
                 }).SessionId;
+                if (plainEndpoint != null)
+                    _plain = new PlainComparisonChat(controller.StoragePaths, plainEndpoint, WorkspaceId, ChatId, PostMessage);
                 Renderer = new ChromiumReportRenderer(_bridge.OpenBrowserContent,
                     error => Console.Error.WriteLine("Chromium page error " + JsonConvert.SerializeObject(error)));
             }
@@ -64,7 +67,9 @@ namespace RNAssistant.MockDemo
 
         public async Task<BridgePacket> HandleAsync(string requestJson)
         {
-            var response = await _bridge.HandleMessageAsync(requestJson).ConfigureAwait(false);
+            var response = _plain == null
+                ? await _bridge.HandleMessageAsync(requestJson).ConfigureAwait(false)
+                : await _plain.HandleAsync(_bridge, requestJson).ConfigureAwait(false);
             return new BridgePacket { Cursor = Events.Cursor, Response = response };
         }
 
@@ -76,6 +81,7 @@ namespace RNAssistant.MockDemo
 
         public void Dispose()
         {
+            _plain?.Dispose();
             _bridge.Dispose();
             _browser.Dispose();
             _projects?.Dispose();
