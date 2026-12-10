@@ -20,6 +20,7 @@ namespace RNAssistant.Application
         private readonly IConversationStore _chats;
         private readonly IResourceMutationJournal _journal;
         private readonly DocumentArtifactStore _artifacts;
+        private readonly ChatBlobStore _payloads;
         public event Action<BrowserVersionStateChanged> VersionChanged;
         public WorkspaceHtmlVersionService(AppDataPaths paths, IConversationStore chats, WorkspaceFileService files = null,
             IResourceAuthorityStore authority = null, IResourceMutationJournal mutations = null)
@@ -30,8 +31,19 @@ namespace RNAssistant.Application
             _files = files; _chats = chats;
             _journal = mutations;
             var owner = authority;
+            _payloads = new ChatBlobStore(paths);
             _artifacts = new DocumentArtifactStore(owner, owner as IResourceRevisionStore ??
-                throw new ArgumentException("The resource owner must retain revisions."), new ChatBlobStore(paths));
+                throw new ArgumentException("The resource owner must retain revisions."), _payloads);
+        }
+
+        internal ResourceMutationReadBack CaptureRegistration(string workspaceId, HtmlProjectDefinitionState verified)
+        {
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(verified.Definition);
+            var payload = PayloadRef.FromBlob(_payloads.StoreText(json, "application/json"));
+            if (payload.Sha256 != verified.Fingerprint)
+                throw new InvalidOperationException("HTML definition read-back differs from its fingerprint.");
+            return new ResourceMutationReadBack(WorkspaceHtmlRegistrationTool.Identity(workspaceId), true,
+                "text", payload.Sha256, payload);
         }
 
         public BrowserResolveResult Resolve(BrowserResolveRequest request)

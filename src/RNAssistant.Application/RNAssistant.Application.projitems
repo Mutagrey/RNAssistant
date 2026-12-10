@@ -90,6 +90,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspaceConversationService.cs" Link="Application\Workspace\WorkspaceConversationService.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspacePlanService.cs" Link="Application\Workspace\WorkspacePlanService.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspacePlanningObserver.cs" Link="Application\Workspace\WorkspacePlanningObserver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspaceHtmlRegistrationObserver.cs" Link="Application\Workspace\WorkspaceHtmlRegistrationObserver.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspaceFileMutationHandler.cs" Link="Application\Workspace\WorkspaceFileMutationHandler.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspaceResourceHandler.cs" Link="Application\Workspace\WorkspaceResourceHandler.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Workspace\WorkspaceAcceptanceEvaluator.cs" Link="Application\Workspace\WorkspaceAcceptanceEvaluator.cs" />

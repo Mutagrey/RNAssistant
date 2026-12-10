@@ -18,10 +18,10 @@ namespace RNAssistant.Core.Services
             ["description"] = "Exact semantic region from the local Browser observation." };
 
         public static JObject BrowserCondition(int maximumTimeout, params string[] nativeKinds) => new JObject { ["type"] = "object",
-            ["description"] = "Check a bounded condition on an observed Browser element.", ["properties"] = new JObject {
+            ["description"] = "Check an observed Browser state. For exact visible page text use {\"kind\":\"text\",\"value\":\"Ready\"}.", ["properties"] = new JObject {
             ["kind"] = new JObject { ["type"] = "string", ["description"] = "The state to check.", ["enum"] = new JArray("visible", "hidden", "text", "value", "checked", "selected", "pressed", "expanded", "focus", nativeKinds) },
-            ["name"] = new JObject { ["type"] = "string", ["description"] = "Exact semantic target. A click condition can use its clicked target by omitting name.", ["minLength"] = 1, ["maxLength"] = 160 },
-            ["value"] = new JObject { ["type"] = "string", ["description"] = "Exact text, textbox value or selected option label.", ["maxLength"] = 1024 },
+            ["name"] = new JObject { ["type"] = "string", ["description"] = "Optional element name for text. Omit to match anywhere in the observation. Other element conditions can default to the clicked target.", ["minLength"] = 1, ["maxLength"] = 160 },
+            ["value"] = new JObject { ["type"] = "string", ["description"] = "Required for text, value and selected. Supply the exact expected text, textbox value or option label.", ["maxLength"] = 1024 },
             ["state"] = new JObject { ["type"] = "boolean", ["description"] = "Desired checked, pressed or expanded state." },
             ["timeoutMs"] = new JObject { ["type"] = "integer", ["description"] = "Maximum wait in milliseconds.", ["minimum"] = 0, ["maximum"] = maximumTimeout }
         }, ["required"] = new JArray("kind"), ["additionalProperties"] = false };

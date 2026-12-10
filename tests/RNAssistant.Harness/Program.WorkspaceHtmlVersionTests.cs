@@ -174,6 +174,8 @@ namespace RNAssistant.Harness
                 AssertEqual("browser", (string)resultJson["nextAction"]["arguments"]["type"], "workspace discovery uses type=browser");
                 AssertEqual("index.html", (string)resultJson["nextAction"]["arguments"]["query"], "entry is the discovery query");
                 var definition = store.GetHtmlProjectDefinition(workspace);
+                AssertEqual(definition.Fingerprint, registered.ResourceReadBack.Single().ContentSha256,
+                    "registration proof matches the persisted definition");
                 AssertEqual("index.html", definition.Definition.EntryPath, "owner stores the entry");
                 AssertEqual(1, definition.Definition.Members.Length, "owner stores the explicit member list");
 
@@ -188,6 +190,7 @@ namespace RNAssistant.Harness
                     single, repeatPrepare.PreparedStateJson, () => { }, null);
                 var unchanged = tool.ExecuteAsync(repeatContext, CancellationToken.None).GetAwaiter().GetResult();
                 AssertEqual(ToolEffectEvidence.VerifiedNoChange, unchanged.Effect, "identical registration is a verified no-change");
+                AssertEqual(0, unchanged.ResourceReadBack.Count, "no new mutation proof on an identical definition");
                 AssertTrue(!(bool)JObject.Parse(unchanged.Result.DataJson)["changed"], "identical registration is not a write");
                 AssertEqual(manifestBefore, File.ReadAllText(manifestPath), "no-change leaves the manifest byte-for-byte unchanged");
 

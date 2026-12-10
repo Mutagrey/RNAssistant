@@ -187,6 +187,7 @@
     <Compile Include="Tools\PlanDocumentToolCatalog.cs" />
     <Compile Include="Tools\PlanResourceToolHandler.cs" />
     <Compile Include="Services\TaskListPublication.cs" />
+    <Compile Include="Services\MembershipPublication.cs" />
     <Compile Include="Tools\TaskListToolCatalog.cs" />
     <Compile Include="Tools\AgentCommunicationToolCatalog.cs" />
     <Compile Include="Tools\TaskListToolHandler.cs" />

@@ -295,6 +295,10 @@ manifest write is `Unknown` and is not retried automatically. Registration does 
 open Browser, save a version, activate a plugin or turn an Office document into a
 Workspace project. Files remain owned by `core.write`.
 
+The Workspace journal links the registration call to the exact definition read
+back under the manifest lock. Its stored bytes must match the owner fingerprint.
+An interrupted dispatch without a published proof resolves as unknown on recovery.
+
 `browser.open` still requires the exact current-run semantic target delivered by
 `core.find`. A raw relative path is rejected as `browser_target_path` with the
 Workspace discovery call (`type=browser`) or Office discovery call

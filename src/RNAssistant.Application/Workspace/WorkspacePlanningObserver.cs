@@ -12,19 +12,27 @@ namespace RNAssistant.Runtime
     {
         private readonly WorkspaceTaskListObserver _tasks;
         private readonly WorkspacePlanService _plans;
+        private readonly IToolMutationObserver _registration;
         private readonly IToolMutationObserver _office;
         private readonly HashSet<string> _officeToolIds;
         private readonly BrowserCapabilitySet _browser;
         private readonly HashSet<string> _browserToolIds;
         private IToolMutationObserver _current;
         internal WorkspacePlanningObserver(WorkspaceTaskListObserver tasks, WorkspacePlanService plans,
-            IToolMutationObserver office = null, IEnumerable<string> officeToolIds = null, BrowserCapabilitySet browser = null)
+            IToolMutationObserver office = null, IEnumerable<string> officeToolIds = null, BrowserCapabilitySet browser = null,
+            IToolMutationObserver registration = null)
         { _tasks = tasks; _plans = plans; _office = office;
+            _registration = registration;
             _browser = browser;
             _browserToolIds = new HashSet<string>(browser?.Tools?.Select(tool => tool.Entry.Id) ?? Enumerable.Empty<string>(), System.StringComparer.Ordinal);
             _officeToolIds = new HashSet<string>(officeToolIds ?? Enumerable.Empty<string>(), System.StringComparer.Ordinal); }
         public string Prepare(ToolExecutionContext context, IDictionary<string, object> arguments, string preparedStateJson = null)
         {
+            if (context.Call.Name == RNAssistant.Application.WorkspaceHtmlRegistrationTool.ToolId)
+            {
+                _current = _registration ?? throw new System.InvalidOperationException("HTML registration authority is unavailable.");
+                return _current.Prepare(context, arguments, preparedStateJson);
+            }
             _current = _browserToolIds.Contains(context.Call.Name) ? _browser.MutationObserver ?? throw new System.InvalidOperationException("Browser mutation authority is unavailable.") :
                 ResourceMutationToolCatalog.Owns(context.Call.Name) && arguments.ContainsKey("target") && PlanSourceDocument.IsTarget(System.Convert.ToString(arguments["target"])) ? (IToolMutationObserver)_plans :
                 _office != null && _officeToolIds.Contains(context.Call.Name) &&

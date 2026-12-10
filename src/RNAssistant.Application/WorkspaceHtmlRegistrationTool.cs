@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Application.Contracts;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RuntimeResult = RNAssistant.Core.Tools.Contracts.ToolResult;
@@ -20,6 +21,10 @@ namespace RNAssistant.Application
     internal sealed class WorkspaceHtmlRegistrationTool : IPreparableToolHandler, IManagedMutationToolHandler
     {
         internal const string ToolId = "html.project.register";
+        internal static ResourceIdentity Identity(string workspaceId)
+        {
+            return new ResourceIdentity(ResourceUri.Create("state", "workspace", workspaceId, "html-project"));
+        }
         internal const string SchemaJson =
             "{\"type\":\"object\",\"properties\":{\"entryPath\":{\"type\":\"string\",\"description\":\"Workspace-relative HTML entry file for the project definition.\",\"minLength\":1,\"maxLength\":1024},\"members\":{\"type\":\"array\",\"description\":\"Workspace-relative HTML, CSS, JavaScript and data files owned by the project.\",\"minItems\":1,\"maxItems\":512,\"items\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1024}}},\"required\":[\"entryPath\",\"members\"],\"additionalProperties\":false}";
         private readonly WorkspaceDescriptor _workspace;
@@ -83,15 +88,14 @@ namespace RNAssistant.Application
                     var current = _html.GetDefinition(RequestForRead());
                     if (current?.Definition == null || !Same(current.Definition, prepared))
                         return Task.FromResult(Stale());
-                    return Task.FromResult(Completed(prepared, false));
+                    return Task.FromResult(Completed(prepared, null));
                 }
-                var state = _html.SetDefinition(RequestForWrite(prepared),
+                var readBack = _html.SetDefinition(RequestForWrite(prepared),
                     new SavedVersionActor { Kind = SavedVersionActorKind.Run, ChatId = _chatId, RunId = context.Execution.RunId },
                     context.MarkDispatchPossible, token);
-                var readBack = _html.GetDefinition(RequestForRead());
                 if (readBack?.Definition == null || !Same(readBack.Definition, prepared))
                     return Task.FromResult(Unknown("HTML project registration was written but read-back did not confirm the declared entry and members."));
-                return Task.FromResult(Completed(prepared, state.Fingerprint != prepared.ExpectedFingerprint));
+                return Task.FromResult(Completed(prepared, _html.CaptureRegistration(_workspace.WorkspaceId, readBack)));
             }
             catch (Exception error) when (IsOwnerFailure(error))
             {
@@ -149,13 +153,15 @@ namespace RNAssistant.Application
             return members.Length == prepared.Members.Length && members.SequenceEqual(prepared.Members, StringComparer.Ordinal);
         }
 
-        private static ToolHandlerResult Completed(PreparedRegistration prepared, bool changed)
+        private static ToolHandlerResult Completed(PreparedRegistration prepared, ResourceMutationReadBack captured)
         {
+            var changed = captured != null;
             return new ToolHandlerResult(RuntimeResult.Ok(changed
                 ? "HTML project registered. Discover the exact Browser source in this run before opening it."
                 : "The identical HTML project definition is already registered; no write was needed.",
                 ResultJson(prepared.EntryPath, prepared.Members, changed)),
-                changed ? ToolEffectEvidence.VerifiedChange : ToolEffectEvidence.VerifiedNoChange);
+                changed ? ToolEffectEvidence.VerifiedChange : ToolEffectEvidence.VerifiedNoChange,
+                resourceReadBack: changed ? new[] { captured } : null);
         }
 
         private static ToolHandlerResult Unknown(string message)

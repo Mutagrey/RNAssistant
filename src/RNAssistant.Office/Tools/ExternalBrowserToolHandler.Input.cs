@@ -19,6 +19,8 @@ namespace RNAssistant.Office.Tools
             var needsState = condition.Kind == BrowserConditionKind.Checked || condition.Kind == BrowserConditionKind.Pressed ||
                 condition.Kind == BrowserConditionKind.Expanded;
             var native = condition.Kind == BrowserConditionKind.Dialog || condition.Kind == BrowserConditionKind.Download;
+            if (condition.Kind == BrowserConditionKind.Text && condition.Value == null)
+                throw Error("For visible page text use {\"kind\":\"text\",\"value\":\"expected text\"}. Only add name to scope the check to one named element.", "browser_action_invalid");
             if (needsValue != (condition.Value != null) || needsState != condition.State.HasValue ||
                 native && condition.Name != null || (!native && !addressed && condition.Kind != BrowserConditionKind.Text && string.IsNullOrWhiteSpace(condition.Name)))
                 throw Error("The Browser condition requires a semantic target and the value or state appropriate for its kind.", "browser_action_invalid");

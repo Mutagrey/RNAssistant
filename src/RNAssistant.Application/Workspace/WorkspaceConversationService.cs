@@ -875,7 +875,8 @@ namespace RNAssistant.Runtime
                 Tools = new ToolRuntime(registration.Registry, _mode.Mode, false, _mode.AllowsConfirmation,
                     (context, preparation) => "pending_" + Guid.NewGuid().ToString("N"),
                     mutationObserver: new WorkspacePlanningObserver(_taskLists, _plans, office?.MutationObserver,
-                        office?.Tools?.Select(item => item.Entry.Id), browserSet), runPolicy: _mode,
+                        office?.Tools?.Select(item => item.Entry.Id), browserSet,
+                        new WorkspaceHtmlRegistrationObserver(workspace.WorkspaceId, journal, mutationOrigin)), runPolicy: _mode,
                     dispatchGuard: context =>
                     {
                         var error = SkillTaskService.CheckDispatch(_session, context, _toolPack);
