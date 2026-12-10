@@ -8,8 +8,12 @@ namespace RNAssistant.Core.Storage
     // silently consume a secret file: those paths require Windows validation.
     public sealed class ProtectedSecretStore : ISecretStore
     {
-        public static byte[] ProtectBytes(byte[] bytes) { throw new NotSupportedException("Draft encryption requires Windows DPAPI validation."); }
-        public static byte[] UnprotectBytes(byte[] bytes) { throw new NotSupportedException("Draft decryption requires Windows DPAPI validation."); }
+        internal static Func<byte[], byte[]> ProtectDraft { get; set; }
+        internal static Func<byte[], byte[]> UnprotectDraft { get; set; }
+        public static byte[] ProtectBytes(byte[] bytes) =>
+            ProtectDraft?.Invoke(bytes) ?? throw new NotSupportedException("Draft encryption requires Windows DPAPI validation.");
+        public static byte[] UnprotectBytes(byte[] bytes) =>
+            UnprotectDraft?.Invoke(bytes) ?? throw new NotSupportedException("Draft decryption requires Windows DPAPI validation.");
         private readonly string _path;
 
         public ProtectedSecretStore(string path) { _path = path; }

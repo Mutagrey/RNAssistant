@@ -32,7 +32,7 @@ namespace RNAssistant.MockDemo
             Console.WriteLine("Host: " + _options.Host);
             Console.WriteLine("Data: " + _options.DataRoot);
             Console.WriteLine("URL:  " + _options.BaseUrl + "/");
-            Console.WriteLine("Models: " + string.Join(", ", ScriptedDemoLlm.ModelIds));
+            Console.WriteLine("Models: " + (_options.LiveModel ?? string.Join(", ", ScriptedDemoLlm.ModelIds)));
             Console.WriteLine("Press Ctrl+C to stop.");
 
             using (cancellationToken.Register(delegate { Stop(); }))
@@ -113,7 +113,13 @@ namespace RNAssistant.MockDemo
                 if (string.Equals(path, "/v1/models", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(path, "/config/models.json", StringComparison.OrdinalIgnoreCase))
                 {
-                    WriteText(context, 200, ScriptedDemoLlm.CatalogJson(), "application/json");
+                    var model = _options.LiveModel;
+                    var catalog = model == null ? ScriptedDemoLlm.CatalogJson() : JsonConvert.SerializeObject(new {
+                        default_model = model, models = new[] { new {
+                            value = model, title = model, max_context_tokens = 32768, max_tokens = 4096, temperature = 0
+                        } }
+                    });
+                    WriteText(context, 200, catalog, "application/json");
                     return;
                 }
 

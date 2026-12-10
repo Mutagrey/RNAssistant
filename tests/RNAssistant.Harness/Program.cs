@@ -54,6 +54,12 @@ namespace RNAssistant.Harness
                 return WorkspaceToolProfileDiagnostic(args[1], args[2], args[3]);
             if (args != null && args.Length == 2 && args[0] == "--resource-workflow-live")
                 return ResourceWorkflowDiagnostic(args[1]);
+            if (args != null && args.Length == 2 && args[0] == "--resource-workflow-scripted")
+                return ResourceWorkflowDiagnostic(args[1], scripted: true);
+            if (args != null && args.Length == 3 && args[0] == "--team-workflow-live")
+                return TeamWorkflow(args[1], int.Parse(args[2]));
+            if (args != null && args.Length == 2 && args[0] == "--chromium-report")
+                return ChromiumReport(args[1]);
             if (args != null && args.Length == 2 &&
                 (args[0] == "--excel-report-workflow-live" || args[0] == "--excel-report-workflow-scripted"))
                 return ResourceWorkflowDiagnostic(args[1], false,

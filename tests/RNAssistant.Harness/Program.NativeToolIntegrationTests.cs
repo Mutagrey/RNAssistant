@@ -43,11 +43,11 @@ namespace RNAssistant.Harness
         { WithNativeToolFixture("Excel", ".xlsx", test, configureAdapter); }
 
         private static void WithNativeToolFixture(string host, string extension, Action<NativeToolFixture> test,
-            Action<FakeOfficeAdapter> configureAdapter)
+            Action<FakeOfficeAdapter> configureAdapter, AppSettings profile = null)
         {
             WithOfficeJournalScope(host, extension, (paths, adapter, identities, router, sessions) => {
                 configureAdapter?.Invoke(adapter);
-                var settings = new AppSettings { Model = "native-tool-integration", StreamResponses = false,
+                var settings = profile ?? new AppSettings { Model = "native-tool-integration", StreamResponses = false,
                     SmartChatTitles = false, AutoCompressContext = false, AutoConfirmToolActions = true,
                     AgentResponseMode = AgentResponseModes.JsonSchema, ContextWindowOverrideTokens = 65536,
                     MaxAgentFormatRetries = 0, MaxAgentIterations = 12 };

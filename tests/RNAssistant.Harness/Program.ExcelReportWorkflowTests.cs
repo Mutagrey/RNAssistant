@@ -63,10 +63,10 @@ namespace RNAssistant.Harness
                                 !property.Name.StartsWith("SalesReport!", StringComparison.OrdinalIgnoreCase))))) },
                     { "onlyRequestedSheetAdded", report != null && sheets.Count == original.Count + 1 },
                     { "numericSummary", values && report["formulas"] is JArray formulas && formulas.Count == 0 },
-                    { "table", table != null && (string)table["Range"] == "A1:B4" && (bool)table["HasHeaders"] &&
+                    { "table", table != null && report["tables"].Count() == 1 && (string)table["Range"] == "A1:B4" && (bool)table["HasHeaders"] &&
                         (int)table["Rows"] == 4 && (int)table["Columns"] == 2 },
                     { "numberFormat", format != null && (string)JObject.Parse(format)["numberFormat"] == "#,##0" },
-                    { "chart", chart != null && (string)chart["SourceRange"] == "A1:B4" &&
+                    { "chart", chart != null && report["charts"].Count() == 1 && (string)chart["SourceRange"] == "A1:B4" &&
                         (string)chart["ChartType"] == "column" && (bool)chart["HasTitle"] &&
                         (string)chart["Title"] == "Revenue by region" }
                 };

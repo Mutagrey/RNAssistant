@@ -30,7 +30,7 @@ namespace RNAssistant.MockDemo
             if ((args ?? new string[0]).Contains("--native-tool-recovery-test")) return await RunNativeToolRecoveryTestAsync().ConfigureAwait(false);
             if ((args ?? new string[0]).Contains("--resource-workflow-test")) return await RunResourceWorkflowTestAsync().ConfigureAwait(false);
             if (options.UnifiedAgentTest) return await RunUnifiedAgentTestAsync().ConfigureAwait(false);
-            SettingsService.ConfigureDemoDefaults(options.BaseUrl, "mock-strict");
+            SettingsService.ConfigureDemoDefaults(options.LiveEndpoint ?? options.BaseUrl, options.LiveModel ?? "mock-strict");
             if ((args ?? new string[0]).Contains("--browser-html-export-test")) return RunBrowserHtmlExportTest();
             if ((args ?? new string[0]).Contains("--artifact-transfer-test")) return RunArtifactTransferTest();
             if ((args ?? new string[0]).Contains("--chat-creation-test")) return RunChatCreationTest();
@@ -82,6 +82,26 @@ namespace RNAssistant.MockDemo
         {
             var paths = AppDataPaths.CreateForRoot(options.DataRoot);
             var adapter = FakeOfficeAdapter.ForHost(options.Host);
+            if (options.LiveModel != null)
+            {
+                // Fresh synthetic profile. Persist only opaque handles during this process.
+                var drafts = new System.Collections.Concurrent.ConcurrentDictionary<Guid, byte[]>();
+                ProtectedSecretStore.ProtectDraft = bytes =>
+                {
+                    var id = Guid.NewGuid();
+                    drafts[id] = (byte[])bytes.Clone();
+                    return id.ToByteArray();
+                };
+                ProtectedSecretStore.UnprotectDraft = handle => (byte[])drafts[new Guid(handle)].Clone();
+                new SettingsService(paths).Save(new AppSettings {
+                    Model = options.LiveModel, ModelsConfigUrl = options.BaseUrl + "/config/models.json",
+                    AgentResponseMode = AgentResponseModes.JsonObject, SystemPromptRole = "developer",
+                    ReasoningRequestMode = ReasoningRequestModes.ReasoningEffort,
+                    ContextWindowOverrideTokens = 32768, MaxTokens = 4096, Temperature = 0,
+                    SmartChatTitles = false, AutoConfirmToolActions = false
+                });
+                return new MockBridgeHost(new AssistantController(adapter, paths, null));
+            }
             var llm = new ScriptedDemoLlm(adapter.HostName);
             var controller = new AssistantController(adapter, paths, llm.CompleteAsync);
             return new MockBridgeHost(controller);

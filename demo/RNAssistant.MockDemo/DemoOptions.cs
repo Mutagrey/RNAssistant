@@ -9,6 +9,8 @@ namespace RNAssistant.MockDemo
         public int Port { get; set; }
         public string DataRoot { get; set; }
         public bool Reset { get; set; }
+        public string LiveModel { get; private set; }
+        public string LiveEndpoint { get; private set; }
         public bool SelfTest { get; set; }
         public bool UnifiedAgentTest { get; set; }
         public bool ArtifactCommitTest { get; set; }
@@ -23,6 +25,8 @@ namespace RNAssistant.MockDemo
         public static DemoOptions Parse(string[] args)
         {
             var options = new DemoOptions();
+            var live = false;
+            var explicitRoot = false;
             for (var i = 0; i < (args == null ? 0 : args.Length); i++)
             {
                 var arg = args[i] ?? string.Empty;
@@ -41,7 +45,9 @@ namespace RNAssistant.MockDemo
                 else if (string.Equals(arg, "--data-root", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     options.DataRoot = ExpandHome(args[++i]);
+                    explicitRoot = true;
                 }
+                else if (arg == "--live") live = true;
                 else if (string.Equals(arg, "--reset", StringComparison.OrdinalIgnoreCase))
                 {
                     options.Reset = true;
@@ -60,6 +66,17 @@ namespace RNAssistant.MockDemo
                 }
             }
 
+            if (live)
+            {
+                if (!explicitRoot || options.Reset || Directory.Exists(options.DataRoot))
+                    throw new ArgumentException("--live requires a new --data-root directory.");
+                options.LiveModel = Environment.GetEnvironmentVariable("RNA_MODEL");
+                options.LiveEndpoint = Environment.GetEnvironmentVariable("RNA_BASE_URL");
+                if (string.IsNullOrWhiteSpace(options.LiveModel) ||
+                    !Uri.TryCreate(options.LiveEndpoint, UriKind.Absolute, out var endpoint) ||
+                    endpoint.Scheme != Uri.UriSchemeHttp || endpoint.Host != "127.0.0.1" || endpoint.UserInfo.Length != 0)
+                    throw new ArgumentException("Set RNA_MODEL and a loopback HTTP RNA_BASE_URL.");
+            }
             return options;
         }
 

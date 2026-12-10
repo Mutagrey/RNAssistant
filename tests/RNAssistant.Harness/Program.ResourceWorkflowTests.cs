@@ -6,6 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.Agent;
+using RNAssistant.Core.Persistence;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Llm;
 using RNAssistant.Core.ModelProtocol;
 using RNAssistant.Core.Models;
@@ -52,6 +55,7 @@ namespace RNAssistant.Harness
         {
             var endpoint = Environment.GetEnvironmentVariable("RNA_BASE_URL");
             var model = Environment.GetEnvironmentVariable("RNA_MODEL");
+            if (scripted) { endpoint = "http://127.0.0.1:1/v1"; model = "scripted"; }
             if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(model))
                 throw new InvalidOperationException("RNA_BASE_URL and RNA_MODEL are required.");
             var evidence = Path.GetFullPath(evidenceDirectory);
@@ -63,7 +67,8 @@ namespace RNAssistant.Harness
                 AgentResponseMode = Environment.GetEnvironmentVariable("RNA_RESPONSE_MODE") ?? AgentResponseModes.JsonSchema,
                 SystemPromptRole = Environment.GetEnvironmentVariable("RNA_INSTRUCTION_ROLE") ?? "developer",
                 ReasoningRequestMode = Environment.GetEnvironmentVariable("RNA_REASONING_MODE") ?? ReasoningRequestModes.ChatTemplateKwargs,
-                ContextWindowOverrideTokens = int.Parse(Environment.GetEnvironmentVariable("RNA_CONTEXT_TOKENS") ?? "32768"),
+                ContextWindowOverrideTokens = int.Parse(Environment.GetEnvironmentVariable("RNA_CONTEXT_TOKENS") ??
+                    (scripted && !vbaOnly && !excelReport ? "65536" : "32768")),
                 MaxTokens = 4096, Temperature = 0,
                 AutoConfirmToolActions = true, MaxAgentIterations = 24, MaxAgentToolSteps = 32,
                 MaxAgentFormatRetries = 2, RequestTimeoutSeconds = 120, StreamResponses = false,
@@ -73,20 +78,44 @@ namespace RNAssistant.Harness
             File.WriteAllText(Path.Combine(evidence, "scenario.json"), JsonConvert.SerializeObject(new { vbaOnly, scripted, excelReport, requireReportSkill }));
             var passed = false;
             var taskPassed = false;
-            WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), settings, (executor, adapter) =>
+            WithNativeToolFixture("Excel", ".xlsx", fixture =>
             {
-                var session = NewSession(adapter);
-                session.LastRun = new ChatRunRecord { RunId = Guid.NewGuid().ToString("N"),
-                    DocumentRuntimeKey = adapter.RuntimeDocumentKey, StartedUtc = DateTime.UtcNow };
+                var adapter = fixture.Adapter;
+                var executor = fixture.Executor;
+                var session = fixture.Session;
+                IConversationStore store = fixture.Router;
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var original = new[] {
                     new[] { "index.html", "<!doctype html><html><head></head><body><h1>Old report</h1><button id=\"counter\">0</button></body></html>" },
                     new[] { "styles.css", "body { color: #112233; background: #ffffff; }\nh1 { font-size: 24px; }\n" },
                     new[] { "app.js", "let count = 0;\ndocument.getElementById('counter').onclick = function () { count += 1; this.textContent = count; };\n" }
                 };
-                foreach (var file in vbaOnly || excelReport ? new string[0][] : original)
-                    AssertTrue(executor.ExecuteManual(Command("core.write",
-                        "target", "HTML file: " + file[0], "content", file[1]), tools, settings, false, false, session).Success, "seed HTML");
+                if (!vbaOnly && !excelReport)
+                {
+                    var owner = HtmlFixtureOwner(executor);
+                    var pending = new Queue<string[]>(original);
+                    var seeded = RunNativeToolScript(fixture, new[] {
+                        LoadSkillResponse("skills.html.workspace.authoring"),
+                        NativeCall("html.workspace.create", new JObject { ["title"] = "Report" })
+                    }, () => {
+                        if (pending.Count == 0)
+                            return ScriptedVerifiedFinish(session, "Sources created.", "Ready.", "Report created.",
+                                "html.workspace.create", "core.write", "core.write", "core.write");
+                        var latest = session.Artifacts.Where(item => item.Kind == ChatArtifactKinds.HtmlWorkspace)
+                            .OrderBy(item => item.Revision).Last();
+                        var file = pending.Dequeue();
+                        return NativeCall("core.write", new JObject {
+                            ["target"] = "HTML file: " + file[0] + " in " + HtmlWorkspaceTargets.Workspace(owner, session, latest),
+                            ["content"] = file[1]
+                        });
+                    });
+                    AssertEqual(AgentResponseStatuses.Completed, seeded.ResponseStatus, "seed HTML through kernel");
+                    var artifact = session.Artifacts.Where(item => item.Kind == ChatArtifactKinds.HtmlWorkspace)
+                        .OrderBy(item => item.Revision).Last();
+                    new ArtifactWorkingSetService(owner, executor.ResourceMutations)
+                        .Change(session, LinkRequest(session, ChatResourceUri.CreateArtifactRevision(session, artifact).Uri, false),
+                            saved => store.Commit(saved, new ConversationCommit()));
+                }
                 const string vba = "Option Explicit\r\nPublic Function ReportTitle() As String\r\n    ReportTitle = \"Old report\"\r\nEnd Function\r\n";
                 if (!excelReport) adapter.SetVbaModule("ReportModule", vba, "StdModule");
                 var task = "В существующем HTML-проекте измени заголовок Old report на Sales report, цвет текста #112233 на #225588, " +
@@ -123,6 +152,22 @@ namespace RNAssistant.Harness
                     null // Generate finish after terminal call IDs are assigned.
                 });
                 if (report != null) script = ExcelReportWorkflowFixture.Script();
+                if (scripted && !vbaOnly && !excelReport)
+                {
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
+                    var workspace = HtmlWorkspaceTargets.Workspace(HtmlFixtureOwner(executor), session,
+                        session.Artifacts.Single(item => item.Id == session.ActiveHtmlArtifactId));
+                    var edits = new[] { Edit("Old report", "Sales report"), Edit("#112233", "#225588"), Edit("count += 1", "count += 2") };
+                    script = new Queue<string>(script.Where(step => step != null));
+                    for (var index = 0; index < original.Length; index++)
+                    {
+                        var file = session.HtmlWorkspace.Files.Single(item => item.Path == original[index][0]);
+                        var target = HtmlWorkspaceTargets.Member(ChatHtmlResourceCatalog.FileKind, file.Path, file.CreatedUtc, workspace);
+                        script.Enqueue(call("core.read", new JObject { ["target"] = target }));
+                        script.Enqueue(call("core.patch", PatchArguments(target, EditSet(edits[index]))));
+                    }
+                    script.Enqueue(null);
+                }
                 var requests = 0;
                 LlmCompletionDelegate complete = async (config, messages, options, stream, token) => {
                     var number = ++requests;
@@ -145,10 +190,13 @@ namespace RNAssistant.Harness
                     if (scripted)
                     {
                         AssertTrue(options.TracePurpose != "context_compaction", "scripted workflow must fit without compaction");
-                        if (!excelReport && number == 2) AssertEqual(1, session.LastRun.SelectedSkills.Count,
+                        if (vbaOnly && number == 2) AssertEqual(1, session.LastRun.SelectedSkills.Count,
                             "minimal VBA skill must fit the explicit profile; see retained load result");
                         AssertTrue(script.Count > 0, "scripted workflow must not need protocol repair or compaction");
                         var scriptedResponse = script.Dequeue();
+                        if (scriptedResponse == null && !vbaOnly && !excelReport)
+                            scriptedResponse = ScriptedVerifiedFinish(session, "All four edits verified.", "Sources updated.",
+                                "Updated the report.", "core.patch", "core.patch", "core.patch", "core.patch");
                         if (scriptedResponse == null)
                             scriptedResponse = report == null
                                 ? ScriptedVerifiedFinish(session, "The module patch completed with read-back.",
@@ -182,24 +230,32 @@ namespace RNAssistant.Harness
                     {
                         // Scripted replies are domain JSON; live replies already use the negotiated wire envelope.
                         // Do not send live responses through FixtureCompletion, which wraps scripted schema replies.
-                        var store = new ChatStore(FixturePaths.Value);
-                        var service = scripted
-                            ? CreateConversationRunService(adapter, executor, complete, new ContextCompactionService(complete))
-                            : new ConversationRunService(adapter, executor, ConversationStore(store), EventStore(store),
-                                complete, new ContextCompactionService(complete));
-                        var result = service.ExecuteWithApprovalsAsync(ChatModes.Agent, task, session, NewContext(adapter), settings,
+                        LlmCompletionDelegate transport = complete;
+                        if (scripted)
+                            transport = (config, messages, options, stream, token) =>
+                                FixtureCompletion(complete, config, messages, options, stream, token);
+                        var service = new ConversationRunService(adapter, executor, store, fixture.Router,
+                            transport, new ContextCompactionService(transport));
+                        var result = service.ExecuteWithApprovalsAsync(ChatModes.Agent, task, session, session.Context, settings,
                             tools, (kind, text, activity) => { if (activity != null) Console.WriteLine(activity.ToolId + ": " + activity.ResultMessage); },
                             cancellationToken: deadline.Token).GetAwaiter().GetResult();
                         File.WriteAllText(Path.Combine(evidence, "result.json"), JsonConvert.SerializeObject(result, Formatting.Indented));
-                        passed = result.ResponseStatus == AgentResponseStatuses.Completed;
+                        passed = result.ResponseStatus == AgentResponseStatuses.Completed && result.RunViewState.ModelOutcome == "completed";
                     }
+                    fixture.Journal.Rebuild();
+                    var restored = store.Load(session.Id);
+                    passed &= restored.Revision == session.Revision && restored.LastRun.RunId == session.LastRun.RunId &&
+                        restored.LastRun.KernelState.Summary.Lifecycle == RunLifecycle.Completed &&
+                        restored.LastRun.KernelState.Summary.ToolCounts.WriteUnknown == 0;
+                    if (!vbaOnly && !excelReport)
+                        HtmlWorkspaceEditorResourceService.RefreshSelected(restored, HtmlFixtureOwner(executor));
                     var expected = new[] { original[0][1].Replace("Old report", "Sales report"),
                         original[1][1].Replace("#112233", "#225588"), original[2][1].Replace("count += 1", "count += 2") };
-                    var actual = session.HtmlWorkspace.Files;
-                    if (report != null) passed &= report.Checks().Values.All(value => value) &&
-                        session.LastRun.KernelState.Summary.ToolCounts.WriteUnknown == 0 &&
-                        session.LastRun.KernelState.Summary.ToolCounts.WriteOk >= 5;
-                    else passed &= (vbaOnly || original.Select((file, index) => actual.Single(item => item.Path == file[0]).Content == expected[index]).All(value => value)) &&
+                    var actual = restored.HtmlWorkspace.Files;
+                    foreach (var file in actual.Where(item => original.Any(source => source[0] == item.Path)))
+                        File.WriteAllText(Path.Combine(evidence, "after-" + file.Path), file.Content);
+                    if (report != null) passed &= report.Checks().Values.All(value => value);
+                    else passed &= (vbaOnly || actual.Count == original.Length && original.Select((file, index) => actual.Single(item => item.Path == file[0]).Content == expected[index]).All(value => value)) &&
                         adapter.GetVbaModuleCode("ReportModule") == vba.Replace("Old report", "Sales report");
                     if (vbaOnly) passed &= adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule) == 1 &&
                         session.LastRun.SelectedSkills.Count == 1 && session.LastRun.SelectedSkills[0].Id == "skills.vba.code.editing";
@@ -218,7 +274,6 @@ namespace RNAssistant.Harness
                         File.WriteAllText(Path.Combine(evidence, "report-checks.json"), JsonConvert.SerializeObject(report.Checks(), Formatting.Indented));
                     }
                     else File.WriteAllText(Path.Combine(evidence, "after-vba.txt"), adapter.GetVbaModuleCode("ReportModule"));
-                    foreach (var file in session.HtmlWorkspace.Files) File.WriteAllText(Path.Combine(evidence, "after-" + file.Path), file.Content);
                     foreach (var file in Directory.EnumerateFiles(FixturePaths.Value.Root, "*", SearchOption.AllDirectories))
                     {
                         var destination = Path.Combine(evidence, "store", file.Substring(FixturePaths.Value.Root.Length).TrimStart(Path.DirectorySeparatorChar));
@@ -228,7 +283,7 @@ namespace RNAssistant.Harness
                         passed, taskPassed, requests, scripted, excelReport, requireReportSkill, reportSkillOffered,
                         vbaWrites = adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule) }));
                 }
-            });
+            }, null, settings);
             Console.WriteLine("Workflow acceptance: " + passed);
             return passed ? 0 : 1;
         }

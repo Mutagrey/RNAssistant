@@ -84,14 +84,14 @@ def response_envelope(body):
         choice = obj["choices"][0]
         content = choice["message"].get("content") or ""
         usage = obj.get("usage")
-    except (ValueError, KeyError, IndexError, TypeError, UnicodeDecodeError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeDecodeError):
         try:
             chunks = [json.loads(line[5:].strip()) for line in body.decode("utf-8").splitlines()
                       if line.startswith("data:") and line[5:].strip() != "[DONE]"]
             content = "".join((item.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
                               for item in chunks)
             usage = next((item.get("usage") for item in reversed(chunks) if item.get("usage")), None)
-        except (ValueError, KeyError, IndexError, TypeError, UnicodeDecodeError):
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeDecodeError):
             return None, None
     try:
         return json.loads(content), usage
@@ -275,7 +275,7 @@ class CaptureServer(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def run_case(name, dll, task_name, task, output, origin, model, response_mode="json_schema"):
+def run_case(name, dll, task_name, task, output, origin, model, response_mode="json_schema", environment=None):
     workspace, state, captures = (output / part for part in ("workspace", "state", "http"))
     workspace.mkdir(parents=True)
     state.mkdir()
@@ -297,7 +297,7 @@ def run_case(name, dll, task_name, task, output, origin, model, response_mode="j
                "--auto-confirm", "on", "--response-mode", response_mode,
                "--instruction-role", "developer", "--tool-result-role", "user",
                "--reasoning-mode", "reasoning_effort", "--thinking", "off", "--jsonl"]
-    env = dict(os.environ, RNA_STATE_ROOT=str(state), RNA_MODEL=model,
+    env = dict(os.environ if environment is None else environment, RNA_STATE_ROOT=str(state), RNA_MODEL=model,
                RNA_BASE_URL="http://127.0.0.1:%d/v1" % proxy.server_port)
     started = time.monotonic()
     try:
@@ -425,6 +425,7 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--digest", required=True)
     parser.add_argument("--origin", default="http://127.0.0.1:11434")
+    parser.add_argument("--response-mode", choices=("json_schema", "json_object"), default="json_schema")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--tasks", default="ready,uppercase,two_files")
     parser.add_argument("--repeats", type=int, default=1)
@@ -439,6 +440,8 @@ def main():
     if not tasks or any(task not in TASKS for task in tasks):
         parser.error("--tasks must select from " + ", ".join(TASKS))
     selected_variants = args.variants.split(",")
+    if args.response_mode == "json_object" and any(name not in ("v7", "v8") for name in selected_variants):
+        parser.error("Schema ablations require --response-mode json_schema")
     if not selected_variants or len(selected_variants) != len(set(selected_variants)) or \
             any(variant not in ("v7", "v8", "v8_direct", "v8_message_first", "v8_no_reason") for variant in selected_variants):
         parser.error("--variants must select v7, v8, v8_direct, v8_message_first and/or v8_no_reason without duplicates")
@@ -455,7 +458,7 @@ def main():
                 "platform": platform.platform(), "python": sys.version.split()[0],
                 "v7_revision": args.v7_revision, "v8_revision": args.v8_revision,
                 "binary_hashes": {"v7": binary_hashes(args.v7), "v8": binary_hashes(args.v8)},
-                "settings": {"response_mode": "json_schema", "instruction_role": "developer",
+                "settings": {"response_mode": args.response_mode, "instruction_role": "developer",
                              "tool_result_role": "user", "reasoning_mode": "reasoning_effort",
                              "thinking": "off", "context_tokens": 32768},
                 "tasks": {task: TASKS[task] for task in tasks}, "runs": []}
@@ -470,7 +473,7 @@ def main():
                 path.mkdir()
                 print("START", task_name, name, repeat + 1, flush=True)
                 summary = run_case(name, dll, task_name, TASKS[task_name], path,
-                                   args.origin.rstrip("/"), args.model)
+                                   args.origin.rstrip("/"), args.model, args.response_mode)
                 manifest["runs"].append(summary)
                 (args.output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
                 print("DONE", task_name, name, summary["terminal_event"], summary["task_accepted"],
