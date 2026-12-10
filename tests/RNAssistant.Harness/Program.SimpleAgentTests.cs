@@ -2693,14 +2693,13 @@ namespace RNAssistant.Harness
                 };
                 var requestSettings = new AppSettings { AutoConfirmToolActions = true, ContextWindowOverrideTokens = 32768 };
                 if (strict)
-                {
                     requestSettings.AgentResponseMode = AgentResponseModes.JsonSchema;
+                if (strict || tightBudget)
                     requestSettings.MaxTokens = 4096;
-                }
                 // Keep the initial reads and the refusal deliverable in both modes.
                 // Only adding the complete skill should exceed the 32K budget.
                 var userRequest = "Исправь незакрытый If в UniLoader." +
-                    (tightBudget ? "\nRequired fixture context: " + new string('x', 15000) : "");
+                    (tightBudget ? "\nRequired fixture context: " + new string('x', 21000) : "");
                 var result = CreateConversationRunService(adapter, executor, complete).ExecuteAsync(
                     ChatModes.Agent, userRequest, session, NewContext(adapter),
                     requestSettings,

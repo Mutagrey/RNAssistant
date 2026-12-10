@@ -514,7 +514,7 @@ namespace RNAssistant.Harness
                 "HTML authoring rejects unsupported or duplicate vendor runtimes");
             AssertContains(htmlAuthoring, "do not also call `excel.chat.chart.create` for the same data",
                 "HTML authoring keeps ECharts workspace and chat-chart artifacts from duplicating one visual");
-            AssertContains(htmlAuthoring, "with root `path`/`content`",
+            AssertContains(htmlAuthoring, "with root `target`/`content`",
                 "HTML writes put semantic properties directly at the schema root");
             foreach (var file in new[] { "`index.html`", "`styles.css`", "`app.js`" })
                 AssertContains(htmlAuthoring, file, "substantial HTML workspaces split responsibilities");
@@ -583,7 +583,8 @@ namespace RNAssistant.Harness
             foreach (var skill in skills)
                 AssertTrue(skill.BodyMarkdown.IndexOf("TOOL_RESULT ok=true", StringComparison.OrdinalIgnoreCase) < 0,
                     skill.Id + " does not teach the removed result success flag");
-            AssertContains(authoring, "TOOL_RESULT status=ok", "prompt authoring preserves the active terminal success state");
+            AssertContains(authoring, "`tool_results` with `status=ok` does not by itself prove an applied effect",
+                "prompt authoring preserves the typed result and effect contract");
             AssertContains(taskTracking, "Statuses assess evidence; closing does not prove effects",
                 "task tracking assesses evidence without duplicating the shared result contract");
             var defaults = new AppSettings();
@@ -598,21 +599,21 @@ namespace RNAssistant.Harness
                     "all modes address resources without inventing runtime identity");
                 AssertTrue(prompt.IndexOf("ok=true", StringComparison.OrdinalIgnoreCase) < 0, "defaults do not teach the legacy success flag");
             }
-            AssertContains(defaults.SystemPrompt, "1. **Understand.** Translate the request into explicit deliverables",
+            AssertContains(defaults.SystemPrompt, "Identify the result, constraints and completion check",
                 "Agent begins by establishing deliverables and evidence");
-            AssertContains(defaults.SystemPrompt, "Inspect source structure and key examples",
-                "Agent inspects requested sources before construction");
-            AssertContains(defaults.SystemPrompt, "only after the primary solution is implemented and verified",
+            AssertContains(defaults.SystemPrompt, "Reuse current source; inspect missing dependencies",
+                "Agent checks missing dependencies before construction");
+            AssertContains(defaults.SystemPrompt, "only when requested and after the primary solution works",
                 "Agent follows source, deliverable, verification and reuse dependency order");
-            AssertContains(defaults.SystemPrompt, "Choose checks proportionate to the changed behavior",
+            AssertContains(defaults.SystemPrompt, "Verify proportionately; reuse complete current read-back",
                 "Agent selects useful verification from context");
-            AssertContains(defaults.SystemPrompt, "an open list does not block a terminal response",
+            AssertContains(defaults.SystemPrompt, "Task List status is an assessment, not effect proof or a finish gate",
                 "saved planning state is advisory");
-            AssertContains(defaults.SystemPrompt, "a plan status does not require a new read or mutation",
+            AssertContains(taskTracking, "Saving a plan requires no source read or edit",
                 "Agent does not perform bookkeeping to bypass a gate");
             AssertContains(defaults.SystemPrompt, "Keep each failed intended change pending",
                 "tool and protocol errors cannot be reported as completed work");
-            AssertContains(defaults.SystemPrompt, "simplified placeholder",
+            AssertContains(defaults.SystemPrompt, "without dropping requirements or replacing working behavior with a placeholder",
                 "Agent does not degrade an artifact to bypass validation");
             AssertContains(taskTracking, "keep a concise Task List after bounded discovery",
                 "tracking preserves multiple deliverables after initial discovery");
@@ -622,13 +623,13 @@ namespace RNAssistant.Harness
                 "tool policy permits reasoned replanning");
             AssertContains(defaults.ContextCompactionPrompt, "Callable schemas and selected skill bodies are supplied separately",
                 "compaction does not copy instructions or teach a redundant reload");
-            AssertContains(defaults.SystemPrompt, "Choose execute with nonempty tool_calls when an authorized tool step remains",
+            AssertContains(defaults.SystemPrompt, "Do not stop at setup or an offer to continue",
                 "unfinished work continues instead of forcing a terminal decision");
             AssertContains(defaults.AgentToolsPrompt, "exact operations, root arguments and result semantics",
                 "tool arguments are supplied at the schema root");
             AssertContains(defaults.AgentToolsPrompt, "Skills own domain workflow",
                 "tool policy defines authority between skill guidance and schemas");
-            AssertContains(defaults.AgentSkillsPrompt, "Select a missing skill by exact id",
+            AssertContains(defaults.AgentSkillsPrompt, "Select missing skills by exact id with core.skills.load",
                 "Agent selects and loads applicable skills before domain mutation");
         }
 

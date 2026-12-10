@@ -258,10 +258,13 @@ namespace RNAssistant.Harness
             });
         }
 
-        private static void AgentContinuityTwoFileLoop()
+        private static void AgentContinuityTwoFileLoop(string responseMode)
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
                 var session = NewSession(adapter);
+                var skill = BuiltInSkillProvider.GetSkills(adapter).Single(item => item.Id == "skills.html.workspace.authoring");
+                var profile = new AppSettings { AgentResponseMode = responseMode, ContextWindowOverrideTokens = 32768,
+                    MaxTokens = 4096, AutoCompressContext = false };
                 foreach (var file in new[] { new[] { "index.html", "html", "<!doctype html><html><head><title>Test</title></head><body><main>Chart</main></body></html>" },
                     new[] { "styles.css", "css", "body{color:red}" }, new[] { "app.js", "script", "const zoom = false;" } })
                     executor.MutateLocalResources(session, HtmlWorkspaceToolCatalog.WriteFileToolId, null,
@@ -279,12 +282,30 @@ namespace RNAssistant.Harness
                     LoadToolSchemaResponse(TaskListToolCatalog.SetToolId),
                     call(TaskListToolCatalog.SetToolId, new JObject { ["action"] = "save", ["goal"] = "Restore chart appearance",
                         ["steps"] = new JArray(new[] { cssTarget, jsTarget }.Select(target => new JObject { ["text"] = target })) }),
-                    LoadToolSchemaResponse(ResourceMutationToolCatalog.Write),
+                    LoadSkillResponse(skill.Id),
                     call(ResourceMutationToolCatalog.Write, new JObject { ["target"] = cssTarget, ["content"] = "body{color:blue}" }),
                     close });
                 var requests = new List<IReadOnlyList<ChatMessage>>();
                 var service = CreateConversationRunService(adapter, executor, (settings, messages, options, stream, token) => {
                     requests.Add(messages.ToList());
+                    AssertEqual(responseMode, options.ResponseFormat, "the requested transport stays active");
+                    AssertTrue(ModelContextBudget.EstimateRequestTokens(requests.Last(), options, settings) <=
+                        ModelContextBudget.InputBudgetTokens(settings), "each complete HTML request fits the 32K profile");
+                    if (requests.Count == 6)
+                    {
+                        var context = FlattenSimple(messages);
+                        AssertContains(context, "body{color:red}", "the CSS source survives skill selection");
+                        AssertContains(context, "const zoom = false;", "the JS source survives skill selection");
+                    }
+                    if (requests.Count >= 6)
+                    {
+                        var selected = "SELECTED_SKILL " + skill.Id + "\n" + skill.BodyMarkdown;
+                        AssertTrue(requests.Last().Any(item => item.Content == selected), "the full HTML skill reaches the model");
+                        var callable = session.LastContextReceipt.Arsenal.Tools.Select(item => item.Id).ToArray();
+                        AssertTrue(skill.Package.RequiredTools.All(tool => callable.Contains(tool.Id)), "all HTML tools remain callable");
+                        AssertTrue(AgentCommunicationToolCatalog.GetTools().All(tool => callable.Contains(tool.Id)),
+                            "the full collaboration surface remains callable");
+                    }
                     return Task.FromResult(new LlmCompletionResult { Content = responses.Count > 0
                         ? responses.Dequeue()
                         : ScriptedVerifiedFinish(session, "Report the completed CSS change and JS review.",
@@ -292,7 +313,7 @@ namespace RNAssistant.Harness
                             ResourceToolCatalog.ReadToolId, ResourceToolCatalog.ReadToolId,
                             ResourceMutationToolCatalog.Write) });
                 });
-                var completed = service.ExecuteWithApprovalsAsync(ChatModes.Agent, "Проверь CSS и JS и исправь оформление графика.", session, NewContext(adapter), new AppSettings(),
+                var completed = service.ExecuteWithApprovalsAsync(ChatModes.Agent, "Проверь CSS и JS и исправь оформление графика.", session, NewContext(adapter), profile,
                     OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(),
                     (Action<string, string, ChatActivity>)null, null).GetAwaiter().GetResult();
                 if (completed.ResponseStatus != AgentResponseStatuses.Completed)

@@ -259,6 +259,11 @@ tools and reserves 4096 output tokens. Larger inputs and custom instructions sti
 need to fit the complete request. Previously persisted oversized selections require
 explicit removal, reset or profile correction.
 
+The [HTML regression at 32K](audits/skills-tools-model-comparison.md#html-at-32k)
+loads the full `skills.html.workspace.authoring` package after reading CSS and JS
+and saving a two-step plan. Both response formats keep the sources, required tools
+and collaboration tools available with 4096 tokens reserved for output.
+
 The Library reader validates the published supporting-file basename for all three
 allowed directories (`references`, `scripts`, `assets`); it does not strip a fixed
 `references/` prefix from every path.

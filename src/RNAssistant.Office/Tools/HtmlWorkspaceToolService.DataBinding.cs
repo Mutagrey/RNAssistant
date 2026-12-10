@@ -14,13 +14,9 @@ namespace RNAssistant.Office.Tools
     {
         internal string BuildBindDescription()
         {
-            return "Workspace: Bind a source target returned by core.find or a binding's sourceTarget. " +
-                "The workspace stores only a canonical resource reference, view and head/exact policy. " +
-                "HTML workspace and HTML data targets describe the workspace/binding, not its source values; never bind them. html.data.write already creates a text binding. " +
-                "For Excel chart/report data, bind an Excel range, table, or name target with table; an Excel search scope is discovery output, not a tabular data source. " +
-                "For an uploaded spreadsheet file, bind its original file target with raw and parse bounded bytes locally with the HTML skill's XLSX vendor; this does not replace live Excel range authority. " +
-                "Page code opens RN.resources.open(name) and consumes bounded read/stream batches. " +
-                "Choose view explicitly. policy=head (default) resolves current state on open; exact retains an immutable revision.";
+            return "Bind a discovered source or sourceTarget, never workspace, search or binding metadata. " +
+                "Choose view explicitly. Use table for live Excel ranges/tables/names, raw for uploaded spreadsheets. " +
+                "Open with RN.resources.open(name). html.data.write already binds text.";
         }
 
         internal static string BindSchema()

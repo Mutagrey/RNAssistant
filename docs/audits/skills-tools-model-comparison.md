@@ -267,3 +267,29 @@ A separate local Ollama request used `rna-gemma4-12b-32k:latest`, the projected
 contract, Excel context, full skill and a synthetic read request. The model
 returned a strict `core.read` decision with the exact module target and
 `representation=source`. Windows Office execution remains open.
+
+## HTML at 32K
+
+On 2026-12-10 the scripted Excel case read CSS and JS, saved two tasks and
+requested the full HTML skill. Both runs reserved 4096 output tokens in a
+32,768-token window with automatic compression off. The compiler estimates
+below include the message budget adjustment for the response format.
+
+| Format | Required / budget at selection before | Required / budget after | Smallest remaining margin through finish |
+| --- | ---: | ---: | ---: |
+| `json_object` | 26,069 / 20,646 | 18,987 / 20,646 | 1,124 |
+| `json_schema` | 26,069 / 20,969 | 18,987 / 19,901 | 379 |
+
+The shorter skill and tool guidance saved 7,082 estimated message tokens at
+selection. The 30 callable schemas matched the baseline after excluding
+description strings. Both formats delivered the full skill through finish,
+published one CSS edit and retained the reviewed JS. The VBA refusal cases
+now add 21,000 required characters with the same output reserve. Both refuse
+selection explicitly and allow continuation after reopening.
+
+Local Ollama ran the sixth strict request on `rna-gemma4-12b-32k:latest`
+and reported 9,777 prompt tokens. The model chose `core.patch` with the exact
+CSS target and original text. Replaying this decision in a fresh fixture
+required substituting its timestamped target. Harness verified the resulting
+CSS and unchanged JS. The remaining decisions were scripted. The smallest
+compiler margin on this path was 197 tokens. Browser rendering remains open.

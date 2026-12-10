@@ -1,3 +1,4 @@
+using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
 using System;
 using System.Collections.Generic;
@@ -654,7 +655,8 @@ namespace RNAssistant.Harness
                 Test("agent continuity: archived read presentation", AgentContinuityReadPresentation),
                 Test("agent continuity: revised plan survives compaction", AgentContinuityTaskContext),
                 Test("agent continuity: open and blocked finals retain unfinished work", AgentContinuityBlockedFinal),
-                Test("agent continuity: no redundant edit required by plan", AgentContinuityTwoFileLoop),
+                Test("agent continuity: no redundant edit required by plan", () => AgentContinuityTwoFileLoop(AgentResponseModes.JsonObject)),
+                Test("agent continuity: strict HTML skill and CSS edit at 32K", () => AgentContinuityTwoFileLoop(AgentResponseModes.JsonSchema)),
                 Test("agent continuity: oversized source and line recovery", AgentContinuitySourceRecovery),
                 Test("context: compaction preserves claim kinds and roles", CompactionPreservesClaimKindsAndRoles),
                 Test("shared context: publication and authority-filtered reads", SharedContextPublicationAndReads),

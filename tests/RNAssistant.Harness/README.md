@@ -3283,9 +3283,12 @@ that a changed message cannot inherit a `Full` compiler label.
 `agent continuity:` checks retained read counts above the 8192/32768-character UI
 thresholds after save/reload, exact CAS preview and missing bodies; revised plan
 state and explanations after persistence/compaction; native open/blocked finals
-across two runs; CSS-only repair through the discovered target and `core.write`
-with a reasoned no-op for JS, verified against the published workspace;
-oversized-source recovery through exact mixed-newline excerpts. Use
+across two runs, and oversized-source recovery through exact mixed-newline excerpts.
+The two-file loop checks both response formats at 32K with 4096 output tokens.
+After CSS and JS reads and a saved plan, each remaining request must fit with the
+full HTML skill and its tools. The first such request must retain both sources.
+The published workspace must show the CSS edit and the reviewed, unchanged JS.
+The separate VBA admission cases cover explicit refusal on overflow. Use
 `task lists:`, `context continuity:`, `resources:`, current-source carry-forward,
 prompt/schema and R61 inventory checks for the affected contracts. UI checks are
 `completion-guard.test.js`, `task-list-continuity.test.js` and `plan-document.test.js`.

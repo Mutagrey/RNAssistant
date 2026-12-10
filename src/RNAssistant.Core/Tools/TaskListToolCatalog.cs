@@ -41,7 +41,7 @@ namespace RNAssistant.Core.Tools
         private static JObject NoteSchema()
         {
             return new JObject { ["type"] = "string", ["maxLength"] = TaskListService.MaxStepCharacters,
-                ["description"] = "Current finding/decision, evidence, uncertainty and remaining dependency; an assessment, not proof of effects. Replace superseded notes; keep unresolved contradictions. Omit to preserve an unchanged stage note; empty clears it." };
+                ["description"] = "Finding, evidence, uncertainty and dependencies. Keep unresolved conflicts. Omit to retain, empty clears." };
         }
 
         public static string Schema()
@@ -55,7 +55,7 @@ namespace RNAssistant.Core.Tools
             var steps = new JObject
             {
                 ["type"] = "array",
-                ["description"] = "Complete revised plan; stages may be added, rewritten, removed or reordered. Runtime preserves identity and omitted progress only for unchanged unambiguous stage text.",
+                ["description"] = "Full revised plan. Only unique unchanged steps retain omitted progress.",
                 ["minItems"] = 1,
                 ["maxItems"] = TaskListService.MaxSteps,
                 ["items"] = new JObject
@@ -74,12 +74,12 @@ namespace RNAssistant.Core.Tools
             var properties = new JObject
             {
                 ["action"] = action,
-                ["goal"] = new JObject { ["type"] = "string", ["description"] = "Concise goal. Required for save; optional on update_statuses as a check that this is still the intended list.", ["minLength"] = 1, ["maxLength"] = TaskListService.MaxGoalCharacters },
+                ["goal"] = new JObject { ["type"] = "string", ["description"] = "Goal. On update, checks the active list.", ["minLength"] = 1, ["maxLength"] = TaskListService.MaxGoalCharacters },
                 ["steps"] = steps,
                 ["updates"] = new JObject
                 {
                     ["type"] = "array",
-                    ["description"] = "Status or note updates on the active list. Pass the current status when updating only its note. Index is the current 1-based step position, not a stable id. Unmentioned steps keep their statuses and notes.",
+                    ["description"] = "Current 1-based positions. Repeat status for note-only changes. Other steps stay unchanged.",
                     ["minItems"] = 1,
                     ["maxItems"] = TaskListService.MaxSteps,
                     ["items"] = new JObject
@@ -95,7 +95,7 @@ namespace RNAssistant.Core.Tools
                         ["additionalProperties"] = false
                     }
                 },
-                ["outcome"] = new JObject { ["type"] = "string", ["enum"] = new JArray("completed", "cancelled", "superseded", "blocked"), ["description"] = "Your assessment of the task outcome. blocked retains the plan for resumption; other outcomes archive it. Unmentioned step statuses stay unchanged; no source change is required." },
+                ["outcome"] = new JObject { ["type"] = "string", ["enum"] = new JArray("completed", "cancelled", "superseded", "blocked"), ["description"] = "Your assessment. blocked retains the plan, other outcomes archive it. No edit required." },
                 ["reason"] = new JObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 500, ["description"] = "Explain a plan revision or outcome; required only for outcome=blocked." }
             };
             var saveProperties = new JObject
@@ -107,14 +107,14 @@ namespace RNAssistant.Core.Tools
             };
             var closeProperties = new JObject
             {
-                ["action"] = new JObject { ["type"] = "string", ["const"] = "close", ["description"] = "Record your outcome or retain the plan as blocked, optionally updating steps in the same call." },
+                ["action"] = new JObject { ["type"] = "string", ["const"] = "close", ["description"] = "Record outcome and optional updates." },
                 ["outcome"] = properties["outcome"].DeepClone(),
                 ["updates"] = properties["updates"].DeepClone(),
                 ["reason"] = properties["reason"].DeepClone()
             };
             var statusProperties = new JObject
             {
-                ["action"] = new JObject { ["type"] = "string", ["const"] = "update_statuses", ["description"] = "Update existing step statuses and optional durable notes on the active list." },
+                ["action"] = new JObject { ["type"] = "string", ["const"] = "update_statuses", ["description"] = "Update progress or notes." },
                 ["goal"] = properties["goal"].DeepClone(),
                 ["updates"] = properties["updates"].DeepClone()
             };

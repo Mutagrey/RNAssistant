@@ -313,9 +313,8 @@ namespace RNAssistant.Harness
                 AssertTrue(range.Success, "explicit sheet ranges remain readable independently of catalog size");
                 AssertContains(ResourceReadToolHandler.Descriptor.Description,
                     "For known Excel cells", "tool guidance names the direct range route");
-                AssertContains((string)JObject.Parse(ResourceReadToolHandler.Descriptor.ParametersJson)
-                        ["properties"]["target"]["description"],
-                    "discovery is optional", "target schema permits a known A1 range");
+                AssertContains(ResourceReadToolHandler.Descriptor.Description,
+                    "target=Excel range: Sheet!A1:B10", "direct range guidance includes the semantic target syntax");
                 var first = gateway.List(session, "excel", ExcelResourceProvider.NameKind, null, 50);
                 var page = first; var total = page.Items.Count;
                 while (page.NextCursor != null)
