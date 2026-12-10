@@ -33,6 +33,7 @@ namespace RNAssistant.Core.ModelProtocol
             var settings = request.Settings ?? new AppSettings();
             var accepted = (request.AcceptedMessages ?? new ChatMessage[0]).ToArray();
             var options = request.Options ?? new LlmRequestOptions { ResponseFormat = LlmResponseFormats.JsonObject };
+            options.InspectNativeToolCalls = options.ResponseFormat == LlmResponseFormats.JsonObject;
             object contextUsage = null;
             ConversationAttemptSnapshot unadmitted = null;
             async Task RetainCurrent(ModelProtocolDisposition protocol, ModelRuntimeDisposition runtime, string reason)
@@ -55,6 +56,7 @@ namespace RNAssistant.Core.ModelProtocol
                 string lastRejectedFormat = null;
                 var lastNativeToolCallsObserved = false;
                 string previousRejectedContent = null;
+                IReadOnlyList<LlmToolCall> previousNativeCalls = null;
                 var hasPreviousRejectedContent = false;
                 var lastErrorKind = ConversationResponseError.None;
                 for (var attempt = 1; attempt <= budget.ProtocolAttemptLimit; attempt++)
@@ -120,7 +122,7 @@ namespace RNAssistant.Core.ModelProtocol
                         return ModelProtocolResult.Refused(completion, contextUsage);
                     }
                     // Only the latest content is diagnostic input for a possible retry.
-                    // Provider reasoning and native call objects never become history or proposals.
+                    // Keep raw provider content separate from the canonical decision.
                     lastRejectedContent = completion.Content;
                     lastRejectedFormat = options.ResponseFormat;
                     lastNativeToolCallsObserved = completion.NativeToolCallsObserved;
@@ -128,6 +130,7 @@ namespace RNAssistant.Core.ModelProtocol
                     if (lastTruncated)
                     {
                         previousRejectedContent = null;
+                        previousNativeCalls = null;
                         hasPreviousRejectedContent = false;
                         truncatedResponses++;
                         lastErrorKind = ConversationResponseError.InvalidJson;
@@ -153,23 +156,24 @@ namespace RNAssistant.Core.ModelProtocol
                         return ModelProtocolResult.Failed(new ModelProtocolFailure(ModelProtocolFailureKind.Provider,
                             "Провайдер остановил ответ фильтром содержимого."), contextUsage);
                     }
-                    var parsed = ModelProtocolWire.Parse(completion.Content, request.CallableTools, request.RunnableCatalog, request.CallContext,
-                        string.Equals(options.ResponseFormat, LlmResponseFormats.JsonSchema, StringComparison.Ordinal));
+                    var parsed = ModelProtocolWire.ParseCompletion(completion, request, options.ResponseFormat);
                     if (parsed.Success)
                     {
-                        TraceAccepted(options, false, progress);
+                        TraceAccepted(options, false, progress, completion.NativeToolCalls?.Count > 0);
                         var result = ModelProtocolResult.Accepted(parsed.Response, completion, contextUsage, sourceModelAttemptId,
                             request.ProjectReferences == null ? new string[0] : ModelReferenceProjection.Delivered(wireMessages));
                         unadmitted = null;
                         return result;
                     }
                     lastError = parsed.Error;
-                    var identicalRejection = hasPreviousRejectedContent && lastErrorKind == parsed.ErrorKind && previousRejectedContent == completion.Content;
+                    var identicalRejection = hasPreviousRejectedContent && lastErrorKind == parsed.ErrorKind &&
+                        previousRejectedContent == completion.Content && SameNativeCalls(previousNativeCalls, completion.NativeToolCalls);
                     previousRejectedContent = completion.Content;
+                    previousNativeCalls = completion.NativeToolCalls;
                     hasPreviousRejectedContent = true;
                     lastErrorKind = parsed.ErrorKind;
-                    if (parsed.ErrorKind == ConversationResponseError.EmptyExecuteCalls && completion.NativeToolCallsObserved)
-                        lastError += " Provider-native tool_calls were observed separately; return them as name/arguments entries inside the decision JSON, without provider IDs or function wrappers.";
+                    if (completion.NativeToolCallsObserved)
+                        lastError += " Provider-native tool_calls were observed separately. Return the corrected calls inside the decision JSON.";
                     // Preserve the existing zero-based diagnostic index; the limit and
                     // repair instruction count total protocol responses, starting at one.
                     await RetainCurrent(ModelProtocolDisposition.Rejected, ModelRuntimeDisposition.Rejected, parsed.ErrorCode + ": " + lastError).ConfigureAwait(false);
@@ -216,6 +220,15 @@ namespace RNAssistant.Core.ModelProtocol
                 options.TraceMessageContentChanged = null;
                 options.TraceRequestCause = null;
             }
+        }
+
+        private static bool SameNativeCalls(IReadOnlyList<LlmToolCall> previous, IReadOnlyList<LlmToolCall> current)
+        {
+            // Identical empty content can accompany different proposals. Provider
+            // IDs can change on every retry and are irrelevant to the decision.
+            if (previous == null || current == null) return previous == current;
+            return previous.Select(call => (call.Type, call.Name, call.ArgumentsJson))
+                .SequenceEqual(current.Select(call => (call.Type, call.Name, call.ArgumentsJson)));
         }
 
         private static bool[] ChangedWireMessages(IReadOnlyList<ChatMessage> accepted,
@@ -352,11 +365,13 @@ namespace RNAssistant.Core.ModelProtocol
             }, progress);
         }
 
-        private static void TraceAccepted(LlmRequestOptions options, bool providerRefusal, ModelProtocolProgress progress)
+        private static void TraceAccepted(LlmRequestOptions options, bool providerRefusal, ModelProtocolProgress progress,
+            bool normalizedNativeCalls = false)
         {
             WriteOptionalTrace(options, new LlmTraceRecord
             {
                 Type = "accepted", RequestId = options.TraceRequestId, Purpose = options.TracePurpose,
+                NormalizedNativeCalls = normalizedNativeCalls,
                 Model = options.TraceSession == null ? null : options.TraceSession.Model,
                 ResponseFormat = options.ResponseFormat, ResponseStatus = providerRefusal ? AgentResponseStatuses.Refused : null,
                 // Parser diagnostics precede durable runtime acceptance and ID allocation.

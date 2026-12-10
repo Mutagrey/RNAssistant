@@ -9,6 +9,27 @@ namespace RNAssistant.Core.ModelProtocol
 {
     internal static class ConversationResponseJson
     {
+        internal static JObject ReadObject(string raw)
+        {
+            ProtocolJsonSyntax.Validate(raw);
+            using (var reader = new JsonTextReader(new StringReader(raw))
+            {
+                DateParseHandling = DateParseHandling.None,
+                MaxDepth = 64
+            })
+            {
+                var value = JObject.Load(reader, new JsonLoadSettings
+                {
+                    DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
+                });
+                if (reader.Read()) throw new JsonReaderException("More than one JSON value.");
+                if (value.Descendants().OfType<JValue>().Any(item => item.Type == JTokenType.Float &&
+                    item.Value is double && (double.IsNaN((double)item.Value) || double.IsInfinity((double)item.Value))))
+                    throw new JsonReaderException("Non-finite numbers are not supported.");
+                return value;
+            }
+        }
+
         internal static ConversationResponseParseResult Read(string content, bool schemaTransport = false, bool reflectionEnabled = true)
         {
             var raw = (content ?? string.Empty).Trim(' ', '\t', '\r', '\n');
@@ -18,22 +39,7 @@ namespace RNAssistant.Core.ModelProtocol
             JObject root;
             try
             {
-                ProtocolJsonSyntax.Validate(raw);
-                using (var reader = new JsonTextReader(new StringReader(raw))
-                {
-                    DateParseHandling = DateParseHandling.None,
-                    MaxDepth = 64
-                })
-                {
-                    root = JObject.Load(reader, new JsonLoadSettings
-                    {
-                        DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
-                    });
-                    if (reader.Read()) throw new JsonReaderException("More than one JSON value.");
-                }
-                if (root.Descendants().OfType<JValue>().Any(value => value.Type == JTokenType.Float &&
-                    value.Value is double && (double.IsNaN((double)value.Value) || double.IsInfinity((double)value.Value))))
-                    throw new JsonReaderException("Non-finite numbers are not supported.");
+                root = ReadObject(raw);
             }
             catch (JsonException ex)
             {

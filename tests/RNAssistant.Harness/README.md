@@ -63,9 +63,14 @@ python3 tests/cli/system_pilot.py "$run_dir/pilot" --replay "$recorded_run"
 ```
 
 Переменной `recorded_run` задайте имя из `--report`. Отчёт и воспроизведение
-работают локально. Воспроизведение подаёт ответы по порядку на свежие фикстуры
+работают локально. В отчёте `repair_codes` группирует запросы на исправление,
+`native_repairs` считает среди них случаи отдельных вызовов провайдера.
+`proposed_tools` и `repeated_proposals` учитывают предложения в JSON-тексте ответа.
+Воспроизведение подаёт ответы по порядку на свежие фикстуры
 последовательного сценария. Сравнивайте новые запросы с исходными. При изменении
-контекста фиксированные ответы могут потерять смысл. Код выхода 0 требует
+контекста фиксированные ответы могут потерять смысл. Если изменилось само
+наличие `format_repair`, стенд сохраняет запрос в `divergence.json` и прерывает
+воспроизведение до выдачи устаревшего ответа. Код выхода 0 требует
 приёмки и полного потребления записи. Взаимодействие агентов проверяет
 `team_workflow_smoke.py`. `demo` открывает production UI через MockDemo, ждёт
 ответ и подсказку следующего сообщения, затем проверяет ответ после reload.
@@ -1790,9 +1795,13 @@ edits during pending saves, tab navigation and visible save failures. Optional
 `AGENT_SETTINGS_SCREENSHOTS` writes previews. These do not qualify Windows delivery.
 `new execute requires content calls` checks missing calls, JSON-encoded calls or
 arguments and copied native wrappers through JSON/SSE in both response modes,
-with/without provider-native calls (32 cases). Repair accepts only corrected new
-content JSON; raw rejection payloads and accepted history are preserved.
-Both are synthetic; provider-native generation is a separate diagnostics capability.
+with/without provider-native calls (32 cases). Object mode accepts an unambiguous
+split execute on its original attempt. Conflicts still require correction.
+`history protocol: native calls pass ordinary admission` covers indexed fragments,
+schema and batch rejection, incomplete replies and retry identity.
+`native tools: provider write survives confirmation and reload` exercises the
+Office route with FakeOffice, manual approval, read-back and journal rebuild.
+Explicit native generation remains a separate diagnostics capability.
 
 `model diagnostics UI:` covers the typed catalog/run bridge, shared automatic controls
 and SSE parity, exact request forwarding, settings isolation, endpoint drift rejection,

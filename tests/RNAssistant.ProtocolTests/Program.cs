@@ -170,7 +170,20 @@ internal static class Program
         Case("call array arguments", Change(execute, "tool_calls", new JArray(Change(Call("probe.read"), "arguments", new JArray()))), "invalid_tool_call");
         Case("unknown tool", Change(execute, "tool_calls", new JArray(Call("probe.unknown"))), "unknown_tool");
         Case("schema not loaded", Change(execute, "tool_calls", new JArray(Call("probe.unloaded"))), "schema_not_loaded");
-        foreach (var args in new[] { new JObject(), new JObject { ["kind"] = "wrong" }, new JObject { ["kind"] = "sheets", ["extra"] = 1 }, new JObject { ["arguments"] = new JObject { ["kind"] = "sheets" } } })
+        var wrappedArguments = new JObject { ["arguments"] = new JObject { ["kind"] = "sheets" } };
+        var unwrapped = Case("single redundant argument envelope", Change(execute, "tool_calls",
+            new JArray(Change(Call("probe.read"), "arguments", wrappedArguments))), schemaValid: false);
+        Check(JToken.DeepEquals(unwrapped.ToolCalls.Single().Arguments, wrappedArguments["arguments"]), "only schema arguments survive");
+        var declared = JObject.Parse(@"{'type':'object','additionalProperties':false,'required':['arguments'],
+            'properties':{'arguments':{'type':'object'}}}");
+        Check(ReferenceEquals(wrappedArguments, ToolSchemaSupport.UnwrapModelArguments(wrappedArguments, declared)),
+            "a declared arguments field belongs to the tool");
+        var branch = JObject.Parse(Tools.First(tool => tool.Id == "probe.read").ArgumentSchemaJson);
+        var alternatives = new JObject { ["anyOf"] = new JArray(branch, branch.DeepClone()) };
+        Check(ReferenceEquals(wrappedArguments, ToolSchemaSupport.UnwrapModelArguments(wrappedArguments, alternatives)),
+            "ambiguous branches never authorize unwrapping");
+        foreach (var args in new[] { new JObject(), new JObject { ["kind"] = "wrong" }, new JObject { ["kind"] = "sheets", ["extra"] = 1 },
+            new JObject { ["arguments"] = wrappedArguments }, Change(wrappedArguments, "extra", 1) })
             Case("bad dynamic args " + args, Change(execute, "tool_calls", new JArray(Change(Call("probe.read"), "arguments", args))), "invalid_arguments");
         var optional = Change(Call("probe.optional"), "arguments", new JObject { ["kind"] = "sheets", ["limit"] = JValue.CreateNull() });
         var response = Case("nullable optional transport", Change(execute, "tool_calls", new JArray(optional)));

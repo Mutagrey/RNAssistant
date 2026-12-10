@@ -128,13 +128,17 @@ def measure(slot):
     calls = [call for call in decision.get("tool_calls") or [] if isinstance(call, dict)]
     request = json.loads((slot / "request.json").read_text())
     messages = request.get("messages") or [{}]
-    trigger = message_body(messages[-1]).get("type")
+    last = message_body(messages[-1])
+    trigger = last.get("type")
     first = str(messages[0].get("content", ""))
     if first.startswith("# Chat title"):
         trigger = "title"
     elif first.startswith("Suggest one useful next message"):
         trigger = "followup"
+    repair = last if trigger == "format_repair" else {}
     return dict(transport, slot=slot.name, trigger=trigger, action=decision.get("action"), usage=usage,
+                repair_code=repair.get("code"),
+                native_repair=bool((repair.get("rejected_response") or {}).get("native_tool_calls_observed")),
                 stream=request.get("stream", False), tools=[call.get("name") for call in calls],
                 signatures=[sha256(json.dumps(call, sort_keys=True).encode()) for call in calls])
 
@@ -149,6 +153,8 @@ def report(root):
         triggers = Counter(step["trigger"] for step in steps)
         rows.append(dict(run=path.parent.name, accepted=result["accepted"], exhausted=result["budget_exhausted"],
                          requests=len(steps), repairs=triggers["format_repair"],
+                         repair_codes=Counter(step["repair_code"] for step in steps if step["repair_code"]),
+                         native_repairs=sum(step["native_repair"] for step in steps),
                          auxiliary=triggers["title"] + triggers["followup"],
                          proposed_tools=sum(len(step["tools"]) for step in steps),
                          repeated_proposals=result["repeated_calls"], prompt_tokens=result["prompt_tokens"],
@@ -166,7 +172,7 @@ class Playback(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         with self.server.lock:
             index = len(self.server.slots)
-            if self.path != "/v1/chat/completions" or index >= len(self.server.recorded):
+            if self.server.diverged or self.path != "/v1/chat/completions" or index >= len(self.server.recorded):
                 self.server.diverged = True
                 self.send_error(409, "Unexpected replay request")
                 return
@@ -179,6 +185,16 @@ class Playback(BaseHTTPRequestHandler):
                     (actual.get("response_format") or {}).get("type")):
                 self.server.diverged = True
                 self.send_error(409, "Replay transport changed")
+                return
+            # A recorded correction may repeat an operation already admitted by
+            # the current runtime. Stop before supplying an obsolete decision.
+            previous = message_body(expected["messages"][-1]).get("type")
+            current = message_body(actual["messages"][-1]).get("type")
+            if previous != current and "format_repair" in (previous, current):
+                self.server.diverged = True
+                save(self.server.run / "divergence.json", dict(slot=source.name, expected=previous,
+                                                              actual=current, request=actual))
+                self.send_error(409, "Replay format repair changed")
                 return
             slot = self.server.run / source.name
             slot.mkdir()

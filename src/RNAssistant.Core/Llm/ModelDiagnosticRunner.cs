@@ -125,7 +125,8 @@ namespace RNAssistant.Core.Llm
                     result.Reason = "incomplete_or_refused_answer";
                     var matches = completion != null && string.IsNullOrEmpty(completion.RefusalContent) &&
                         (completion.Termination == LlmCompletionTermination.Completed || completion.Termination == LlmCompletionTermination.Unspecified ||
-                            scenario.Assertion == ModelDiagnosticAssertion.NativeCall && completion.Termination == LlmCompletionTermination.Other) &&
+                            scenario.Assertion == ModelDiagnosticAssertion.NativeCall &&
+                            (completion.Termination == LlmCompletionTermination.ToolCalls || completion.Termination == LlmCompletionTermination.Other)) &&
                         EvaluateAnswer(result, scenario, completion);
                     if (scenario.Streaming && matches && !completion.IsEventStream)
                     { matches = false; result.Reason = "json_response_instead_of_sse"; }

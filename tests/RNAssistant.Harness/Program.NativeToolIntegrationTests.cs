@@ -174,6 +174,55 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void NativeProviderWrite()
+        {
+            WithNativeToolFixture(fixture => {
+                fixture.Settings.AgentResponseMode = AgentResponseModes.JsonObject;
+                fixture.Settings.AutoConfirmToolActions = false;
+                var requests = 0;
+                var approvals = 0;
+                string attempt = null;
+                const string tool = "excel.range.write";
+                const string args = "{\"kind\":\"value\",\"sheet\":\"Data\",\"address\":\"A1\",\"value\":42}";
+                var service = new ConversationRunService(fixture.Adapter, fixture.Executor, fixture.Router, fixture.Router,
+                    (settings, messages, options, stream, token) => {
+                        requests++;
+                        if (requests == 1) return Task.FromResult(new LlmCompletionResult { Content = LoadToolSchemaResponse(tool) });
+                        if (requests == 2)
+                        {
+                            attempt = options.TraceModelAttemptId;
+                            return Task.FromResult(LlmResponseParser.ParseCompletionResponse(
+                                ProviderReply("Write the requested value.", ProviderFunction(0, tool, args)), options.InspectNativeToolCalls));
+                        }
+                        var history = messages.Last(item => item.Role == "assistant");
+                        var decision = JObject.Parse(history.Content);
+                        AssertEqual("execute", (string)decision["action"], "the next request receives a v8 decision");
+                        AssertTrue(JToken.DeepEquals(JObject.Parse(args), decision["tool_calls"][0]["arguments"]), "exact arguments reach history");
+                        AssertTrue(!history.Content.Contains("provider-0") && decision["tool_calls"][0]["id"] == null, "wire history excludes IDs");
+                        return Task.FromResult(new LlmCompletionResult { Content = ScriptedVerifiedFinish(fixture.Session,
+                            "The cell was verified.", "Written.", "Write 42.", tool) });
+                    });
+                var catalog = OfficeToolCatalog.ForHost("Excel").Concat(fixture.Executor.GetControllerTools()).ToArray();
+                var result = service.ExecuteWithApprovalsAsync(ChatModes.Agent, "Write 42 to Data!A1.", fixture.Session,
+                    fixture.Session.Context, fixture.Settings, catalog, null, (chat, command, registration) => {
+                        approvals++;
+                        AssertEqual(0, fixture.Adapter.ExcelBackendCalls.Count(item => item == FakeOfficeAdapter.ExcelWriteApplyOperation),
+                            "confirmation precedes dispatch");
+                        return Guid.NewGuid().ToString("N");
+                    }).GetAwaiter().GetResult();
+                AssertEqual(3, requests, "schema load, write and finish without repair");
+                AssertEqual(1, approvals, "manual confirmation remains required");
+                AssertEqual(1, result.RunViewState.VerifiedWrites, "the ordinary read-back proves the effect");
+                AssertNativeToolReceipt(fixture, tool);
+                var restored = ((IConversationStore)fixture.Router).Load(fixture.Session.Id);
+                var call = restored.Messages.Single(item => item.AcceptedCallOrigin != null && item.ToolName == tool);
+                AssertEqual(attempt, call.AcceptedCallOrigin.ModelAttemptId, "the journal retains the original attempt");
+                AssertTrue(call.ToolCallId != "provider-0" && !string.IsNullOrEmpty(call.ToolCallId), "runtime issues the durable ID");
+                AssertEqual(1, fixture.Adapter.ExcelBackendCalls.Count(item => item == FakeOfficeAdapter.ExcelWriteApplyOperation),
+                    "approval and journal rebuild dispatch only once");
+            });
+        }
+
         private static void NativeToolsExcelVerified()
         {
             foreach (var autoConfirm in new[] { true, false }) WithNativeToolFixture(fixture => {

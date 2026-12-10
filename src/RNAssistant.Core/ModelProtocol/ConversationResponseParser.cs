@@ -74,6 +74,7 @@ namespace RNAssistant.Core.ModelProtocol
                 string error;
                 if (!ToolSchemaSupport.TryParse(tool, out schema, out error))
                     return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidToolSchema, "Invalid callable tool schema for " + tool.Id + ": " + error);
+                if (!schemaTransport) call.Arguments = ToolSchemaSupport.UnwrapModelArguments(call.Arguments, schema);
                 var arguments = call.Arguments;
                 ToolSchemaSupport.RemoveOptionalNulls(arguments, schema);
                 ToolSchemaSupport.NormalizeSingletonArrays(arguments, schema);

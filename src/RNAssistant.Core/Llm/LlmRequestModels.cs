@@ -166,6 +166,8 @@ namespace RNAssistant.Core.Llm
         public string Type { get; set; }
         public string RequestId { get; set; }
         public string ResponseStatus { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool NormalizedNativeCalls { get; set; }
         public string[] ToolCallIds { get; set; }
         public string Purpose { get; set; }
         public string Endpoint { get; set; }

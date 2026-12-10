@@ -277,7 +277,7 @@ namespace RNAssistant.Harness
                     AssertTrue(malformed.ResponsePayload.Contains("999999999999999999999"), "malformed native stream retained");
                 });
             var json = DiagnosticTransportReply(ModelDiagnosticScenarios.All("native-default").Single(item => item.Id == "B8")).Body;
-            AssertTrue(LlmResponseParser.ParseCompletionResponse(json).NativeToolCalls == null, "native inspection is opt-in; production dispatch unchanged");
+            AssertTrue(LlmResponseParser.ParseCompletionResponse(json).NativeToolCalls == null, "transport assembly requires an explicit request");
             var streamed = new ModelDiagnosticResult { StreamingRequested = true, Verdict = ModelDiagnosticVerdict.Pass };
             ModelDiagnosticRunner.CompareStreamControl(streamed, null);
             AssertEqual(ModelDiagnosticVerdict.Inconclusive, streamed.Verdict, "missing parity control cannot pass");

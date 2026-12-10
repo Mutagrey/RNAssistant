@@ -27,6 +27,13 @@ unknown fields and authority violations still fail. Source strings and scalar
 types are never rewritten. Generated schemas and model instructions retain the
 canonical shape; normalization is local parsing, not a second wire protocol.
 
+In `json_object`, an argument object containing only another `arguments`
+object can lose that one redundant layer. Every candidate root must be closed
+and exclude a field named `arguments`. The inner object must already satisfy
+exactly one alternative. The normal validator checks the result again. This
+applies to both content and separate function proposals. No siblings are
+dropped, no recursive unwrapping occurs and declared business fields survive.
+
 Prompt schema 72 clarifies that a normally returned macro or other opaque call proves
 invocation completion, not its effect. It remains callable under the current policy
 and progress limits; an uncertain invocation is still not retried automatically, and
@@ -66,7 +73,7 @@ still validates action-specific fields, evidence, batching and outcomes independ
 The API message's `content` is a JSON string containing this envelope. After one
 decode, `tool_calls` must be an array of objects and each `arguments` an object;
 JSON-encoded calls or arguments are not accepted. Production history keeps this
-same call shape; native generation/history variants exist only in the laboratory. The parser validates new content before
+same call shape. The parser validates new content before
 any accepted-history projection. Rejection traces preserve that content exactly.
 `invalid_tool_call` diagnostics identify the call index (including `response.` in
 schema mode), unexpected field names or the actual JSON type. Names are bounded
@@ -247,8 +254,8 @@ Nested feedback stays a JSON object value on its YAML line, without double encod
 
 Verified after-source must never be presented as a model-authored assistant message.
 Compaction preserves its required summary and original claim provenance. UI-only
-activities remain excluded from the request. Native tools remain a separate diagnostic
-profile, not a reinterpretation of these production roles.
+activities remain excluded from the request. Explicitly requesting provider
+functions and emitting native history remain diagnostic profiles.
 
 Agent/Workspace share task-planning and task-approach guidance: bounded discovery,
 an outcome-based Task List for dependent stages, updates from actual results, and
@@ -262,11 +269,35 @@ calls from accepted decision content.
 Object/schema instructions and format repair share this rule. Strict branches
 carry short field hints. The full decision guidance appears in the default
 instructions once. Tool argument descriptions and validation stay in the schema.
-`empty_execute_calls` never borrows a call from history, accepts a narration as
-execution or silently converts provider-native calls into a V8 proposal.
-JSON/SSE captures retain `NativeToolCallsObserved` even outside diagnostic native
-assembly; when true, the missing-call repair explains that calls arrived in the
-wrong field. This presence flag neither validates nor authorizes those calls.
+### Separate provider calls in JSON-object mode
+
+Since 17.12.69-dev, the shared Office and Workspace client also accepts a
+single OpenAI-compatible transport shape when a provider spontaneously sends
+`choices[0].message.tool_calls` or indexed SSE deltas. The request still asks
+for v8 in content. The rule depends on the response format and wire fields,
+independently of the model name, URL or proxy.
+
+- With `finish_reason=tool_calls`, plain narration supplies `reason`. Empty
+  content uses a neutral description of the supplied calls. Structured or
+  fenced fragments mixed into narration are rejected.
+- A JSON `execute` with missing or empty `tool_calls` can supply its own reason
+  and optional message with terminal `stop` or `tool_calls`. Competing lists,
+  other decisions and conflicting content require correction. Refusal, filtering
+  and output truncation take precedence. Strict schema requires its own envelope.
+- The transport assembles function fragments in contiguous index order. Each
+  call requires a distinct provider ID, a name and one JSON arguments object
+  encoded as a string. Duplicate keys and malformed transport fail closed.
+  Only name and decoded arguments enter the proposed v8 decision.
+- The ordinary parser validates the entire batch against the frozen request.
+  The kernel owns acceptance, IDs, confirmation and execution. The next request
+  and reconstructed history carry the canonical v8 decision and typed results.
+  Raw diagnostics retain provider content. The accepted protocol trace marks
+  `NormalizedNativeCalls`. The original attempt remains the call origin.
+- A rejected proposal follows the normal bounded repair policy. Repetition
+  detection compares native names and argument strings as well as content,
+  ignoring provider IDs. A presence flag alone never supplies a call.
+
+### Admission of evidence and references
 
 P5 admission resolves selected E against retained same-chat canonical terminal events,
 trusted eligibility and the successful request's delivered set. T/R, unknown and

@@ -18,6 +18,10 @@ namespace RNAssistant.Core.Llm
         private const int MaxStoredContentChars = 16 * 1024 * 1024;
         private const int MaxUsageJsonChars = 64 * 1024;
         private const int TerminalUsageDrainTimeoutMilliseconds = 1000;
+        private static readonly JsonLoadSettings ProviderJson = new JsonLoadSettings
+        {
+            DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
+        };
 
         internal static LlmCompletionResult ParseStreamingResponse(string sse)
         {
@@ -50,7 +54,7 @@ namespace RNAssistant.Core.Llm
             JObject parsed;
             try
             {
-                parsed = JObject.Parse(responseJson.TrimStart('\uFEFF'));
+                parsed = ReadProviderObject(responseJson);
             }
             catch (JsonException ex)
             {
@@ -58,14 +62,48 @@ namespace RNAssistant.Core.Llm
             }
 
             ThrowIfProviderError(parsed);
+            if (inspectNativeToolCalls) RequireSingleChoice(parsed);
             var message = parsed.SelectToken("choices[0].message") as JObject;
             if (message == null)
             {
                 throw new InvalidOperationException("LLM response has no choices[0].message.");
             }
+            if (inspectNativeToolCalls) CheckAssistantFields(message);
 
             return BuildCompletionResult(message, parsed["usage"] as JObject,
                 ReadStringToken(parsed.SelectToken("choices[0].finish_reason"), "choices[0].finish_reason"), inspectNativeToolCalls);
+        }
+
+        // A function argument fragment may itself look like an ISO date. Keep
+        // every fragment verbatim and reject ambiguous duplicate transport keys.
+        private static JObject ReadProviderObject(string json)
+        {
+            using (var reader = new JsonTextReader(new StringReader(json.TrimStart('\uFEFF')))
+                { DateParseHandling = DateParseHandling.None })
+            {
+                var value = JObject.Load(reader, ProviderJson);
+                if (reader.Read()) throw new JsonReaderException("Unexpected data after the provider object.");
+                return value;
+            }
+        }
+
+        private static void RequireSingleChoice(JObject payload)
+        {
+            var choices = payload["choices"] as JArray;
+            if (choices == null || choices.Count == 0) return; // Usage-only frame.
+            var choice = choices[0] as JObject;
+            var index = choice?["index"];
+            if (choice == null || choices.Count != 1 || index != null && (index.Type != JTokenType.Integer || index.ToString() != "0"))
+                throw new InvalidOperationException("Expected only completion choice zero.");
+        }
+
+        private static void CheckAssistantFields(JObject message)
+        {
+            var role = ReadStringToken(message["role"], "completion role");
+            if (role.Length != 0 && role != "assistant")
+                throw new InvalidOperationException("Expected an assistant completion.");
+            if (message["function_call"] != null && message["function_call"].Type != JTokenType.Null)
+                throw new InvalidOperationException("Legacy function_call is not a supported proposal.");
         }
 
         private static void ThrowIfProviderError(JObject payload)
@@ -263,7 +301,7 @@ namespace RNAssistant.Core.Llm
             try
             {
                 if (rawJsonProgress != null) rawJsonProgress(data);
-                var chunk = JObject.Parse(data.TrimStart('\uFEFF'));
+                var chunk = ReadProviderObject(data);
                 state.Add(chunk);
                 return state.TerminalFinishReasonObserved && state.UsageObserved;
             }
@@ -289,7 +327,14 @@ namespace RNAssistant.Core.Llm
             private bool _embeddedProgressReported;
             private readonly bool _inspectNativeToolCalls;
             private bool _nativeCallsObserved;
-            private readonly SortedDictionary<int, JObject> _nativeCalls = new SortedDictionary<int, JObject>();
+            private readonly Dictionary<int, NativeFragments> _nativeCalls = new Dictionary<int, NativeFragments>();
+
+            private sealed class NativeFragments
+            {
+                internal readonly JObject Envelope = new JObject();
+                internal readonly StringBuilder Name = new StringBuilder();
+                internal readonly StringBuilder Arguments = new StringBuilder();
+            }
             private int _nativeChars;
 
             public bool TerminalFinishReasonObserved { get; private set; }
@@ -310,6 +355,7 @@ namespace RNAssistant.Core.Llm
                 }
 
                 ThrowIfProviderError(chunk);
+                if (_inspectNativeToolCalls) RequireSingleChoice(chunk);
 
                 var usage = chunk["usage"] as JObject;
                 if (usage != null)
@@ -317,11 +363,14 @@ namespace RNAssistant.Core.Llm
                     _usage = usage;
                 }
 
+                var alreadyFinished = TerminalFinishReasonObserved;
                 var finishReason = ReadStringToken(
                     chunk.SelectToken("choices[0].finish_reason"),
                     "choices[0].finish_reason");
                 if (!string.IsNullOrWhiteSpace(finishReason))
                 {
+                    if (alreadyFinished && finishReason != _finishReason)
+                        throw new InvalidOperationException("Conflicting completion finish reasons.");
                     TerminalFinishReasonObserved = true;
                     _finishReason = finishReason;
                 }
@@ -332,7 +381,10 @@ namespace RNAssistant.Core.Llm
                     return;
                 }
 
+                if (_inspectNativeToolCalls) CheckAssistantFields(delta);
                 _nativeCallsObserved |= HasNativeCallPayload(delta["tool_calls"]);
+                if (_inspectNativeToolCalls && alreadyFinished && _nativeCallsObserved)
+                    throw new InvalidOperationException("Native completion continued after its terminal frame.");
                 if (_inspectNativeToolCalls && delta["tool_calls"] != null)
                 {
                     var calls = delta["tool_calls"] as JArray;
@@ -346,19 +398,26 @@ namespace RNAssistant.Core.Llm
                             !int.TryParse(call["index"].ToString(Formatting.None), NumberStyles.None, CultureInfo.InvariantCulture, out index) ||
                             index >= 64 || !seen.Add(index))
                             throw new InvalidOperationException("Invalid or repeated native call delta index.");
-                        JObject target;
-                        if (!_nativeCalls.TryGetValue(index, out target))
+                        if (!_nativeCalls.TryGetValue(index, out var target))
                         {
-                            target = new JObject { ["function"] = new JObject() };
+                            target = new NativeFragments();
                             _nativeCalls.Add(index, target);
                         }
-                        foreach (var field in new[] { "id", "type" }) AppendNative(target, field, call[field]);
-                        if (call["function"] != null)
+                        foreach (var field in new[] { "id", "type" })
+                        {
+                            var value = ReadStringToken(call[field], "native call " + field);
+                            if (value.Length == 0) continue;
+                            if (target.Envelope[field] != null && (string)target.Envelope[field] != value)
+                                throw new InvalidOperationException("Conflicting native call " + field + ".");
+                            CountNativeChars(value);
+                            target.Envelope[field] = value;
+                        }
+                        if (call["function"] != null && call["function"].Type != JTokenType.Null)
                         {
                             var function = call["function"] as JObject;
                             if (function == null) throw new InvalidOperationException("Native function delta must be an object.");
-                            foreach (var field in new[] { "name", "arguments" })
-                                AppendNative((JObject)target["function"], field, function[field]);
+                            AppendNative(target.Name, function["name"]);
+                            AppendNative(target.Arguments, function["arguments"]);
                         }
                     }
                 }
@@ -395,7 +454,21 @@ namespace RNAssistant.Core.Llm
                     ["reasoning_content"] = reasoning,
                     ["refusal"] = _refusal.ToString()
                 };
-                if (_nativeCalls.Count > 0) message["tool_calls"] = new JArray(_nativeCalls.Values);
+                if (_nativeCalls.Count > 0)
+                {
+                    var calls = new JArray();
+                    for (var index = 0; index < _nativeCalls.Count; index++)
+                    {
+                        if (!_nativeCalls.TryGetValue(index, out var call))
+                            throw new InvalidOperationException("Missing native call delta index.");
+                        call.Envelope["function"] = new JObject
+                        {
+                            ["name"] = call.Name.ToString(), ["arguments"] = call.Arguments.ToString()
+                        };
+                        calls.Add(call.Envelope);
+                    }
+                    message["tool_calls"] = calls;
+                }
                 var result = BuildCompletionResult(message, _usage, _finishReason, _inspectNativeToolCalls);
                 result.NativeToolCallsObserved |= _nativeCallsObserved;
                 result.RefusalTruncated |= _refusalTruncated;
@@ -406,14 +479,17 @@ namespace RNAssistant.Core.Llm
                 return result;
             }
 
-            private void AppendNative(JObject target, string field, JToken value)
+            private void AppendNative(StringBuilder target, JToken value)
             {
-                if (value == null || value.Type == JTokenType.Null) return;
-                if (value.Type != JTokenType.String) throw new InvalidOperationException("Native call delta fields must be strings.");
-                var text = (string)value;
+                var text = ReadStringToken(value, "native function fragment");
+                CountNativeChars(text);
+                target.Append(text);
+            }
+
+            private void CountNativeChars(string text)
+            {
                 _nativeChars += text.Length;
                 if (_nativeChars > MaxStoredContentChars) throw new LlmRequestException(LlmFailureKind.ResponseTooLarge, "Native calls exceed the safety limit.");
-                target[field] = ((string)target[field] ?? string.Empty) + text;
             }
 
             private void AddContent(string value)
@@ -690,6 +766,7 @@ namespace RNAssistant.Core.Llm
                 Termination = string.IsNullOrWhiteSpace(finishReason) ? LlmCompletionTermination.Unspecified :
                     finishReason == "length" ? LlmCompletionTermination.OutputLimit :
                     finishReason == "stop" ? LlmCompletionTermination.Completed :
+                    finishReason == "tool_calls" ? LlmCompletionTermination.ToolCalls :
                     finishReason == "content_filter" ? LlmCompletionTermination.Filtered : LlmCompletionTermination.Other,
                 Content = content,
                 RefusalContent = ReadRefusalContent(message),
@@ -719,14 +796,16 @@ namespace RNAssistant.Core.Llm
             foreach (var token in calls)
             {
                 var call = token as JObject;
+                var index = call?["index"];
+                if (index != null && (index.Type != JTokenType.Integer || index.ToString() != result.Count.ToString(CultureInfo.InvariantCulture)))
+                    throw new InvalidOperationException("Native call index disagrees with array order.");
                 var function = call?["function"] as JObject;
                 var id = ReadStringToken(call?["id"], "native call id");
                 var type = ReadStringToken(call?["type"], "native call type");
                 var name = ReadStringToken(function?["name"], "native function name");
                 var arguments = ReadStringToken(function?["arguments"], "native function arguments");
-                if (string.IsNullOrWhiteSpace(id) || !ids.Add(id) || type != "function" ||
-                    string.IsNullOrWhiteSpace(name) || arguments == null)
-                    throw new InvalidOperationException("Native call requires a unique ID, function name and argument string.");
+                if (string.IsNullOrWhiteSpace(id) || !ids.Add(id) || type != "function" || string.IsNullOrWhiteSpace(name))
+                    throw new InvalidOperationException("Native call requires a unique ID and function name.");
                 result.Add(new LlmToolCall { Id = id, Type = type, Name = name, ArgumentsJson = arguments });
             }
             return result;

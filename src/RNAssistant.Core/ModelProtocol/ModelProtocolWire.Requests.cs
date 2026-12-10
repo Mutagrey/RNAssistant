@@ -11,6 +11,81 @@ namespace RNAssistant.Core.ModelProtocol
 {
     public static partial class ModelProtocolWire
     {
+        // Normalize only the transport. The ordinary v8 parser still owns the
+        // entire proposal, including the frozen catalog, schemas and batch policy.
+        internal static ConversationResponseParseResult ParseCompletion(LlmCompletionResult completion,
+            ModelProtocolRequest request, string format)
+        {
+            var native = completion.NativeToolCallsObserved || completion.NativeToolCalls?.Count > 0 ||
+                completion.Termination == LlmCompletionTermination.ToolCalls;
+            if (!native)
+                return Parse(completion.Content, request.CallableTools, request.RunnableCatalog, request.CallContext,
+                    format == LlmResponseFormats.JsonSchema);
+            if (format != LlmResponseFormats.JsonObject || completion.NativeToolCalls == null || completion.NativeToolCalls.Count == 0)
+                return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidToolCall,
+                    "Return one complete decision in the requested content format without separate provider calls.");
+            string proposal;
+            try
+            {
+                proposal = NativeDecision(completion).ToString(Formatting.None);
+            }
+            catch (JsonException ex)
+            {
+                return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidToolCall,
+                    "Invalid provider call proposal. " + ex.Message);
+            }
+            return Parse(proposal, request.CallableTools, request.RunnableCatalog, request.CallContext);
+        }
+
+        private static JObject NativeDecision(LlmCompletionResult completion)
+        {
+            var content = (completion.Content ?? string.Empty).Trim();
+            var nativeFinish = completion.Termination == LlmCompletionTermination.ToolCalls;
+            JObject decision;
+            if (content.StartsWith("{", StringComparison.Ordinal))
+            {
+                if (!nativeFinish && completion.Termination != LlmCompletionTermination.Completed)
+                    throw new JsonReaderException("A completed response is required.");
+                decision = ConversationResponseJson.ReadObject(content);
+                var calls = decision["tool_calls"];
+                if (decision["action"]?.Type != JTokenType.String || (string)decision["action"] != ConversationResponse.ExecuteAction ||
+                    calls != null && !(calls is JArray empty && empty.Count == 0))
+                    throw new JsonReaderException("Expected execute with a single source of calls.");
+            }
+            else
+            {
+                // Plain narration alone never selects an action. Require the
+                // provider's explicit terminal signal and exclude competing envelopes.
+                if (!nativeFinish || content.IndexOfAny(new[] { '{', '}', '[', ']', '`', '<', '>' }) >= 0 ||
+                    content.StartsWith("\"", StringComparison.Ordinal))
+                    throw new JsonReaderException("Expected a terminal tool_calls response with plain or empty content.");
+                decision = new JObject
+                {
+                    ["action"] = ConversationResponse.ExecuteAction,
+                    ["reason"] = content.Length == 0 ? "Execute the supplied function calls." : content
+                };
+            }
+
+            var normalized = new JArray();
+            foreach (var call in completion.NativeToolCalls)
+            {
+                if (call?.Type != "function" || string.IsNullOrWhiteSpace(call.ArgumentsJson))
+                    throw new JsonReaderException("Expected a function with an explicit JSON arguments object.");
+                JObject arguments;
+                try
+                {
+                    arguments = ConversationResponseJson.ReadObject(call.ArgumentsJson);
+                }
+                catch (JsonException)
+                {
+                    throw new JsonReaderException("tool_calls[" + normalized.Count + "].function.arguments must encode one valid JSON object with unique keys.");
+                }
+                normalized.Add(new JObject { ["name"] = call.Name, ["arguments"] = arguments });
+            }
+            decision["tool_calls"] = normalized;
+            return decision;
+        }
+
         // Wire-only instruction projection for the selected output format.
         // Never rewrite user/history or quoted rejected responses.
         public static IReadOnlyList<ChatMessage> ProjectGuidance(IReadOnlyList<ChatMessage> messages,

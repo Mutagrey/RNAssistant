@@ -192,6 +192,7 @@ namespace RNAssistant.Harness
             foreach (var nativeReply in new[] { false, true })
             foreach (var streaming in new[] { false, true })
             {
+                var normalize = nativeReply && !strict && invalidShape == "missing";
                 var request = NewProtocolRequest(2, strict);
                 request.Settings.ToolResultRole = ToolResultRoles.Tool;
                 request.CallableTools = request.RunnableCatalog = new[] { V8ReadTool() };
@@ -221,11 +222,11 @@ namespace RNAssistant.Harness
                         var repair = JObject.Parse(messages.Last().Content);
                         AssertEqual(rejectedContent, (string)repair["rejected_response"]["content"], "repair quotes the rejected content before any native history projection");
                         AssertEqual(nativeReply, (bool)repair["rejected_response"]["native_tool_calls_observed"], "repair identifies separate native generation without executing it");
-                        AssertEqual(invalidShape == "missing" ? "empty_execute_calls" : "invalid_tool_call", (string)repair["code"], "malformed execute is rejected before acceptance");
+                        AssertEqual(!nativeReply && invalidShape == "missing" ? "empty_execute_calls" : "invalid_tool_call", (string)repair["code"], "malformed execute is rejected before acceptance");
                         AssertContains((string)repair["instruction"], "supply the intended next calls inside the new decision JSON", "repair retains the fresh-call rule");
-                        AssertEqual(nativeReply && invalidShape == "missing", ((string)repair["error"]).Contains("Provider-native tool_calls were observed"),
+                        AssertEqual(nativeReply, ((string)repair["error"]).Contains("Provider-native tool_calls were observed"),
                             "only observed native generation gets the separate-field explanation");
-                        if (invalidShape != "missing") AssertContains((string)repair["error"],
+                        if (!nativeReply && invalidShape != "missing") AssertContains((string)repair["error"],
                             invalidShape == "string_call" ? "tool_calls[0] must be an object with name and arguments; received string" :
                             invalidShape == "string_arguments" ? "tool_calls[0].arguments must be an object; received string" :
                             "tool_calls[0] has unsupported fields \"id\", \"type\", \"function\"", "repair identifies the actual incoming shape");
@@ -255,23 +256,125 @@ namespace RNAssistant.Harness
                     if (streaming)
                     {
                         using (var stream = new MemoryStream(Encoding.UTF8.GetBytes("data: " + payload + "\n\ndata: [DONE]\n\n")))
-                            completion = await LlmResponseParser.ReadStreamingOrJsonResponseAsync(stream, null, cancellation, null);
+                            completion = await LlmResponseParser.ReadStreamingOrJsonResponseAsync(stream, null, cancellation, null,
+                                inspectNativeToolCalls: options.InspectNativeToolCalls);
                     }
-                    else completion = LlmResponseParser.ParseCompletionResponse(payload);
+                    else completion = LlmResponseParser.ParseCompletionResponse(payload, options.InspectNativeToolCalls);
                     AssertEqual(content, completion.Content, "HTTP JSON/SSE decoding preserves content exactly before admission");
-                    AssertEqual(nativeReply && attempts == 1, completion.NativeToolCallsObserved, "JSON/SSE retain native presence without assembling calls");
-                    AssertTrue(completion.NativeToolCalls == null, "native-call assembly stays diagnostic-only");
+                    AssertEqual(nativeReply && attempts == 1, completion.NativeToolCallsObserved, "JSON/SSE retain native presence");
+                    AssertEqual(nativeReply && attempts == 1 && !strict, completion.NativeToolCalls?.Count > 0, "only object mode assembles calls");
                     return completion;
                 });
                 var accepted = await client.GetResponseAsync(request, null, CancellationToken.None);
-                AssertTrue(accepted.Failure == null && accepted.Response != null && attempts == 2,
-                    "complete execute is accepted after one repair (" + invalidShape + ", strict=" + strict + ", native=" + nativeReply +
+                AssertTrue(accepted.Failure == null && accepted.Response != null && attempts == (normalize ? 1 : 2),
+                    "only an unambiguous split execute avoids repair (" + invalidShape + ", strict=" + strict + ", native=" + nativeReply +
                     ", streaming=" + streaming + "): " + accepted.Failure?.Message);
-                AssertEqual("next", (string)accepted.Response.ToolCalls.Single().Arguments["query"], "neither historical nor provider-native calls are executed as the new proposal");
-                AssertEqual(1, trace.Count(item => item.Type == "accepted"), "only the corrected JSON is accepted");
-                AssertEqual(rejectedContent, trace.Single(item => item.Type == "rejected").PayloadJson, "trace preserves the raw rejected content, including encoded calls");
+                AssertEqual(normalize ? "native-only" : "next", (string)accepted.Response.ToolCalls.Single().Arguments["query"], "only this attempt supplies calls");
+                AssertEqual(normalize, trace.Single(item => item.Type == "accepted").NormalizedNativeCalls, "trace identifies local normalization");
+                if (normalize)
+                {
+                    AssertTrue(!accepted.Response.ToJson().Contains("provider-id"), "transport ID stays outside the decision");
+                    AssertEqual(rejectedContent, accepted.Completion.Content, "raw provider content stays intact");
+                    AssertTrue(!trace.Any(item => item.Type == "rejected"), "no rejected attempt");
+                }
+                else AssertEqual(rejectedContent, trace.Single(item => item.Type == "rejected").PayloadJson, "trace preserves the raw rejected content, including encoded calls");
                 AssertEqual(frozen, JsonConvert.SerializeObject(request.AcceptedMessages), "repair never rewrites accepted history");
             }
+        }
+
+        private static JObject ProviderFunction(int index, string name, string arguments)
+        {
+            return new JObject
+            {
+                ["index"] = index, ["id"] = "provider-" + index, ["type"] = "function",
+                ["function"] = new JObject { ["name"] = name, ["arguments"] = arguments }
+            };
+        }
+
+        private static string ProviderReply(string content, params JObject[] calls)
+        {
+            return JsonConvert.SerializeObject(new { choices = new[] { new {
+                message = new { role = "assistant", content, tool_calls = calls }, finish_reason = "tool_calls"
+            } } });
+        }
+
+        private static async Task HistoryProtocolNativeAdmission()
+        {
+            var request = NewProtocolRequest(1);
+            request.CallableTools = request.RunnableCatalog = new[] { V8ReadTool() };
+            request.CallContext = new ModelProtocolCallContext(new[] { "test.read" });
+            var first = ProviderFunction(0, "test.", "{\"query\":\"");
+            var second = ProviderFunction(1, "test.read", "{\"query\":\"second\"}");
+            const string timestamp = "2026-12-10T01:02:03.000Z";
+            string Frame(object delta, string finish = null) => "data: " + JsonConvert.SerializeObject(new {
+                choices = new[] { new { delta, finish_reason = finish } } }) + "\n\n";
+            var frames = Frame(new { content = "Inspect the two sources.", tool_calls = new[] { second, first } }) +
+                Frame(new { tool_calls = new[] { new { index = 0, function = new { name = "read", arguments = timestamp } } } }) +
+                Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = "\"}" } } } }, "tool_calls");
+            async Task<LlmCompletionResult> Stream(string data)
+            {
+                using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(data + "data: [DONE]\n\n")))
+                    return await LlmResponseParser.ReadStreamingOrJsonResponseAsync(stream, null, CancellationToken.None,
+                        null, inspectNativeToolCalls: true);
+            }
+            Task<ModelProtocolResult> Admit(LlmCompletionResult completion) =>
+                new ModelProtocolClient((settings, messages, options, progress, token) => Task.FromResult(completion))
+                    .GetResponseAsync(request, null, CancellationToken.None);
+            var accepted = await Admit(await Stream(frames));
+            AssertTrue(accepted.Response != null, accepted.Failure?.Message);
+            AssertEqual(timestamp, (string)accepted.Response.ToolCalls[0].Arguments["query"], "fragment text and index order survive SSE");
+            AssertEqual("second", (string)accepted.Response.ToolCalls[1].Arguments["query"], "the entire batch reaches admission");
+            AssertEqual("Inspect the two sources.", accepted.Response.Reason, "plain provider narration supplies the reason");
+
+            var valid = ProviderFunction(0, "test.read", "{\"query\":\"first\"}");
+            LlmCompletionResult Reply(string content, params JObject[] calls) =>
+                LlmResponseParser.ParseCompletionResponse(ProviderReply(content, calls), true);
+            var empty = await Admit(Reply(null, valid));
+            AssertTrue(empty.Response?.ToolCalls.Count == 1 && !string.IsNullOrWhiteSpace(empty.Response.Reason),
+                "a terminal native call needs no narration");
+            var wrapped = ProviderFunction(0, "test.read", "{\"arguments\":{\"query\":\"first\"}}");
+            var split = await Admit(Reply("{\"action\":\"execute\",\"reason\":\"Read.\",\"tool_calls\":[],\"message\":\"Checking.\"}", wrapped));
+            AssertEqual("Checking.", split.Response.Message, "split execute preserves the explicit message");
+            AssertEqual("first", (string)split.Response.ToolCalls.Single().Arguments["query"], "one redundant argument envelope is removed");
+            foreach (var conflict in new[] { V8Envelope(V8Call()), "{\"action\":\"finish\"}", "{\"action\":\"reflection\"}",
+                "prefix {\"action\":\"execute\"}", "{\"action\":\"execute\",\"reason\":\"Read\",\"id\":1}" })
+                AssertTrue((await Admit(Reply(conflict, valid))).Failure != null, "conflicting or malformed content rejects the proposal");
+            foreach (var args in new[] { "[]", "{\"query\":\"a\",\"query\":\"b\"}", "{\"query\":1}",
+                "{\"arguments\":{\"query\":\"a\"},\"extra\":1}", "{\"query\":\"x\",}", "{\"query\":\"x\"}{}" })
+                AssertTrue((await Admit(Reply("", valid, ProviderFunction(1, "test.read", args)))).Failure != null,
+                    "an invalid second call rejects the whole batch");
+            AssertTrue((await Admit(Reply("", ProviderFunction(0, "unknown", "{}")))).Failure != null, "frozen tool set applies");
+            foreach (var termination in new[] { LlmCompletionTermination.OutputLimit, LlmCompletionTermination.Filtered,
+                LlmCompletionTermination.Unspecified, LlmCompletionTermination.Other, LlmCompletionTermination.Completed })
+            {
+                var incomplete = Reply("", valid);
+                incomplete.Termination = termination;
+                AssertTrue((await Admit(incomplete)).Failure != null, "plain content requires explicit native completion");
+            }
+            var refusal = Reply("", valid);
+            refusal.RefusalContent = "Declined";
+            AssertEqual("Declined", (await Admit(refusal)).ProviderRefusal, "refusal wins over calls");
+            request.CallContext = new ModelProtocolCallContext(new string[0]);
+            AssertTrue((await Admit(Reply("", valid, second))).Failure != null, "local singleton policy rejects a native batch");
+
+            var missingIndex = Frame(new { tool_calls = new[] { second } }, "tool_calls");
+            var conflictingId = Frame(new { tool_calls = new[] { first } }) +
+                Frame(new { tool_calls = new[] { new { index = 0, id = "another" } } }, "tool_calls");
+            foreach (var malformed in new[] { missingIndex, conflictingId })
+            {
+                try { await Stream(malformed); }
+                catch (InvalidOperationException) { continue; }
+                throw new InvalidOperationException("Ambiguous native fragments reached admission.");
+            }
+
+            request.Settings.MaxAgentFormatRetries = 3;
+            request.CompileRepair = notice => request.AcceptedMessages.Concat(new[] { notice }).ToArray();
+            var attempts = new Queue<LlmCompletionResult>(new[] {
+                Reply("", ProviderFunction(0, "test.read", "{")), Reply("", ProviderFunction(0, "test.read", "[]")), Reply("", valid)
+            });
+            var retry = new ModelProtocolClient((settings, messages, options, progress, token) => Task.FromResult(attempts.Dequeue()));
+            var repaired = await retry.GetResponseAsync(request, null, CancellationToken.None);
+            AssertTrue(repaired.Response != null && attempts.Count == 0, "different native arguments with empty content can be corrected");
         }
 
         private static async Task HistoryProtocolRepairPreservesReflectionDecision()

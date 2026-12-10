@@ -11,14 +11,13 @@ namespace RNAssistant.Core.Llm
         public string ArgumentsJson { get; set; }
     }
 
-    public enum LlmCompletionTermination { Unspecified, Completed, OutputLimit, Filtered, Other }
+    public enum LlmCompletionTermination { Unspecified, Completed, OutputLimit, Filtered, Other, ToolCalls }
 
     public sealed class LlmCompletionResult
     {
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<LlmToolCall> NativeToolCalls { get; set; }
-        // Presence only, even when diagnostic native-call assembly is disabled.
-        // This never makes provider-native generation an accepted v8 proposal.
+        // Presence is also recorded when the selected transport does not assemble calls.
         public bool NativeToolCallsObserved { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool IsEventStream { get; set; }

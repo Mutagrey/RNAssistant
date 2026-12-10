@@ -2099,7 +2099,10 @@ Production has one history transport: accepted JSON decisions in assistant conte
 and typed `tool_results` in user content. Each result's zero-based `call_index`
 refers to the immediately preceding full accepted batch. Internal IDs and T aliases
 remain in the journal/Inspector, never fabricated into the model response history.
-Native generation/history variants and developer result roles are laboratory only.
+Explicit native generation/history profiles and developer result roles are
+laboratory only. In production the JSON-object client can normalize
+[separate provider calls](protocols/CONVERSATION_RESPONSE_V8.md#separate-provider-calls-in-json-object-mode)
+before ordinary v8 admission.
 CLI accepts only `--tool-result-role user`; run metadata remains frozen across
 approval. Saved obsolete role/fallback settings are read only to show a migration
 notice and are no longer serialized. Old chat contracts stay readable but cannot

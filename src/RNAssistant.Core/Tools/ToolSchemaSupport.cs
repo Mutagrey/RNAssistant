@@ -308,6 +308,27 @@ namespace RNAssistant.Core.Tools
             }
         }
 
+        // Some JSON-object providers repeat the transport field inside the
+        // argument object. Strip exactly one layer only when it cannot be data.
+        internal static JObject UnwrapModelArguments(JObject arguments, JObject schema)
+        {
+            if (arguments.Count != 1 || !(arguments["arguments"] is JObject inner) ||
+                (schema["properties"] as JObject)?.Property("arguments", StringComparison.OrdinalIgnoreCase) != null ||
+                inner.Properties().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+                return arguments;
+
+            var branches = schema["anyOf"] == null ? new[] { schema } : EffectiveAlternatives(schema);
+            var matches = 0;
+            foreach (var branch in branches)
+            {
+                if (branch["anyOf"] != null || (bool?)branch["additionalProperties"] != false ||
+                    !(branch["properties"] is JObject fields) || fields.Property("arguments", StringComparison.OrdinalIgnoreCase) != null)
+                    return arguments;
+                if (ValidateArguments(inner, branch, false, out _)) matches++;
+            }
+            return matches == 1 ? inner : arguments;
+        }
+
         public static bool ValidateArguments(JObject arguments, JObject schema, bool applyDefaults, out string error)
         {
             arguments = arguments ?? new JObject();
