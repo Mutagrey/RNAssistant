@@ -32,10 +32,10 @@ namespace RNAssistant.Core.ModelProtocol
                     m.AcceptedCallOrigin == null && !string.IsNullOrEmpty(m.ToolCallId) && m.EvidenceReference != null)
                 .GroupBy(m => m.ToolCallId, StringComparer.Ordinal).ToDictionary(group => group.Key,
                     group => group.Select(m => m.EvidenceReference.Alias).Distinct(StringComparer.Ordinal).Single(), StringComparer.Ordinal);
-            return ModelHistoryBatchProjection.Project(messages.Select(source => ProjectResources(ProjectMessage(source, bindings, evidence))).ToArray());
+            return ModelHistoryBatchProjection.Project(messages.Select(source => ProjectResources(ProjectMessage(source, bindings, evidence), evidence)).ToArray());
         }
 
-        private static ChatMessage ProjectResources(ChatMessage source)
+        private static ChatMessage ProjectResources(ChatMessage source, IReadOnlyDictionary<string, string> evidence)
         {
             if (!source.ProtocolMessage || source.ExcludeFromModelContext || source.ResourceModelReferences.Count == 0 ||
                 source.Activity != null || source.AcceptedCallOrigin != null) return source;
@@ -57,6 +57,8 @@ namespace RNAssistant.Core.ModelProtocol
                 return source;
             var alias = SourceAlias(source, block, view ? "view" : "representation");
             if (alias == null) return source;
+            if (view && source.ObservationCallId != null && evidence.TryGetValue(source.ObservationCallId, out var origin))
+                block.AddFirst(new JProperty("originEvidence", origin));
             block.AddFirst(new JProperty("ref", alias));
             var projected = JsonConvert.DeserializeObject<ChatMessage>(JsonConvert.SerializeObject(source));
             projected.Content = root.ToString(Formatting.None);

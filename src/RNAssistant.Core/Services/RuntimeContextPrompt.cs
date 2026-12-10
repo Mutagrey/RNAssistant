@@ -22,6 +22,17 @@ namespace RNAssistant.Core.Services
         public const string DefinitionsHeader = "## Callable tool definitions\n";
         public const string SchemaDefinitions = DefinitionsHeader + "Exact argument contracts are in response_format.json_schema.\n";
 
+        public static void AppendMessages(List<ChatMessage> messages, string role, JObject context,
+            JObject feedback, bool hasAgentMessages, SkillRequestSurface surface)
+        {
+            var correction = feedback?["rejected_response"] != null;
+            if (feedback != null && !correction) context["completionFeedback"] = feedback;
+            messages.Add(new ChatMessage { Role = role, Content = Render(context, hasAgentMessages, surface) });
+            if (correction)
+                messages.Add(new ChatMessage { Role = "user", ProtocolMessage = true, IsFinishCorrection = true,
+                    Content = feedback.ToString(Formatting.None) });
+        }
+
         public static string Render(JObject context, bool hasAgentMessages = false, SkillRequestSurface surface = null)
         {
             var text = new StringBuilder(Header);

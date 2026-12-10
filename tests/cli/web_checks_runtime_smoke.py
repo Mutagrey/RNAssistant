@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from web_verifier_smoke import CLI, REPO, record
-from read_acceptance_context_smoke import read_progress
+from read_acceptance_context_smoke import call, read_progress
 from cli_scenario import Scenario
 
 
@@ -106,7 +106,7 @@ def run_case(root, ending):
         assert run.returncode == 0, (run.stdout, run.stderr)
         assert result["acceptance"] == "passed" and result["webSnapshotVerified"], result
         if ending in ("late_edit", "stale"):
-            feedback = runtime_metadata(requests[first_done + 1]["messages"][1]["content"])["completionFeedback"]
+            feedback = json.loads(requests[first_done + 1]["messages"][-1]["content"])
             assert feedback["code"] == "workspace_acceptance_unmet" and "Required browser checks" in feedback["reason"], feedback
         assert result["webCheckCount"] == 9 and len(requests) == len(responses), result
         initial_context = runtime_metadata(requests[0]["messages"][1]["content"])
@@ -161,7 +161,39 @@ def main():
             (root / ending).mkdir()
             run_case(root / ending, ending)
         run_recovery_guards(root / "recovery-guards")
+        run_order_guard(root / "order")
     print("PASS scripted production runtime: verify/read/repair/read/verify/done, frozen checks, stale final evidence rejected")
+
+
+def run_order_guard(root):
+    # Inject two premature finishes into the ordinary task. No CLI acceptance hints.
+    with Scenario(root) as scenario:
+        scenario.env.pop("RNA_BROWSER_EXECUTABLE")
+        shutil.copytree(REPO / "tests/cli/fixtures/counter-repair", scenario.workspace, dirs_exist_ok=True)
+        read = call("core.read", target="app.js")
+        verify = call("web.verify", entryPath="index.html")
+        done = {"message": "Checked.", "finish_from_request": True}
+        scenario.responses.extend([
+            dict(call("core.skills.load", id="skills.workspace.web.verify.repair"), after_change="read_then_verify"),
+            read,
+            call("core.patch", targets=[{"target": "app.js", "edits": [{"old": "count += increment", "new": "count += 1"}]}]),
+            verify, done, read, done, verify, read, done,
+        ])
+        result = scenario.json("run", "--message", "Fix the counter, reread the changed file and then check the page.",
+                               "--response-mode", "json_object", "--auto-confirm", "on", timeout=90)
+        assert result["acceptance"] == "passed" and result["webSnapshotVerified"], result
+        requests = scenario.requests
+        observation = json.loads(requests[3]["messages"][-1]["content"])
+        assert observation["source"] == "automatic_observation" and observation["originTool"] == "core.patch"
+        assert observation["originEvidence"].startswith("E") and observation["ref"].startswith("R")
+        assert read_progress(requests[4])["pendingChangedFileReads"] == ["app.js"]
+        assert read_progress(requests[6])["readAfterLastChange"] == ["app.js"]
+        assert read_progress(requests[6])["verifyAfterReads"]
+        for index, action in [(5, "core.read"), (7, "web.verify")]:
+            rejection = json.loads(requests[index]["messages"][-1]["content"])
+            assert rejection["code"] == "workspace_acceptance_unmet" and action in rejection["reason"], rejection
+        assert not read_progress(requests[9]).get("verifyAfterReads")
+        print("PASS ordered checks reject an automatic observation and an early browser check")
 
 
 def run_recovery_guards(root):

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using RNAssistant.Core.Tools;
+using RNAssistant.Core.Models;
 using RNAssistant.Core.ModelProtocol;
 
 namespace RNAssistant.Core.Agent
@@ -24,6 +25,7 @@ namespace RNAssistant.Core.Agent
     // Validated model proposal has no call identity. Only kernel assigns IDs.
     public sealed class AgentResponseDraft
     {
+        public ChangedFileCheck AfterChange { get; private set; }
         public string Action { get; private set; }
         public string Reason { get; private set; }
         public string Message { get; private set; }
@@ -34,7 +36,8 @@ namespace RNAssistant.Core.Agent
 
         public AgentResponseDraft(string action, string reason, string message,
             IEnumerable<ToolCallDraft> calls = null, string decision = null,
-            IEnumerable<ConversationResultClaim> results = null, ConversationOutcome? outcome = null)
+            IEnumerable<ConversationResultClaim> results = null, ConversationOutcome? outcome = null,
+            ChangedFileCheck afterChange = ChangedFileCheck.None)
         {
             var snapshot = (calls ?? new ToolCallDraft[0]).ToArray();
             if (!ConversationResponse.IsValidAction(action, snapshot.Length) ||
@@ -49,6 +52,7 @@ namespace RNAssistant.Core.Agent
             ConversationFinishContract.Validate(action, message, outcome, claims);
             Action = action; Reason = reason; Message = message; Decision = decision;
             Outcome = outcome;
+            AfterChange = afterChange;
             Results = claims == null ? null : Array.AsReadOnly(claims);
             ToolCalls = Array.AsReadOnly(snapshot);
         }
@@ -74,6 +78,7 @@ namespace RNAssistant.Core.Agent
 
     public sealed class AgentResponse
     {
+        public ChangedFileCheck AfterChange { get; private set; }
         public string Action { get; private set; }
         public string Reason { get; private set; }
         public string Message { get; private set; }
@@ -87,7 +92,7 @@ namespace RNAssistant.Core.Agent
         public AgentResponse(string action, string reason, string message,
             IEnumerable<ToolCall> calls = null, string decision = null,
             IEnumerable<ConversationResultClaim> results = null, string sourceModelAttemptId = null,
-            ConversationOutcome? outcome = null)
+            ConversationOutcome? outcome = null, ChangedFileCheck afterChange = ChangedFileCheck.None)
         {
             var snapshot = (calls ?? new ToolCall[0]).ToArray();
             if (!ConversationResponse.IsValidAction(action, snapshot.Length) ||
@@ -102,6 +107,7 @@ namespace RNAssistant.Core.Agent
             ConversationFinishContract.Validate(action, message, outcome, claims);
             Action = action; Reason = reason; Message = message; Decision = decision;
             Outcome = outcome;
+            AfterChange = afterChange;
             SourceModelAttemptId = sourceModelAttemptId;
             Results = claims == null ? null : Array.AsReadOnly(claims);
             ToolCalls = Array.AsReadOnly(snapshot);

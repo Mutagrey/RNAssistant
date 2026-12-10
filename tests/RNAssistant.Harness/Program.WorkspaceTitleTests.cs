@@ -124,9 +124,7 @@ namespace RNAssistant.Harness
                                     "correction feedback supplies exact available references");
                                 foreach (var index in reflectBeforeCorrection ? new[] { 2, 3 } : new[] { 2 })
                                 {
-                                    var runtime = JObject.Parse(requests[index])["messages"].Select(item => (string)item["content"])
-                                        .Single(item => item.StartsWith(RuntimeContextPrompt.Header, StringComparison.Ordinal));
-                                    var feedback = RuntimeMetadataValue(runtime, "completionFeedback");
+                                    var feedback = JObject.Parse((string)JObject.Parse(requests[index])["messages"].Last["content"]);
                                     AssertEqual("decision_rejected", (string)feedback["type"], "semantic correction stays in the actual next request");
                                     AssertEqual("unknown_evidence", (string)feedback["code"], "typed reason survives reflection and compiler projection");
                                     var rejected = JObject.Parse((string)feedback["rejected_response"]["content"]);

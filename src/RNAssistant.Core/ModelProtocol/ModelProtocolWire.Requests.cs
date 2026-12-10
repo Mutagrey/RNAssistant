@@ -191,7 +191,7 @@ namespace RNAssistant.Core.ModelProtocol
                 if (!string.IsNullOrWhiteSpace(request.CompletionFeedback) && request.CompletionFeedback != correction.Message)
                     feedback["runtime_requirement"] = request.CompletionFeedback;
                 if (correction.ClaimIndex.HasValue) feedback["claim_index"] = correction.ClaimIndex.Value;
-                if (correction.RejectedClaim != null) feedback["rejected_claim"] = new JObject {
+                if (correction.ResponseTruncated && correction.RejectedClaim != null) feedback["rejected_claim"] = new JObject {
                     ["content"] = correction.RejectedClaim, ["content_truncated"] = correction.ClaimTruncated };
                 feedback["rejected_response"] = new JObject {
                     ["content"] = correction.RejectedResponse, ["content_truncated"] = correction.ResponseTruncated };

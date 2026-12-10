@@ -30,6 +30,7 @@ namespace RNAssistant.Core.ModelProtocol
                 {
                     var proposal = JObject.Parse(call.Content);
                     if (call.RunId != ordered[0].RunId || call.AcceptedCallOrigin.StepId != ordered[0].AcceptedCallOrigin.StepId ||
+                        !JToken.DeepEquals(proposal["after_change"], template["after_change"]) ||
                         !JToken.DeepEquals(proposal["reason"], template["reason"]) ||
                         !JToken.DeepEquals(proposal["message"], template["message"]) &&
                         !string.IsNullOrEmpty((string)proposal["message"]))

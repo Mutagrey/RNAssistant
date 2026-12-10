@@ -73,6 +73,9 @@ namespace RNAssistant.Core.Models
         Unknown
     }
 
+    [JsonConverter(typeof(StringEnumConverter))]
+    public enum ChangedFileCheck { None, Read, ReadThenVerify }
+
     // The accepted CLI task contract is part of the run record, not a model claim.
     // Assessment is separate from the kernel's lifecycle and tool effect evidence.
     public sealed class WorkspaceRunAcceptance
@@ -80,6 +83,10 @@ namespace RNAssistant.Core.Models
         public List<string> ExpectedFiles { get; set; } = new List<string>();
         public int MinimumVerifiedReads { get; set; }
         public int MinimumVerifiedWrites { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public ChangedFileCheck AfterChange { get; set; }
+        [JsonIgnore] public bool RequireChangedFileReads => AfterChange != ChangedFileCheck.None;
+        [JsonIgnore] public bool NeedsWebVerification => RequireWebVerification || AfterChange == ChangedFileCheck.ReadThenVerify;
         public bool RequireWebVerification { get; set; }
         public WebFunctionalChecks WebChecks { get; set; }
         // Runtime-owned lineage for write-count assessment after typed answers.
@@ -88,12 +95,16 @@ namespace RNAssistant.Core.Models
         public int AcceptedCompleteFileReads { get; set; }
         public int VerifiedFileChanges { get; set; }
         public bool VerifiedWebSnapshot { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> PendingChangedFileReads { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool NeedsOrderedWebVerification { get; set; }
         public WorkspaceAcceptanceState State { get; set; }
         public List<string> MissingFiles { get; set; } = new List<string>();
         public string Error { get; set; }
 
         [JsonIgnore]
         public bool Requested { get { return ExpectedFiles.Count > 0 || MinimumVerifiedReads > 0 ||
-            MinimumVerifiedWrites > 0 || RequireWebVerification; } }
+            MinimumVerifiedWrites > 0 || RequireChangedFileReads || RequireWebVerification; } }
     }
 }

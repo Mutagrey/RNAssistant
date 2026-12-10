@@ -71,7 +71,15 @@ namespace RNAssistant.Cli
             Console.WriteLine("Acceptance: " + acceptance.State +
                 (acceptance.Requested ? "; current complete reads: " + acceptance.AcceptedCompleteFileReads +
                     "; verified writes: " + acceptance.VerifiedFileChanges : " (no independent task checks requested)"));
-            if (acceptance.RequireWebVerification)
+            if (acceptance.RequireChangedFileReads)
+            {
+                Console.WriteLine("Required after changes: " + acceptance.AfterChange);
+                foreach (var file in (acceptance.PendingChangedFileReads ?? new System.Collections.Generic.List<string>()).Take(32))
+                    Console.WriteLine("Read still required: " + Text(file));
+                if (acceptance.NeedsOrderedWebVerification)
+                    Console.WriteLine("A browser check covering the changed versions is required after the reads.");
+            }
+            if (acceptance.NeedsWebVerification)
                 Console.WriteLine("Current files meet required browser checks: " + acceptance.VerifiedWebSnapshot);
             foreach (var file in acceptance.MissingFiles.Take(32)) Console.WriteLine("Missing: " + Text(file));
             if (!string.IsNullOrEmpty(acceptance.Error)) Console.WriteLine("Acceptance error: " + Text(acceptance.Error));

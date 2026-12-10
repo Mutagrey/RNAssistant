@@ -113,7 +113,7 @@ def run_case(root, recover):
                                 assert "OLD_MARKER" not in json.dumps(body), "Superseded claim/body reached the model"
                         response = call("core.read", target="app.js") if recover else finish(request)
                     elif not recover:
-                        assert phase["after"] == 3 and "completionFeedback" in content
+                        assert phase["after"] == 3 and message_body(request["messages"][-1]).get("type") == "decision_rejected"
                         response = finish(request, "not_satisfied",
                             "The external edit requires review before I can finish.")
                     elif phase["after"] == 3:

@@ -97,6 +97,32 @@ The initial request reserves the bounded diagnostic cost before dispatch for bot
 response transports. A short shared repair contract refers to the complete frozen
 instructions and schemas; it does not duplicate the entire main protocol prompt.
 
+### Ordered checks for changed Workspace files
+
+In Workspace Agent mode an `execute` decision can include the optional root
+field `after_change`. The model selects it from the user's request, alongside
+the actual calls. Both transports support the same two values.
+
+| Value | Required observations before claiming completion |
+|---|---|
+| Omitted on all steps | Ordinary task checks apply. A verified automatic snapshot can suffice. |
+| `read` | A complete current `core.read` after the last change of each surviving changed Workspace file. |
+| `read_then_verify` | The same reads followed by a passing `web.verify` covering those revisions. |
+
+The accepted decision records the requirement. A later declaration can strengthen
+it. Omission preserves it through confirmation, resume and answers to questions.
+The requirement applies across the task, including changes preceding its declaration.
+It grants no tool access. Workspace projects `pendingChangedFileReads`,
+`readAfterLastChange` and, when needed, `verifyAfterReads` in `readAcceptance`.
+The kernel can still accept an honest incomplete outcome.
+
+An automatic `resource_observation` identifies its source and `originTool`.
+When the corresponding result is visible, `originEvidence` points to that result.
+The `ref` label describes the version. Only delivered eligible terminal results
+can supply finish citations. Earlier snapshots retain their own freshness labels.
+
+### Result claims
+
 `results[]` entries contain exactly `criterion`, `evidence` (issued eligible
 terminal references such as `E1`) and `assessment`: `satisfied`,
 `partially_satisfied`, `unverified` or `not_satisfied`. Criteria describe original
@@ -421,15 +447,22 @@ unverified claims. An `ok` result or a macro dispatch alone does not prove a
 user-requested effect. Existing effect read-back, unknown-effect guards,
 workspace acceptance and no-replay rules still apply.
 
-Semantic finish correction is separate from format repair. The next request's
-`RUNTIME_CONTEXT.completionFeedback` carries `code`, `reason`, an optional zero-based
-`claim_index`, `rejected_claim` and `rejected_response`. These are quoted diagnostic
+The last service message of the next request carries a semantic finish correction
+as `decision_rejected` with `code`, `reason`, an optional zero-based
+`claim_index` and `rejected_response`. A truncated response can also include
+the selected `rejected_claim`. These are quoted diagnostic
 data, never accepted assistant history or instructions. The response is reconstructed
 from the parsed v8 proposal (including normalized references), not raw provider bytes.
 Its quoted JSON UTF-8 limit is 4 KiB; the reason and selected claim each have a 2 KiB
 limit. `reason_truncated` and each quote's `content_truncated` explicitly mark prefixes;
 omitted fields must not be interpreted as absent from the original proposal.
 Evidence feedback identifies the offending claim and E reference when available.
+
+On a subsequent format error the compiler replaces its own correction message
+with one `format_repair`. Its quote and error describe the latest attempt.
+`finish_requirement` retains the earlier reason, code, limits and any
+`prior_claim_index`. The original frozen history and persisted attempts remain
+available for diagnosis. A user message with matching JSON has no control role.
 
 `AgentKernel` keeps this bounded correction in existing `KernelState` across accepted
 reflection, confirmation and checkpoint restoration. Fresh input, a new terminal

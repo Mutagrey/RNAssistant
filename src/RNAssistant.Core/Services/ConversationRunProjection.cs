@@ -57,7 +57,7 @@ namespace RNAssistant.Core.Services
                 var message = CreateToolCallMessage(new AgentToolCall { Id = call.Id, Name = call.Name,
                     Arguments = arguments }, index == 0 ? response.Message : string.Empty, response.Reason,
                     index == 0 ? completion : null, ToolResultRoles.User,
-                    new AcceptedToolCallOrigin(fact.StepId, fact.SourceModelAttemptId, index, response.ToolCalls.Count));
+                    new AcceptedToolCallOrigin(fact.StepId, fact.SourceModelAttemptId, index, response.ToolCalls.Count), response.AfterChange);
                 message.RunId = fact.Summary.RunId;
                 var encoded = JsonConvert.SerializeObject(arguments);
                 if (payloads != null && encoded.Length > 8192)
@@ -115,7 +115,7 @@ namespace RNAssistant.Core.Services
             string reason,
             RNAssistant.Core.Llm.LlmCompletionResult completion,
             string toolResultRole,
-            AcceptedToolCallOrigin origin)
+            AcceptedToolCallOrigin origin, ChangedFileCheck afterChange = ChangedFileCheck.None)
         {
             if (call == null || string.IsNullOrWhiteSpace(call.Id) || string.IsNullOrWhiteSpace(call.Name) ||
                 string.IsNullOrWhiteSpace(reason) || origin == null)
@@ -125,7 +125,7 @@ namespace RNAssistant.Core.Services
                 {
                     Name = call.Name,
                     Arguments = JObject.FromObject(call.Arguments ?? new Dictionary<string, object>())
-                });
+                }, afterChange);
             var protocolMessage = new ChatMessage { Role = "assistant", Content = content };
             ApplyCompletion(protocolMessage, completion);
             protocolMessage.ResponseProtocolVersion = AgentResponseProtocol.CurrentVersion;

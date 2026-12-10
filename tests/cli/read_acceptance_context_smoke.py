@@ -68,7 +68,7 @@ def run_case(root, ending):
         assert final["completeFileReads"] == 2 and final["acceptance"] == "passed", final
         assert len(requests) == first_run_requests, "Only the existing kernel continues after unmet criteria"
         if ending != "repair":
-            feedback = runtime_metadata(requests[first_done + 1]["messages"][1]["content"])["completionFeedback"]
+            feedback = json.loads(requests[first_done + 1]["messages"][-1]["content"])
             assert feedback["code"] == "workspace_acceptance_unmet" and "1/2" in feedback["reason"], feedback
             assert not any(message["role"] == "assistant" and "Finished." in message.get("content", "")
                            for message in requests[first_done + 1]["messages"]), "Rejected done entered accepted history"
@@ -91,7 +91,7 @@ def run_case(root, ending):
             assert read_progress(requests[6])["expectedFilesWithoutCurrentRead"] == ["app.txt"]
         if ending != "early":
             assert requests[7]["messages"][:-1] == requests[6]["messages"], "Format repair recomputed frozen authority"
-            feedback = runtime_metadata(requests[8]["messages"][1]["content"])["completionFeedback"]
+            feedback = json.loads(requests[8]["messages"][-1]["content"])
             assert feedback["code"] == "workspace_acceptance_unmet" and "0/2" in feedback["reason"], feedback
             assert read_progress(requests[9])["expectedFilesWithoutCurrentRead"] == (["other.txt"] if ending == "repair" else [])
             assert read_progress(requests[10])["expectedFilesWithoutCurrentRead"] == []
@@ -131,9 +131,14 @@ def run_completion_case(root, ending):
         if ending == "repair":
             assert result["acceptance"] == "passed" and result["IterationsUsed"] == 3 and result["ToolStepsUsed"] == 1, result
             request, repaired = scenario.requests[1:3]
-            assert repaired["messages"][:-1] == request["messages"], "Format repair changed the frozen completion feedback"
+            assert repaired["messages"][:-1] == request["messages"][:-1], "Format repair changed frozen task history"
             context = runtime_metadata(request["messages"][1]["content"])
-            feedback = context["completionFeedback"]
+            feedback = json.loads(request["messages"][-1]["content"])
+            repair = json.loads(repaired["messages"][-1]["content"])
+            assert feedback["type"] == "decision_rejected" and repair["type"] == "format_repair"
+            assert repair["finish_requirement"]["reason"] == feedback["reason"]
+            assert "rejected_response" not in repair["finish_requirement"]
+            assert "Preserve completion feedback" in repair["rejected_response"]["content"]
             assert feedback["code"] == "workspace_acceptance_unmet"
             assert "Missing required files" in feedback["reason"] and "0/1" in feedback["reason"]
             assert "readAcceptance" not in context and "webAcceptance" not in context
@@ -142,10 +147,43 @@ def run_completion_case(root, ending):
         print("PASS explicit completion criteria:", ending)
 
 
+def run_declared_read(root):
+    with Scenario(root) as scenario:
+        (scenario.workspace / "a.txt").write_text("before")
+        read = call("core.read", target="a.txt")
+        scenario.responses.extend([
+            dict(read, after_change="read"),
+            call("core.write", target="a.txt", content="after"),
+            DONE,
+            {"action": "finish", "reason": "Check.", "outcome": "completed", "message": "Missing the read.",
+             "results": [{"criterion": "Read", "evidence": [], "assessment": "partially_satisfied"}]},
+            read, DONE,
+        ])
+        waiting = scenario.json("run", "--message", "Replace before with after in a.txt and reread the file.",
+                                "--response-mode", "json_schema", "--auto-confirm", "off", code=3)
+        result = scenario.json("approve", "--session", waiting["SessionId"], "--pending", waiting["pendingId"],
+                               "--response-mode", "json_schema")
+        assert result["acceptance"] == "passed" and result["afterChange"] == "Read", result
+        requests = scenario.requests
+        assert '"after_change"' in json.dumps(requests[0]["response_format"]["json_schema"])
+        assert read_progress(requests[2])["pendingChangedFileReads"] == ["a.txt"]
+        earlier = json.loads(requests[3]["messages"][-1]["content"])
+        merged = json.loads(requests[4]["messages"][-1]["content"])
+        assert earlier["code"] == "workspace_acceptance_unmet"
+        assert merged["code"] == "contradictory_outcome"
+        assert merged["finish_requirement"]["reason"] == earlier["reason"]
+        assert "Missing the read." in merged["rejected_response"]["content"]
+        assert requests[4]["messages"][:-1] == requests[3]["messages"][:-1]
+        assert "Finished." not in json.dumps(requests[4]["messages"])
+        assert read_progress(requests[5])["readAfterLastChange"] == ["a.txt"]
+        print("PASS declared read survives confirmation, restart and combined finish repair")
+
+
 def main():
     if not CLI.is_file():
         raise SystemExit("Build src/RNAssistant.Cli/RNAssistant.Cli.csproj first.")
     with TemporaryDirectory(prefix="rna-read-acceptance-") as folder:
+        run_declared_read(Path(folder) / "declared")
         for ending in ("early", "repair", "late_edit"):
             run_case(Path(folder) / ending, ending)
         for ending in ("repair", "plain", "blocked", "needs_input"):

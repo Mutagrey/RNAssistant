@@ -182,6 +182,7 @@ namespace RNAssistant.Runtime
             var message = UserQuestionAnswers.Accept(pending.QuestionSet, answers);
             var previous = session.LastRun.WorkspaceAcceptance;
             var acceptance = WorkspaceAcceptanceEvaluator.Prepare(previous);
+            acceptance.AfterChange = previous?.AfterChange ?? ChangedFileCheck.None;
             var prior = previous?.PriorQuestionRunIds ?? new List<string>();
             if (prior.Count >= 256 || prior.Any(string.IsNullOrWhiteSpace) || prior.Contains(pending.RunId) ||
                 prior.Distinct(StringComparer.Ordinal).Count() != prior.Count)

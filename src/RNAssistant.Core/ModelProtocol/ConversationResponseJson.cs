@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.Models;
 
 namespace RNAssistant.Core.ModelProtocol
 {
@@ -68,6 +69,7 @@ namespace RNAssistant.Core.ModelProtocol
             }
             var unsupported = root.Properties().FirstOrDefault(property =>
                 property.Name != "action" && property.Name != "reason" && property.Name != "message" && property.Name != specialized &&
+                !(action == ConversationResponse.ExecuteAction && property.Name == "after_change") &&
                 !(action == ConversationResponse.FinishAction && property.Name == "outcome"));
             if (unsupported != null)
                 return Fail(ConversationResponseError.WrongActionFields, "action=" + action + " forbids root field " + unsupported.Name + ".");
@@ -125,7 +127,18 @@ namespace RNAssistant.Core.ModelProtocol
                         DescribeFieldNames(duplicate.Select(property => property.Name)) + ".");
                 parsedCalls.Add(new ConversationToolCall { Name = (string)call["name"], Arguments = arguments });
             }
-            return ConversationResponseParseResult.Ok(new ConversationResponse(ConversationResponse.ExecuteAction, reason, message, calls: parsedCalls));
+            var afterChange = ChangedFileCheck.None;
+            if (root.TryGetValue("after_change", out var check))
+            {
+                switch (check.Type == JTokenType.String ? (string)check : null)
+                {
+                    case "read": afterChange = ChangedFileCheck.Read; break;
+                    case "read_then_verify": afterChange = ChangedFileCheck.ReadThenVerify; break;
+                    default: return Fail(ConversationResponseError.WrongActionFields, "Use after_change=read or read_then_verify only for a required separate file read. Otherwise omit it.");
+                }
+            }
+            return ConversationResponseParseResult.Ok(new ConversationResponse(ConversationResponse.ExecuteAction, reason, message,
+                calls: parsedCalls, afterChange: afterChange));
         }
 
         private static string TokenKind(JToken token)

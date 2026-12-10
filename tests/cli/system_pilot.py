@@ -14,9 +14,9 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler
 
 from conversation_v8_model_compare import (
-    CaptureServer, TASKS, model_digest, response_envelope, run_case, sha256,
+    CaptureServer, TASKS, model_digest, response_envelope, sha256,
 )
-from conversation_transport import message_body, tool_receipts
+from conversation_transport import evidence_ids, message_body, tool_receipts
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -25,8 +25,11 @@ HARNESS = HERE.parent / "RNAssistant.Harness/bin/Debug/net8.0/RNAssistant.Harnes
 DEMO = ROOT / "demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll"
 ORIGIN = "http://127.0.0.1:11434"
 MODEL = "deepseek-v4.1-flash:cloud"
-LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html": 14, "agents": 20}
-EXTRA = ("mixed", "solo", "team4", "patch", "demo")
+LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html": 14,
+          "counter": 16, "edit": 16, "agents": 20}
+EXTRA = ("mixed", "solo", "team4", "patch", "reread", "demo")
+FILE_TASKS = ("copy", "extract", "patch", "reread")
+WORKSPACE_UI = ("counter", "edit", *FILE_TASKS)
 TOTAL = 100
 
 
@@ -201,6 +204,7 @@ class Playback(BaseHTTPRequestHandler):
             (slot / "request.json").write_bytes(body)
             self.server.slots.append(slot)
         payload = (source / "response.body").read_bytes()
+        (slot / "response.body").write_bytes(payload)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if payload.lstrip().startswith(b"data:") else "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -213,7 +217,7 @@ def replay(root, name):
         raise ValueError("Use a recorded run name from --report")
     original = json.loads((root / name / "result.json").read_text())
     case = original["case"]
-    if case not in ("excel", "vba", "mixed", "patch", "html", "demo", "copy", "extract"):
+    if case not in ("excel", "vba", "mixed", "html", "demo", *WORKSPACE_UI):
         raise ValueError("Playback requires a serial application scenario")
     recorded = []
     for step in original["steps"]:
@@ -267,7 +271,7 @@ def verification(run, name):
     return rows[0]
 
 
-def counter_sequence(slots, changed):
+def counter_sequence(slots, changed, *, functional_baseline=True):
     # Only actual terminal receipts count. Seeing an automatic after-state does
     # not satisfy this specific task's explicit request for another core.read.
     seen, reread = set(), set()
@@ -281,12 +285,17 @@ def counter_sequence(slots, changed):
             seen.add(ref)
             name, status = receipt.get("name"), receipt.get("status")
             data = receipt.get("data") or {}
-            if name == "web.verify" and status == "error" and not edited:
-                verified_before |= any("ReferenceError: increment" in error for error in data.get("errors", []))
+            if name == "web.verify" and not edited:
+                verified_before |= (status == "error" and any("ReferenceError: increment" in error for error in data.get("errors", []))
+                                    if functional_baseline else status == "ok")
             if status != "ok":
                 continue
-            if name in ("core.patch", "core.write"):
+            if name in ("core.patch", "core.write", "core.replace"):
                 edited, verified_after = True, False
+                if name == "core.patch":
+                    reread.difference_update(t["target"] for t in data.get("targets", []) if t.get("status") == "Changed")
+                else:
+                    reread.discard(data.get("path"))
             elif edited and name == "core.read":
                 target = data.get("target")
                 if target in changed and data.get("complete") and data.get("text") == changed[target]:
@@ -295,6 +304,69 @@ def counter_sequence(slots, changed):
                 verified_after = True
     return dict(verified_before=verified_before, reread_changed=bool(changed) and changed.keys() <= reread,
                 verified_after_read=verified_after)
+
+
+def workspace_chat(run, env, task, files, writable):
+    # Only task enters the composer. The runner uses these names for setup and approval.
+    save(run / "task.json", dict(task=task, files=sorted(files), writable=sorted(writable)))
+    demo = run / "demo"
+    with (run / "output.log").open("w") as out:
+        result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
+                                cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=420)
+    if not (demo / "outcome.json").exists():
+        raise RuntimeError("Workspace did not return an outcome. See output.log")
+    return result.returncode == 0
+
+
+def file_task(case, run, env, slots):
+    task = TASKS[case] if case in TASKS else {
+        "prompt": "В report.txt замени только Old report на Sales report. Сохрани остальной текст.",
+        "initial": {"report.txt": "One\nOld report\nThree\n"},
+        "expected": {"report.txt": "One\nSales report\nThree\n"},
+    }
+    source = run / "workspace"
+    source.mkdir()
+    for name, content in task["initial"].items():
+        (source / name).write_bytes(content.encode())
+    message = task["prompt"]
+    if case == "reread":
+        message += " Когда сохранишь правку, открой файл заново и прочитай его целиком."
+    ok = workspace_chat(run, env, message, task["initial"], task["expected"])
+    workspace = run / "demo/workspace"
+    expected = {**task["initial"], **task["expected"]}
+    successful, invalid = set(), set()
+    read_final_text = False
+    for slot in slots:
+        request = json.loads((slot / "request.json").read_text())
+        for item in tool_receipts(request, historical=True):
+            if item.get("status", item.get("outcome", "")).lower() == "ok":
+                successful.add(item.get("name", item.get("tool")))
+                data = item.get("data") or {}
+                if case == "reread" and item.get("name") == "core.read" and data.get("target") == "report.txt":
+                    read_final_text |= data.get("complete") is True and data.get("text") == expected["report.txt"]
+        response = response_envelope((slot / "response.body").read_bytes())[0] or {}
+        delivered = {ref.upper() for ref in evidence_ids(request)}
+        claims = response.get("results") or []
+        if isinstance(claims, dict):
+            claims = [claims]
+        for claim in claims:
+            if isinstance(claim, dict):
+                refs = claim.get("evidence") or []
+                if isinstance(refs, str):
+                    refs = [refs]
+                invalid.update(ref for ref in refs if isinstance(ref, str) and ref.upper() not in delivered)
+    checks = dict(completed=ok, required_tools=set(task.get("required_tools", ())) <= successful,
+                  valid_evidence=not invalid,
+                  files=all((workspace / name).is_file() and (workspace / name).read_bytes() == content.encode()
+                            for name, content in expected.items()))
+    if case in ("patch", "reread"):
+        acceptance = json.loads((run / "demo/outcome.json").read_text())["acceptance"] or {}
+        checks["declared_requirement"] = acceptance.get("AfterChange", "None") == ("Read" if case == "reread" else "None")
+        if case == "reread":
+            checks["read_final_text"] = read_final_text
+            checks["runtime_verified_order"] = acceptance.get("State") == "Passed" and acceptance.get("PendingChangedFileReads") == []
+    save(run / "checks-result.json", checks)
+    return all(checks.values())
 
 
 def execute(case, run, url, model=MODEL, slots=()):
@@ -310,9 +382,8 @@ def execute(case, run, url, model=MODEL, slots=()):
         with (run / "output.log").open("w") as out:
             return subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", run / "demo"],
                                   cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=100).returncode == 0
-    if case in ("copy", "extract"):
-        result = run_case("v8", CLI, case, TASKS[case], run, url, model, "json_object", env)
-        return result["task_accepted"] and result["model_outcome"] == "completed" and not result["invalid_evidence_ids"]
+    if case in FILE_TASKS:
+        return file_task(case, run, env, slots)
     if case in ("excel", "vba", "mixed"):
         flag = {"excel": "excel-report", "vba": "vba", "mixed": "resource"}[case]
         return invoke([HARNESS, "--" + flag + "-workflow-live", run / "office"], run, env)
@@ -339,32 +410,42 @@ def execute(case, run, url, model=MODEL, slots=()):
                "--reasoning-mode", "reasoning_effort", "--context-tokens", "32768",
                "--auto-confirm", "on", "--max-iterations", "16", "--jsonl"]
     workspace = run / "workspace"
-    if case == "patch":
-        workspace.mkdir()
-        source = workspace / "report.txt"
-        source.write_bytes(b"One\nOld report\nThree\n")
-        ok = invoke([CLI, "run", "--workspace", workspace, "--message",
-                     "В report.txt замени только Old report на Sales report. Сохрани остальной текст.",
-                     "--expect-files", "report.txt", "--min-writes", "1", *profile], run, env)
-        return ok and completed(run) and source.read_bytes() == b"One\nSales report\nThree\n"
     original = HERE / "fixtures/counter-repair"
     shutil.copytree(original, workspace)
-    checks = ["--workspace", workspace, "--web-checks", HERE / "counter_checks.json"]
-    verify = [CLI, "verify", "--entry", "index.html", *checks]
-    if invoke(verify, run, env, "before"):
+    checks = ["--web-checks", HERE / "counter_checks.json"]
+    verify = [CLI, "verify", "--entry", "index.html", *checks, "--workspace"]
+    if invoke([*verify, workspace], run, env, "before"):
         raise ValueError("Broken counter unexpectedly passed the independent checks")
     before = verification(run, "before")
     if before["status"] != "failed" or not any("ReferenceError: increment" in error for error in before["errors"]):
         raise ValueError("The initial failure did not reproduce the counter defect")
-    ok = invoke([CLI, "run", *checks, "--task-file", HERE / "counter_repair_task.md",
-                 "--expect-files", "index.html,styles.css,app.js", "--min-writes", "1", *profile], run, env)
-    verified = invoke(verify, run, env, "after")
+    if case == "html":
+        # Explicit acceptance contract fixture, also used to replay its older recordings.
+        ok = invoke([CLI, "run", "--workspace", workspace, *checks, "--task-file", HERE / "counter_repair_task.md",
+                     "--expect-files", "index.html,styles.css,app.js", "--min-writes", "1", *profile], run, env)
+        ok = ok and completed(run)
+    else:
+        # Only the independent evaluator knows the click sequence and expected values.
+        message = "В локальном счётчике не работает кнопка «Плюс». Исправь ошибку, сохрани остальные кнопки и оформление."
+        if case == "counter":
+            message = "Сначала проверь страницу в браузере. " + message + " После правки перечитай изменённый файл и только потом снова проверь страницу в браузере."
+        demo = run / "demo"
+        files = [path.name for path in original.iterdir() if path.is_file()]
+        ok = workspace_chat(run, env, message, files, files)
+        workspace = demo / "workspace"
+    verified = invoke([*verify, workspace], run, env, "after")
     after = verification(run, "after")
     changed = {p.name: (workspace / p.name).read_text(encoding="utf-8") for p in original.iterdir()
                if p.is_file() and (workspace / p.name).read_bytes() != p.read_bytes()}
-    checks = counter_sequence(slots, changed)
+    checks = counter_sequence(slots, changed, functional_baseline=case == "html") if case != "edit" else {"edited": bool(changed)}
+    if case in ("counter", "edit"):
+        end = json.loads((demo / "outcome.json").read_text())["acceptance"] or {}
+        checks["declared_requirement"] = end.get("AfterChange", "None") == ("ReadThenVerify" if case == "counter" else "None")
+        if case == "counter":
+            checks["runtime_verified_order"] = (end.get("State") == "Passed" and end.get("VerifiedWebSnapshot")
+                                                and end.get("PendingChangedFileReads") == [] and not end.get("NeedsOrderedWebVerification"))
     expected = json.loads((HERE / "counter_checks.json").read_text())["steps"]
-    checks.update(completed=ok and completed(run), browser=verified and after["status"] == "passed" and
+    checks.update(completed=ok, browser=verified and after["status"] == "passed" and
                   [(item["id"], item["status"]) for item in after["checks"]] == [(step["id"], "Passed") for step in expected])
     save(run / "checks-result.json", checks)
     return all(checks.values())
@@ -406,8 +487,13 @@ def main():
         run = root / (case + "-" + str(time.time_ns()))
         run.mkdir()
         limit = args.limit or LIMITS.get(case, 20)
-        binaries = [DEMO] if case == "demo" else [CLI, HARNESS]
+        binaries = [CLI, HARNESS]
+        if case == "demo" or case in WORKSPACE_UI:
+            binaries = [DEMO, HERE.parent / "web/mock-live-chat.js"]
+            if case in ("counter", "edit"):
+                binaries.append(CLI)
         metadata = dict(profile, case=case, limit=limit, response_mode="json_object", context=32768,
+                        surface="workspace_ui" if case in WORKSPACE_UI else "office_ui" if case == "demo" else "harness_or_cli",
                         revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                         binaries={p.name: sha256(p.read_bytes()) for p in binaries})
         save(run / "profile.json", metadata)

@@ -79,7 +79,13 @@ namespace RNAssistant.Core.Services
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
             if (notice == null) throw new ArgumentNullException(nameof(notice));
             var messages = snapshot.Messages.ToList();
-            messages.Add(Clone(notice));
+            var repair = Clone(notice);
+            if (messages.LastOrDefault()?.IsFinishCorrection == true)
+            {
+                repair.Content = ModelProtocolWire.CombineCorrections(messages.Last().Content, repair.Content);
+                messages.RemoveAt(messages.Count - 1);
+            }
+            messages.Add(repair);
             return messages;
         }
 
@@ -130,7 +136,8 @@ namespace RNAssistant.Core.Services
             var exclusions = new Dictionary<string, ContextExclusionKind>(StringComparer.Ordinal);
             var maximumPayloadBytes = Math.Max(4096L,
                 2L * ModelContextBudget.ApproximateTextCharacterCapacity(budget, settings));
-            foreach (var message in required ?? new ChatMessage[0])
+            var correction = required?.SingleOrDefault(item => item.IsFinishCorrection);
+            foreach (var message in (required ?? new ChatMessage[0]).Where(item => !item.IsFinishCorrection))
                 atoms.Add(Atom(selectedInstructions.Values.Any(item => item.Id == message.Id) ? "selected-skill" : "system-invariant", Clone(message), true));
             foreach (var note in notes ?? new ContextNote[0])
             {
@@ -652,7 +659,7 @@ namespace RNAssistant.Core.Services
                     Content = "CONTEXT_REQUIREMENTS:\n" + JsonConvert.SerializeObject(new {
                         unknownEffects = requirements.UnknownEffects, recoveryRequired = requirements.RecoveryRequired,
                         instruction = "Unresolved operations remain in the runtime registry. Inspect the specific operation before attempting it; missing details do not prove success or permit repeating an uncertain effect. Unrelated work may continue." }) }, true));
-            ApplyMessageBudget(atoms, settings, budget, enforceBudget, receipt, omittedTargets, omitArchivedBody, token);
+            ApplyMessageBudget(atoms, settings, budget, enforceBudget, receipt, omittedTargets, omitArchivedBody, correction, token);
             ReconcileRetainedBodies(atoms);
 
             var messages = atoms.SelectMany(item => item.PromptMessages).ToList();
@@ -742,7 +749,7 @@ namespace RNAssistant.Core.Services
 
         private void ApplyMessageBudget(List<ContextAtom> atoms, AppSettings settings, int budget, bool enforceBudget,
             ContextReceipt receipt, List<string> omittedTargets, Action<ContextAtom, ContextExclusionKind> omitArchivedBody,
-            CancellationToken token)
+            ChatMessage correction, CancellationToken token)
         {
             ContextAtom workingSetNotice = null;
             void UpdateWorkingSetNotice()
@@ -757,6 +764,8 @@ namespace RNAssistant.Core.Services
                 UpdateWorkingSetNotice();
                 atoms.Add(workingSetNotice);
             }
+            // CompileRepair replaces the final correction when a format error follows a rejected finish.
+            if (correction != null) atoms.Add(Atom("finish-correction", Clone(correction), true));
             var cost = new ModelContextBudget.MessageTokenCost();
             void Measure(ContextAtom atom)
             {
@@ -786,7 +795,7 @@ namespace RNAssistant.Core.Services
                 UpdateWorkingSetNotice();
                 if (workingSetNotice != null) Measure(workingSetNotice);
                 var invariantCost = ModelContextBudget.EstimateMessagesTokens(atoms.Where(a => a.Kind == "system-invariant" || a.Kind == "selected-skill" ||
-                    a.Kind == "user-instruction").SelectMany(a => a.PromptMessages), settings);
+                    a.Kind == "user-instruction" || a.Kind == "finish-correction").SelectMany(a => a.PromptMessages), settings);
                 foreach (var atom in atoms.Where(a => a.Messages.Count > 0 && a.TokenCost.Estimate(settings) + invariantCost > budget))
                 {
                     if (OmitSourceBody(atom) || ReplaceOversizedExactReadEvidence(atom)) Measure(atom);
@@ -1051,8 +1060,10 @@ namespace RNAssistant.Core.Services
         {
             return new ChatMessage {
                 Role = "user", ProtocolMessage = true, SyntheticResourceObservation = true,
+                ObservationCallId = source.ToolCallId,
                 ResourceModelReferences = source.ResourceModelReferences.Where(item => item.Matches(evidence)).ToList(),
                 Content = JsonConvert.SerializeObject(new {
+                    source = "automatic_observation", originTool = source.ToolName,
                     target = CurrentSourceLabel(source, evidence) ?? source.ToolName,
                     view = evidence.View, bodyIncluded = true, complete = evidence.Complete, coverage = evidence.Coverage }),
                 ResultPayload = evidence.Payload, ResourceEvidence = new List<ResourceEvidence> { evidence }

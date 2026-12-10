@@ -100,7 +100,9 @@ namespace RNAssistant.Core.Persistence
                     var progress = byAlias[invalid].Message.ExecutionProgress;
                     var guidance = progress.OpaqueActionCompleted
                         ? "A normal opaque return proves invocation only. Report the effect as unverified or partially_satisfied, or cite an observation that verifies it."
-                        : "Only successful results can support satisfied. Describe earlier failures in message. If later evidence verifies the requested outcome, cite only that evidence for the outcome. Otherwise report the limitation.";
+                        : "Only successful results can support satisfied. Describe earlier failures in message. " +
+                          "If a required initial check reproduced a defect, report that observation in message. Group it with the repair and cite the later successful verification for the fix. " +
+                          "If work remains, continue or report the limitation.";
                     return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "].assessment=satisfied cites " +
                         invalid + " (" + progress.Outcome + "). " + guidance +
                         " Do not repeat an accepted operation merely to change its citation.", index);

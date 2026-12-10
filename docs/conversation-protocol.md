@@ -808,9 +808,16 @@ unknown-effect health/non-replay, source currency and mutation guards remain
 authoritative and cannot be cleared by a task-list update. Target-model evaluation
 is still necessary; the runtime cannot guarantee that a model's conclusion is true.
 
-The development workspace CLI can accept explicit file/count postconditions with
+Workspace Agent supports [ordered file checks](protocols/CONVERSATION_RESPONSE_V8.md#ordered-checks-for-changed-workspace-files)
+from ordinary user requests. The model declares the requirement on an execute
+decision. The shared application port checks the ordered terminal facts, current
+file identity and revision, coverage and browser snapshot. This works through
+project chat admission and CLI submission. Undeclared prose remains a model
+judgment. Acceptance exposes the active requirement separately from the outcome.
+
+The development workspace CLI can also accept explicit file/count postconditions with
 the user task. It saves that contract in the run record before model dispatch,
-checks it before accepting `done` and assesses it again after the kernel terminates.
+checks it before accepting a completed finish and assesses it again after the kernel terminates.
 Current expected files are read through
 the file owner; read minimums count distinct complete file observations with
 current authority evidence, and write minimums count verified changed file
@@ -818,17 +825,19 @@ effects. The final assessment remains a separate durable fact and exit condition
 It does not prove arbitrary semantic quality or replace browser evidence.
 
 For requested workspace criteria only, the application port refreshes actual
-file/read/browser authority after the model returns a valid `done`. The kernel
+file/read/browser authority after the model returns a valid finish. The kernel
 receives a typed completion rejection when criteria are unmet or refresh is
 unavailable. It persists a running summary with reason
 `completion_requirements_unmet` before another dispatch; the rejected answer is
 not accepted assistant history and allocates no call IDs. The next fresh request
-gets the concrete unmet conditions in `RUNTIME_CONTEXT.completionFeedback`.
-This required field follows current results, participates in budgeting and stays
-frozen during format repair. An accepted response clears the previous feedback.
+gets the concrete unmet conditions in a final `decision_rejected` service message.
+The compiler budgets this correction alongside current results. During format
+repair, one diagnostic carries the active requirement and the latest error.
+Reflection preserves the correction. Fresh input, a dispatched terminal result
+or an accepted finish clears it.
 
 Continuation uses the same kernel, run/session, cumulative iteration/tool limits
-and effect/recovery guards. Each rejected `done` spends one ordinary iteration;
+and effect/recovery guards. Each rejected finish spends one ordinary iteration;
 no format-repair allowance or outer loop is added. Cancellation and failed
 persistence stop continuation. Unknown effects never become safe to replay.
 `blocked`, `needs_input`, user questions, confirmation and tasks without explicit
@@ -838,7 +847,7 @@ completion. Office does not opt into this workspace-specific check.
 When a workspace task has a read minimum, each model request also contains a
 typed `RUNTIME_CONTEXT.readAcceptance`: current distinct complete file reads,
 the required/remaining count and expected paths without a current read. The
-runtime derives it from this run's accepted `common.resources_read` facts using
+runtime derives it from this run's accepted `core.read` facts using
 the same currency predicate as final acceptance and the exact frozen authority
 passed to `ModelContextCompiler`. Creation, mutation read-back, browser source
 evidence and previous runs do not increase this count. A later edit invalidates

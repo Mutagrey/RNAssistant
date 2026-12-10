@@ -70,9 +70,10 @@ namespace RNAssistant.Runtime
             acceptance.Error = null;
             acceptance.AcceptedCompleteFileReads = 0;
             acceptance.VerifiedWebSnapshot = false;
-            var completeReads = CompleteFileReads(runId);
-            var writeRuns = new HashSet<string>(acceptance.PriorQuestionRunIds ?? new List<string>(), StringComparer.Ordinal)
-            { runId };
+            acceptance.PendingChangedFileReads = null;
+            acceptance.NeedsOrderedWebVerification = false;
+            var writeRuns = TaskRuns(runId, acceptance);
+            var completeReads = CompleteFileReads(runId, acceptance);
             acceptance.VerifiedFileChanges = _session.Messages.Where(item => writeRuns.Contains(item.RunId))
                 .Sum(VerifiedWorkspaceFileChanges);
             try
@@ -83,8 +84,11 @@ namespace RNAssistant.Runtime
                 foreach (var path in completeReads.Select(read => read.Target).Distinct(StringComparer.Ordinal))
                     RefreshFile(path);
                 var frozen = _files.CaptureAuthority(completeReads.Select(read => read.Evidence));
-                acceptance.AcceptedCompleteFileReads = CurrentCompleteFileReads(completeReads, frozen).Count;
-                acceptance.VerifiedWebSnapshot = acceptance.RequireWebVerification && AssessWebVerification(runId, acceptance, null);
+                var reads = AssessReads(runId, acceptance, completeReads, frozen);
+                acceptance.AcceptedCompleteFileReads = reads.CurrentCompleteFileReads;
+                acceptance.PendingChangedFileReads = reads.PendingChangedFileReads;
+                acceptance.VerifiedWebSnapshot = acceptance.NeedsWebVerification && AssessWebVerification(runId, acceptance, null);
+                acceptance.NeedsOrderedWebVerification = reads.VerifyAfterReads;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -110,7 +114,13 @@ namespace RNAssistant.Runtime
                 unmet.Add("Current complete file reads: " + acceptance.AcceptedCompleteFileReads + "/" + acceptance.MinimumVerifiedReads);
             if (acceptance.VerifiedFileChanges < acceptance.MinimumVerifiedWrites)
                 unmet.Add("Verified file changes: " + acceptance.VerifiedFileChanges + "/" + acceptance.MinimumVerifiedWrites);
-            if (acceptance.RequireWebVerification && !acceptance.VerifiedWebSnapshot)
+            if (acceptance.PendingChangedFileReads?.Count > 0)
+                unmet.Add("Use core.read on each complete current file after its last change: " +
+                    JsonConvert.SerializeObject(acceptance.PendingChangedFileReads) +
+                    (acceptance.AfterChange == ChangedFileCheck.ReadThenVerify ? ". Then run web.verify" : ""));
+            else if (acceptance.NeedsOrderedWebVerification && acceptance.VerifiedWebSnapshot)
+                unmet.Add("Run web.verify after the required reads on a snapshot covering the changed files");
+            else if (acceptance.NeedsWebVerification && !acceptance.VerifiedWebSnapshot)
                 unmet.Add("Required browser checks have no passing verification on the current files; repair as needed and run web.verify");
             return unmet.Count == 0 ? null : string.Join(". ", unmet) + ".";
         }
@@ -122,19 +132,31 @@ namespace RNAssistant.Runtime
 
         private static int VerifiedWorkspaceFileChanges(ChatMessage fact)
         {
+            return FileChanges(fact).Count();
+        }
+
+        private static IEnumerable<(string Uri, bool Deleted, string Target)> FileChanges(ChatMessage fact)
+        {
             var effect = fact.ResourceEffect;
-            if (effect == null || !ResourceMutationToolCatalog.Owns(fact.ToolName)) return 0;
+            if (effect == null || !ResourceMutationToolCatalog.Owns(fact.ToolName)) yield break;
             var wire = ReadResult(fact);
-            if (wire == null) return 0;
+            if (wire == null) yield break;
             // A partial patch can change individual files even when the overall call failed.
             if (fact.ToolName == ResourceMutationToolCatalog.Patch && effect.Targets != null)
-                return effect.Targets.Count(target => target.Status == ResourceTargetStatus.Changed &&
-                    (target.Source?.Uri.StartsWith("rna://file/", StringComparison.Ordinal) == true ||
-                     target.After?.Uri.StartsWith("rna://file/", StringComparison.Ordinal) == true));
+            {
+                foreach (var target in effect.Targets.Where(item => item.Status == ResourceTargetStatus.Changed))
+                {
+                    var uri = target.After?.Uri ?? target.Source?.Uri;
+                    if (uri?.StartsWith("rna://file/", StringComparison.Ordinal) == true)
+                        yield return (uri, false, target.Target);
+                }
+                yield break;
+            }
             if (wire.Result.Status != ToolResultStatus.Ok ||
                 (effect.Outcome != ResourceEffectOutcome.VerifiedChanged && effect.Outcome != ResourceEffectOutcome.Restored))
-                return 0;
-            return effect.Impacts.Any(impact => impact.Identity.Uri.StartsWith("rna://file/", StringComparison.Ordinal)) ? 1 : 0;
+                yield break;
+            foreach (var impact in effect.Impacts.Where(item => item.Identity.Uri.StartsWith("rna://file/", StringComparison.Ordinal)))
+                yield return (impact.Identity.Uri, impact.After == null, null);
         }
 
         internal static bool PluginSourceHasUncheckedChanges(ChatSession session, string runId)
@@ -153,9 +175,23 @@ namespace RNAssistant.Runtime
         internal WorkspaceReadAcceptance ProjectReads(string runId, WorkspaceRunAcceptance acceptance,
             ResourceAuthoritySnapshotSet frozen)
         {
-            if (acceptance == null || acceptance.MinimumVerifiedReads <= 0) return null;
-            var reads = CurrentCompleteFileReads(CompleteFileReads(runId), frozen);
-            return new WorkspaceReadAcceptance
+            if (acceptance == null || acceptance.MinimumVerifiedReads <= 0 && !acceptance.RequireChangedFileReads) return null;
+            return AssessReads(runId, acceptance, CompleteFileReads(runId, acceptance), frozen);
+        }
+
+        private static HashSet<string> TaskRuns(string runId, WorkspaceRunAcceptance acceptance)
+        {
+            return new HashSet<string>(acceptance.PriorQuestionRunIds ?? new List<string>(), StringComparer.Ordinal) { runId };
+        }
+
+        private WorkspaceReadAcceptance AssessReads(string runId, WorkspaceRunAcceptance acceptance,
+            IReadOnlyList<CompleteFileRead> completeReads, ResourceAuthoritySnapshotSet frozen)
+        {
+            var reducer = new EvidenceStateReducer();
+            var current = completeReads.Where(read => reducer.IsCurrentExactText(read.Evidence, read.Evidence.Resource, frozen)).ToArray();
+            var reads = current.Where(read => read.RunId == runId)
+                .GroupBy(read => read.Evidence.Resource.Uri, StringComparer.Ordinal).Select(group => group.Last()).ToList();
+            var result = new WorkspaceReadAcceptance
             {
                 CurrentCompleteFileReads = reads.Count,
                 MinimumCompleteFileReads = acceptance.MinimumVerifiedReads,
@@ -163,20 +199,60 @@ namespace RNAssistant.Runtime
                 ExpectedFilesWithoutCurrentRead = acceptance.ExpectedFiles.Except(
                     reads.Select(read => read.Target), StringComparer.Ordinal).ToArray()
             };
+            if (!acceptance.RequireChangedFileReads) return result;
+
+            // Replay terminal results in chat order. A later write reopens only its
+            // own obligation. Extra reads after a valid check cannot undo that check.
+            var runs = TaskRuns(runId, acceptance);
+            var byMessage = current.ToLookup(read => read.MessageId, StringComparer.Ordinal);
+            var changed = new Dictionary<string, string>(StringComparer.Ordinal);
+            var readAfterChange = new Dictionary<string, ResourceRef>(StringComparer.Ordinal);
+            var checkedAfterRead = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var fact in _session.Messages.Where(item => runs.Contains(item.RunId)))
+            {
+                foreach (var change in FileChanges(fact))
+                {
+                    readAfterChange.Remove(change.Uri);
+                    checkedAfterRead.Remove(change.Uri);
+                    if (change.Deleted)
+                    {
+                        changed.Remove(change.Uri);
+                        continue;
+                    }
+                    var evidence = fact.ResourceEvidence?.FirstOrDefault(item => item.Resource.Uri == change.Uri);
+                    changed[change.Uri] = change.Target ?? ModelContextCompiler.CurrentSourceLabel(fact, evidence) ?? fact.ToolName;
+                }
+                foreach (var read in byMessage[fact.Id])
+                    if (changed.ContainsKey(read.Evidence.Resource.Uri))
+                        readAfterChange[read.Evidence.Resource.Uri] = read.Evidence.Resource;
+                if (fact.RunId != runId || fact.ToolName != "web.verify" || !ToolProtocolMessages.IsResult(fact)) continue;
+                checkedAfterRead.Clear();
+                if (ReadResult(fact)?.Result.Status != ToolResultStatus.Ok) continue;
+                foreach (var item in fact.ResourceEvidence)
+                    if (readAfterChange.TryGetValue(item.Resource.Uri, out var read) && read.Revision == item.Resource.Revision)
+                        checkedAfterRead.Add(item.Resource.Uri);
+            }
+            result.PendingChangedFileReads = changed.Where(pair => !readAfterChange.ContainsKey(pair.Key)).Select(pair => pair.Value).ToList();
+            result.ReadAfterLastChange = readAfterChange.Keys.Select(uri => changed[uri]).ToArray();
+            result.VerifyAfterReads = acceptance.AfterChange == ChangedFileCheck.ReadThenVerify && checkedAfterRead.Count != changed.Count;
+            return result;
         }
 
         private sealed class CompleteFileRead
         {
+            public string RunId { get; set; }
+            public string MessageId { get; set; }
             public string Target { get; set; }
             public ResourceEvidence Evidence { get; set; }
         }
 
         // The final assessment and model projection use the same accepted read
         // facts and pure currency predicate. Neither grants model write authority.
-        private IReadOnlyList<CompleteFileRead> CompleteFileReads(string runId)
+        private IReadOnlyList<CompleteFileRead> CompleteFileReads(string runId, WorkspaceRunAcceptance acceptance)
         {
+            var runs = acceptance.RequireChangedFileReads ? TaskRuns(runId, acceptance) : new HashSet<string> { runId };
             var reads = new List<CompleteFileRead>();
-            foreach (var fact in _session.Messages.Where(item => item.RunId == runId && item.ProtocolMessage &&
+            foreach (var fact in _session.Messages.Where(item => runs.Contains(item.RunId) && item.ProtocolMessage &&
                 item.ToolName == "core.read" && !string.IsNullOrWhiteSpace(item.ToolCallId)))
             {
                 var wire = ReadResult(fact);
@@ -187,23 +263,15 @@ namespace RNAssistant.Runtime
                     throw new InvalidDataException("Accepted file read has no semantic target.");
                 foreach (var evidence in fact.ResourceEvidence ?? new List<ResourceEvidence>())
                     if (evidence != null && evidence.Complete && evidence.View == ResourceRepresentations.Text)
-                        reads.Add(new CompleteFileRead { Target = data.Target, Evidence = evidence });
+                        reads.Add(new CompleteFileRead { RunId = fact.RunId, MessageId = fact.Id, Target = data.Target, Evidence = evidence });
             }
             return reads;
-        }
-
-        private static IReadOnlyList<CompleteFileRead> CurrentCompleteFileReads(
-            IEnumerable<CompleteFileRead> reads, ResourceAuthoritySnapshotSet frozen)
-        {
-            var reducer = new EvidenceStateReducer();
-            return reads.Where(read => reducer.IsCurrentExactText(read.Evidence, read.Evidence.Resource, frozen))
-                .GroupBy(read => read.Evidence.Resource.Uri, StringComparer.Ordinal).Select(group => group.Last()).ToArray();
         }
 
         internal WorkspaceWebAcceptance ProjectWeb(string runId, WorkspaceRunAcceptance acceptance,
             ResourceAuthoritySnapshotSet frozen)
         {
-            if (acceptance?.RequireWebVerification != true) return null;
+            if (acceptance?.NeedsWebVerification != true) return null;
             return new WorkspaceWebAcceptance { CurrentSnapshotVerified = AssessWebVerification(runId, acceptance, frozen) };
         }
 
@@ -242,6 +310,12 @@ namespace RNAssistant.Runtime
 
     internal sealed class WorkspaceReadAcceptance
     {
+        [JsonProperty("pendingChangedFileReads", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> PendingChangedFileReads { get; set; }
+        [JsonProperty("readAfterLastChange", NullValueHandling = NullValueHandling.Ignore)]
+        public IReadOnlyList<string> ReadAfterLastChange { get; set; }
+        [JsonProperty("verifyAfterReads", DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool VerifyAfterReads { get; set; }
         [JsonProperty("currentCompleteFileReads")] public int CurrentCompleteFileReads { get; set; }
         [JsonProperty("minimumCompleteFileReads")] public int MinimumCompleteFileReads { get; set; }
         [JsonProperty("remainingCompleteFileReads")] public int RemainingCompleteFileReads { get; set; }

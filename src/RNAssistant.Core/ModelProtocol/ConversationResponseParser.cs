@@ -19,6 +19,9 @@ namespace RNAssistant.Core.ModelProtocol
                 return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidContext, "v8 parsing requires explicit callable/catalog and sequential-batch context.");
             var parsed = ConversationResponseJson.Read(content, schemaTransport, context.ReflectionEnabled);
             if (!parsed.Success) return parsed;
+            if (parsed.Response.AfterChange != Models.ChangedFileCheck.None && !context.WorkspaceFileChecks)
+                return ConversationResponseParseResult.Fail(ConversationResponseError.WrongActionFields,
+                    "after_change is available only for Workspace files.");
 
             var knownTools = callableTools.Where(tool => tool != null && !string.IsNullOrWhiteSpace(tool.Id))
                 .GroupBy(tool => tool.Id, StringComparer.Ordinal)
@@ -89,7 +92,7 @@ namespace RNAssistant.Core.ModelProtocol
             }
             return parsed.Response.Action == ConversationResponse.ExecuteAction
                 ? ConversationResponseParseResult.Ok(new ConversationResponse(ConversationResponse.ExecuteAction,
-                    parsed.Response.Reason, parsed.Response.Message, calls: validatedCalls))
+                    parsed.Response.Reason, parsed.Response.Message, calls: validatedCalls, afterChange: parsed.Response.AfterChange))
                 : parsed;
         }
     }

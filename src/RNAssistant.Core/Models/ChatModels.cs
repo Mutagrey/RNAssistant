@@ -181,6 +181,13 @@ namespace RNAssistant.Core.Models
         public List<ResourceEvidence> ResourceEvidence { get; set; } = new List<ResourceEvidence>();
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool SyntheticResourceObservation { get; set; }
+
+        // Set only by the frozen request builder. Quoted user JSON cannot replace feedback.
+        [JsonIgnore]
+        internal bool IsFinishCorrection { get; set; }
+        [JsonIgnore]
+        internal string ObservationCallId { get; set; }
+
         public List<StructuredContextClaim> ContextClaims { get; set; } = new List<StructuredContextClaim>();
         public PayloadRef ArgumentPayload { get; set; }
         public PayloadRef AcceptedCallPayload { get; set; }

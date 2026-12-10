@@ -48,6 +48,9 @@ namespace RNAssistant.Core.ModelProtocol
                 definitions["calls"] = calls;
                 AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
                     new JObject { ["$ref"] = "#/$defs/calls" });
+                if (context.WorkspaceFileChecks)
+                    AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
+                        new JObject { ["$ref"] = "#/$defs/calls" }, withFileCheck: true);
             }
             if (context.ReflectionEnabled)
                 AddOptionalMessageBranches(branches, ConversationResponse.ReflectionAction, "decision",
@@ -128,9 +131,17 @@ namespace RNAssistant.Core.ModelProtocol
             });
         }
 
-        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema)
+        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema, bool withFileCheck = false)
         {
             var withMessage = Branch(action, field, schema);
+            if (withFileCheck)
+            {
+                withMessage["properties"]["after_change"] = new JObject {
+                    ["type"] = "string", ["enum"] = new JArray("read", "read_then_verify"),
+                    ["description"] = "Only when the user requires a separate read of changed Workspace files, optionally followed by web.verify."
+                };
+                ((JArray)withMessage["required"]).Add("after_change");
+            }
             var withoutMessage = (JObject)withMessage.DeepClone();
             ((JObject)withoutMessage["properties"]).Remove("message");
             withoutMessage["required"] = new JArray(((JObject)withoutMessage["properties"]).Properties().Select(item => item.Name));

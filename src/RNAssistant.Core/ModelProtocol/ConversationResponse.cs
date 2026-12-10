@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using RNAssistant.Core.Models;
 
 namespace RNAssistant.Core.ModelProtocol
 {
@@ -22,13 +23,15 @@ namespace RNAssistant.Core.ModelProtocol
         public string Decision { get; private set; }
         public ConversationOutcome? Outcome { get; private set; }
         public string OutcomeName { get { return Outcome.HasValue ? ConversationFinishContract.Name(Outcome.Value) : null; } }
+        public ChangedFileCheck AfterChange { get; private set; }
         public bool Final { get { return Action == FinishAction; } }
         public IReadOnlyList<ConversationToolCall> ToolCalls { get { return Array.AsReadOnly(_calls.Select(CloneCall).ToArray()); } }
         public IReadOnlyList<ConversationResultClaim> Results { get; private set; }
 
         internal ConversationResponse(string action, string reason, string message,
             IEnumerable<ConversationToolCall> calls = null, string decision = null,
-            IEnumerable<ConversationResultClaim> results = null, ConversationOutcome? outcome = null)
+            IEnumerable<ConversationResultClaim> results = null, ConversationOutcome? outcome = null,
+            ChangedFileCheck afterChange = ChangedFileCheck.None)
         {
             var snapshot = (calls ?? new ConversationToolCall[0]).ToArray();
             if (!IsValidAction(action, snapshot.Length)) throw new ArgumentException("Action and tool calls disagree.", nameof(action));
@@ -43,6 +46,9 @@ namespace RNAssistant.Core.ModelProtocol
             if (claims != null && claims.Any(claim => claim == null))
                 throw new ArgumentException("Results cannot contain null claims.", nameof(results));
             ConversationFinishContract.Validate(action, message, outcome, claims);
+            if (afterChange != ChangedFileCheck.None && (action != ExecuteAction || !Enum.IsDefined(typeof(ChangedFileCheck), afterChange)))
+                throw new ArgumentException("A file check requires an execute decision.", nameof(afterChange));
+            AfterChange = afterChange;
             Action = action;
             Reason = reason;
             Message = message;
@@ -80,6 +86,7 @@ namespace RNAssistant.Core.ModelProtocol
                     ["assessment"] = claim.AssessmentName
                 }));
             }
+            if (AfterChange != ChangedFileCheck.None) root["after_change"] = AfterChange == ChangedFileCheck.Read ? "read" : "read_then_verify";
             if (Message != null) root["message"] = Message;
             return root.ToString(Formatting.None);
         }
