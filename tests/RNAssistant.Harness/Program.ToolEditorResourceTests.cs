@@ -98,8 +98,8 @@ namespace RNAssistant.Harness
                     var response = editor.OpenDocumentation(session, request, CancellationToken.None);
                     data.Close(session.Id, ToolEditorResourceService.Owner, response.Data.LeaseId);
                     File.WriteAllText(executor.Payloads.PathFor(response.Data.Payload.Sha256), "corrupt");
-                    AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => editor.OpenDocumentation(session, request, CancellationToken.None)).ErrorCode,
-                        "missing/corrupt published documentation never falls back to the live generator");
+                    AssertEqual("RESOURCE_SNAPSHOT_INTEGRITY", RuntimeThrows<ResourceRequestException>(() => editor.OpenDocumentation(session, request, CancellationToken.None)).ErrorCode,
+                        "corrupt published documentation never falls back to the live generator");
                     AssertEqual(0, adapter.VbaBackendCalls.Count, "no Office access even on failures");
                 }
             });

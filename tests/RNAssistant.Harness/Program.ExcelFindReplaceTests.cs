@@ -96,10 +96,8 @@ namespace RNAssistant.Harness
                 AssertTrue(next.Text.Contains("needle NEEDLE"), "historical continuation preserves captured formula/value text");
                 AssertEqual(captures, adapter.ExcelSearchCellCaptureCount, "historical pages do not read Excel");
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
-                var denied = false;
-                try { gateway.Read(session, new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" }); }
-                catch (ResourceRequestException error) { denied = error.ErrorCode == "RESOURCE_SNAPSHOT_UNAVAILABLE"; }
-                AssertTrue(denied, "missing exact payload never falls forward");
+                AssertMissingSnapshot(gateway, session, evidence.Resource);
+                AssertEqual(captures, adapter.ExcelSearchCellCaptureCount, "missing snapshot does not recapture Excel cells");
 
                 using (var cancel = new CancellationTokenSource())
                 {

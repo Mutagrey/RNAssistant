@@ -85,7 +85,7 @@ namespace RNAssistant.Harness
                     var exact = executor.ResourceGateway.Read(session, new ResourceReadRequest { Reference = original.Resource, Representation = "text", MaxChars = 128 }).Result;
                     AssertEqual(body.Substring(0, 128), exact.Text, "editor and model share the same retained catalog reference");
                     File.WriteAllText(executor.Payloads.PathFor(original.Data.Payload.Sha256), "corrupt");
-                    AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() =>
+                    AssertEqual("RESOURCE_SNAPSHOT_INTEGRITY", RuntimeThrows<ResourceRequestException>(() =>
                         executor.ResourceGateway.Read(session, new ResourceReadRequest { Reference = original.Resource, Representation = "text" })).ErrorCode,
                         "corrupt historical source never falls back to the current file");
                 }

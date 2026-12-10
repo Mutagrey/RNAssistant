@@ -132,6 +132,14 @@ namespace RNAssistant.Harness
                 gateway.ResolveIntentTarget(local, oldTarget)).ErrorCode, "equal semantic snapshot labels fail closed");
         }
 
+        private static void AssertMissingSnapshot(ResourceGatewayService gateway, ChatSession session, ResourceRef reference)
+        {
+            var error = RuntimeThrows<ResourceRequestException>(() => gateway.Read(session,
+                new ResourceReadRequest { Reference = reference, Representation = "text" }));
+            AssertEqual("RESOURCE_SNAPSHOT_MISSING", error.ErrorCode, "missing retained payload");
+            AssertTrue(!error.Retryable, "a missing exact snapshot cannot be recovered by retrying the read");
+        }
+
         private static void GenericSearchPublishesZeroMatchScans()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
@@ -162,10 +170,8 @@ namespace RNAssistant.Harness
                 AssertEqual(body.Substring(32000), next.Text, "historical page retains searched bytes after zero-match drift");
                 AssertEqual(reads, adapter.WordTextMaterializationCount, "historical search pages do no Office reads");
                 System.IO.File.Delete(executor.Payloads.PathFor(found.Scans.Single().Payload.Sha256));
-                var denied = false;
-                try { gateway.Read(session, new ResourceReadRequest { Reference = match.Reference, Representation = "text" }); }
-                catch (ResourceRequestException error) { denied = error.ErrorCode == "RESOURCE_SNAPSHOT_UNAVAILABLE"; }
-                AssertTrue(denied, "missing retained search capture never falls back to live text");
+                AssertMissingSnapshot(gateway, session, match.Reference);
+                AssertEqual(reads, adapter.WordTextMaterializationCount, "missing snapshot does not recapture document");
             });
         }
 

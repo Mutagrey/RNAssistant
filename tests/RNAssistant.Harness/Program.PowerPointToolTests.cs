@@ -176,10 +176,8 @@ namespace RNAssistant.Harness
                 AssertTrue(next.Text.Contains("needle NEEDLE"), "historical pages preserve searched source");
                 AssertEqual(reads, adapter.PowerPointSearchMaterializationCount, "historical search source does no Office reads");
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
-                var denied = false;
-                try { gateway.Read(session, new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" }); }
-                catch (ResourceRequestException error) { denied = error.ErrorCode == "RESOURCE_SNAPSHOT_UNAVAILABLE"; }
-                AssertTrue(denied, "missing exact CAS never falls forward to live PowerPoint");
+                AssertMissingSnapshot(gateway, session, evidence.Resource);
+                AssertEqual(reads, adapter.PowerPointSearchMaterializationCount, "missing snapshot does not recapture PowerPoint slides");
             });
         }
 

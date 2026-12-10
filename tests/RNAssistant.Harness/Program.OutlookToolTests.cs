@@ -196,10 +196,8 @@ namespace RNAssistant.Harness
                 AssertTrue(next.Text.Contains("needle NEEDLE"), "historical pages preserve searched body prefix");
                 AssertEqual(reads, adapter.OutlookSearchBodyCaptureCount, "historical pages do not read Outlook");
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
-                var denied = false;
-                try { gateway.Read(session, new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" }); }
-                catch (ResourceRequestException error) { denied = error.ErrorCode == "RESOURCE_SNAPSHOT_UNAVAILABLE"; }
-                AssertTrue(denied, "missing exact search source never falls back to current mail");
+                AssertMissingSnapshot(gateway, session, evidence.Resource);
+                AssertEqual(reads, adapter.OutlookSearchBodyCaptureCount, "missing snapshot does not recapture Outlook mail");
             });
         }
 

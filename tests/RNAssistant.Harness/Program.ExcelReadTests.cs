@@ -614,8 +614,7 @@ namespace RNAssistant.Harness
                 AssertEqual(ToolExecutionOutcome.Ok, formulas.Outcome, "named table retains formula view");
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
                 calls = adapter.ExcelBackendCalls.Count;
-                AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => gateway.Read(session,
-                    new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" })).ErrorCode, "missing historical CAS never falls forward");
+                AssertMissingSnapshot(gateway, session, evidence.Resource);
                 AssertEqual(calls, adapter.ExcelBackendCalls.Count, "missing CAS does not resolve or capture current table");
             });
         }
@@ -716,8 +715,7 @@ namespace RNAssistant.Harness
                 }
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
                 calls = adapter.ExcelBackendCalls.Count;
-                AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => gateway.Read(session,
-                    new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" })).ErrorCode, "missing name CAS never falls forward");
+                AssertMissingSnapshot(gateway, session, evidence.Resource);
                 AssertEqual(calls, adapter.ExcelBackendCalls.Count, "missing CAS does not consult current name");
             });
         }

@@ -1308,8 +1308,8 @@ access. Current-history validation applies the same rule to resource reads, HTML
 data bindings and VBA backup restores; retained calls containing such targets are
 explicit reset-only, not replayed or silently translated.
 `CatalogPublicationService` proves visibility from canonical authority commits,
-never prepared metadata alone; missing/corrupt CAS fails with
-`RESOURCE_SNAPSHOT_UNAVAILABLE`. Historical reads neither activate a generation nor
+never prepared metadata alone. Catalog reads preserve the shared reader's missing
+and integrity errors. Historical reads neither activate a generation nor
 heal Unknown authority. Each member read hydrates its root once; public root
 projection remains in the catalog owner. Remaining domain-specific read consumers
 are tracked below.
@@ -2048,10 +2048,12 @@ tables expose only the root record projection and reject unsupported paths.
 `ResourceAuthorityService.RequirePublished` guards retained text, structural indexes,
 virtual definitions and catalog roots against prepared-revision exposure. Committed
 history remains readable after head changes without publishing or healing authority.
-The shared retained reader also owns typed CAS read failures for those definitions,
-indexes, parts and catalog references. Domain owners keep their size/shape bounds;
-missing/corrupt payloads return `RESOURCE_SNAPSHOT_UNAVAILABLE`, never current-source
-replacement or an invented empty body.
+`ResourcePublicationReader.ReadPayload` reports `RESOURCE_SNAPSHOT_MISSING` for
+absent CAS bytes and `RESOURCE_SNAPSHOT_INTEGRITY` for a failed integrity check.
+Both errors stop the exact read without retry or live recapture. The reader also
+distinguishes protection, encoding and I/O failures. Domain owners enforce their
+own size and shape bounds and may report `RESOURCE_SNAPSHOT_UNAVAILABLE` for
+an unusable view.
 
 ## Context and storage
 
@@ -2414,9 +2416,9 @@ inventing `raw` for every live Office, catalog or state projection. Real
 Windows/WebView2 qualification remains open.
 
 Retained binary metadata is read through the shared snapshot reader, with a 4 KiB
-JSON bound, strict UTF-8 and bounded typed parsing. Missing/null/corrupt records,
-invalid payloads and extra JSON return `RESOURCE_SNAPSHOT_UNAVAILABLE`, never
-recapture or renderer fallback. The embedded payload must match the view hash and
+JSON bound, strict UTF-8 and bounded typed parsing. CAS failures retain the
+shared reader's error code. Invalid record structure, mismatched payloads and
+extra JSON return `RESOURCE_SNAPSHOT_UNAVAILABLE`. The embedded payload must match the view hash and
 its exact retained part (hash, length, MIME and protection), so readable metadata
 cannot bypass the authority's CAS retention roots. Failed reads publish no head
 or generation and do not repair the retained record.

@@ -224,10 +224,9 @@ namespace RNAssistant.Harness
                 AssertEqual("footnote", (string)allMatches[1]["story"], "all-story search preserves domain story kinds");
                 AssertEqual(20, (int)allMatches[1]["start"], "all-story coordinates remain local to the named story");
                 System.IO.File.Delete(executor.Payloads.PathFor(evidence.Payload.Sha256));
-                var denied = false;
-                try { executor.ResourceGateway.Read(session, new ResourceReadRequest { Reference = evidence.Resource, Representation = "text" }); }
-                catch (ResourceRequestException error) { denied = error.ErrorCode == "RESOURCE_SNAPSHOT_UNAVAILABLE"; }
-                AssertTrue(denied, "missing exact source never falls back to a fresh search capture");
+                count = adapter.WordStoryMaterializationCount;
+                AssertMissingSnapshot(executor.ResourceGateway, session, evidence.Resource);
+                AssertEqual(count, adapter.WordStoryMaterializationCount, "missing snapshot does not recapture Word stories");
             });
         }
 
