@@ -29,17 +29,19 @@ namespace RNAssistant.Harness
             {
                 var workspaces = new WorkspaceStore(paths);
                 var workspace = workspaces.Open(System.IO.Path.Combine(paths.Root, "plans"));
-                var chats = new ChatStore(paths);
-                var session = workspaces.CreateSession(ConversationStore(chats), workspace, "Scoped read");
-                var metadata = ConversationStore(chats).ReadMetadata(session.Id);
+                IConversationStore chats = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                var authority = new ResourceJournal(paths);
+                var payloads = new ChatBlobStore(paths);
+                var artifacts = new DocumentArtifactStore(authority, authority, payloads);
+                var session = workspaces.CreateSession(chats, workspace, "Scoped read");
+                var metadata = chats.ReadMetadata(session.Id);
                 var planId = "plan_doc_" + new string('a', 64);
                 var artifact = new ChatArtifact { Id = ChatResourceUri.CreateSnapshotId(planId, 1),
                     Kind = ChatArtifactKinds.PlanDocument, Revision = 1, Title = "Scoped plan",
                     InlineText = "# Workspace plan", MetadataJson = "{\"status\":\"draft\"}" };
-                var retained = chats.DocumentArtifacts.RetainPlan(session, planId, artifact, "attempt", "operation", false);
+                var retained = artifacts.RetainPlan(session, planId, artifact, "attempt", "operation", false);
                 var exact = retained[0].Revision;
-                RuntimeThrows<System.IO.InvalidDataException>(() => chats.DocumentArtifacts.Read(metadata, exact));
-                var authority = new ResourceAuthorityStore(paths);
+                RuntimeThrows<System.IO.InvalidDataException>(() => artifacts.Read(metadata, exact));
                 var scope = DocumentArtifactStore.PlanScope(session);
                 var heads = retained.Select(item =>
                 {
@@ -50,14 +52,13 @@ namespace RNAssistant.Harness
                     return new ResourceHeadChange(item.Identity, null, ResourceHeadState.Known(revision, 1, "fixture"));
                 }).ToArray();
                 authority.Publish(ResourceAuthorityCommit.Create(scope, 0, null, heads, AuthorityCommitReason.DerivedPublication));
-                var history = System.IO.File.ReadAllBytes(SessionEventFile(paths, session));
-                var consumer = new RNAssistant.Runtime.WorkspacePlanService(paths, ConversationStore(chats), new ChatBlobStore(paths), workspace, session, chats.DocumentArtifacts);
+                var consumer = new RNAssistant.Runtime.WorkspacePlanService(paths, chats, payloads, workspace, session, artifacts, authority, authority);
                 AssertEqual(artifact.InlineText, consumer.Read("plan: Scoped plan", 1, representation: "text").Result.Text,
                     "Workspace reads the exact published Plan through the scoped resource owner");
                 var foreign = new ConversationMetadata(session.Id, session.Revision, session.Host, session.DocumentKey,
                     workspaceId: Guid.NewGuid().ToString("N"));
-                RuntimeThrows<System.IO.InvalidDataException>(() => chats.DocumentArtifacts.InspectMetadata(foreign, exact));
-                AssertTrue(history.SequenceEqual(System.IO.File.ReadAllBytes(SessionEventFile(paths, session))),
+                RuntimeThrows<System.IO.InvalidDataException>(() => artifacts.InspectMetadata(foreign, exact));
+                AssertEqual(metadata.Revision, chats.ReadMetadata(session.Id).Revision,
                     "historical resource reading does not save a partial conversation");
             });
         }
@@ -97,16 +98,20 @@ namespace RNAssistant.Harness
                 var first = a.Artifacts.Single(item => item.Id == a.ActivePlanDocumentArtifactId);
                 var planId = PlanDocumentService.PlanId(first);
                 var exact = ChatResourceUri.CreateArtifactRevision(a, first);
-                var chats = new ChatStore(FixturePaths.Value);
-                chats.Save(a);
-                var reopened = new ChatStore(FixturePaths.Value).Load(a.Id);
+                var paths = FixturePaths.Value;
+                var artifacts = HtmlFixtureOwner(executor);
+                var chats = OpenDocumentJournal(paths, a);
+                chats.Commit(a, new ConversationCommit());
+                var reopened = OpenDocumentJournal(paths, a).Load(a.Id);
                 AssertEqual(first.Id, reopened.ActivePlanDocumentArtifactId, "selection survives even before an origin message is linked");
+                var bodies = (IConversationArtifactBodyReader)chats;
+                AssertTrue(bodies.LoadArtifactBody(reopened, first.Id), "the selected Plan loads on demand");
                 AssertEqual(first.InlineText, reopened.Artifacts.Single(item => item.Id == first.Id).InlineText, "snapshot reload uses the document owner");
 
                 var fork = NewSession(adapter);
                 fork.DocumentAuthorityId = a.DocumentAuthorityId;
                 fork.ParentSessionId = a.Id;
-                ChatCloneService.PrepareForkResources(a, fork, chats.LoadArtifactBody,
+                ChatCloneService.PrepareForkResources(a, fork, bodies.LoadArtifactBody,
                     new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
                 AssertEqual(first.Id, fork.ActivePlanDocumentArtifactId, "fork keeps the selected document Plan independently of message history");
                 AssertEqual(exact.Uri, ChatResourceUri.CreateArtifactRevision(fork, fork.Artifacts.Single(item => item.Id == first.Id)).Uri,
@@ -124,43 +129,48 @@ namespace RNAssistant.Harness
                 var update = executor.ExecuteManual(PlanWriteCommand(
                     "title", "Shared plan", "markdown", "# Shared\nChanged in B.", "status", "ready"), tools, new AppSettings(), false, false, b);
                 AssertTrue(update.Success, "second chat updates the selected shared Plan");
-                var stale = executor.ExecuteManual(PlanWriteCommand(
-                    "title", "Shared plan", "markdown", "# stale", "status", "draft"), tools, new AppSettings(), false, false, a);
+                Func<ChatSession, string, ToolRunResult> edit = (chat, markdown) =>
+                {
+                    var selected = chat.Artifacts.Single(item => item.Id == chat.ActivePlanDocumentArtifactId);
+                    var command = PlanWriteCommand("title", selected.Title, "markdown", markdown, "status", "draft");
+                    command.ExpectedArtifactId = selected.Id;
+                    return executor.ExecuteManual(command, tools, new AppSettings(), false, false, chat);
+                };
+                var stale = edit(a, "# stale");
                 AssertEqual("source_changed", stale.ErrorCode, "first chat cannot overwrite the newer document head");
-                AssertEqual(2, chats.DocumentArtifacts.PlanHistory(a, planId).Count, "stale call adds no revision");
+                AssertEqual(2, artifacts.PlanHistory(a, planId).Count, "stale call adds no revision");
                 AssertEqual(first.InlineText, executor.ResourceGateway.Read(empty, new ResourceReadRequest {
                     Reference = exact, Representation = "text", MaxChars = 32000 }).Result.Text, "old references retain their exact body");
 
                 var c = ChatCloneService.CloneSessionSnapshot(b);
                 c.Id = Guid.NewGuid().ToString("N");
-                var writers = new[] { b, c }.Select((session, index) => Task.Run(() => executor.ExecuteManual(
-                    PlanWriteCommand( "title", "Shared plan", "markdown", "# writer " + index, "status", "draft"),
-                    tools, new AppSettings(), false, false, session))).ToArray();
+                var writers = new[] { b, c }.Select((session, index) => Task.Run(() => edit(session, "# writer " + index))).ToArray();
                 Task.WaitAll(writers);
                 AssertEqual(1, writers.Count(task => task.Result.Success), "concurrent writers sharing one base publish one child");
                 AssertEqual(1, writers.Count(task => task.Result.ErrorCode == "source_changed"), "the competing writer is rejected before dispatch: " +
                     string.Join(" | ", writers.Select(task => task.Result.ErrorCode + ": " + task.Result.Message)));
-                AssertEqual(3, chats.DocumentArtifacts.PlanHistory(a, planId).Count, "document lineage remains linear");
+                AssertEqual(3, artifacts.PlanHistory(a, planId).Count, "document lineage remains linear");
 
                 var independent = executor.ExecuteManual(PlanWriteCommand(
                     "title", "Independent plan", "markdown", "# Separate", "status", "draft"), tools, new AppSettings(), false, false, empty);
                 AssertTrue(independent.Success, "another chat can create an independent Plan in the same document");
-                AssertEqual(3, chats.DocumentArtifacts.PlanHistory(a, planId).Count, "independent Plan does not replace the first lineage");
+                AssertEqual(3, artifacts.PlanHistory(a, planId).Count, "independent Plan does not replace the first lineage");
                 var winner = new[] { b, c }.Single(session => session.Artifacts.Single(item => item.Id == session.ActivePlanDocumentArtifactId).Revision == 3);
-                var independentWriters = new[] { winner, empty }.Select((session, index) => Task.Run(() => executor.ExecuteManual(
-                    PlanWriteCommand( "title", "Independent edit " + index, "markdown", "# Independent " + index, "status", "draft"),
-                    tools, new AppSettings(), false, false, session))).ToArray();
+                var independentWriters = new[] { winner, empty }.Select((session, index) => Task.Run(() => edit(session, "# Independent " + index))).ToArray();
                 Task.WaitAll(independentWriters);
                 AssertTrue(independentWriters.All(task => task.Result.Success), "concurrent edits to different Plans do not conflict on document generation");
-                chats.Delete(a.Host, a.DocumentKey, a.Id);
-                var gc = CasService(FixturePaths.Value, new ChatStore(FixturePaths.Value), new VbaJournalStore(FixturePaths.Value),
-                    () => StorageProtector.None).Collect();
+                AssertEqual(4, artifacts.PlanHistory(a, planId).Count, "independent edits advance the shared Plan");
+                AssertEqual(2, empty.Artifacts.Single(item => item.Id == empty.ActivePlanDocumentArtifactId).Revision,
+                    "the second Plan advances its own lineage");
+                AssertTrue(chats.Delete(a.Host, a.DocumentKey, a.Id), "delete the originating chat");
+                var gc = JournalCasService(paths, StorageProtector.None).Collect();
                 AssertTrue(gc.Completed && gc.Health.MissingBlobCount == 0, "document Plan metadata and bodies survive GC");
-                var fresh = new ChatStore(FixturePaths.Value);
-                AssertEqual(first.InlineText, fresh.DocumentArtifacts.Read(ConversationMetadata.From(empty), exact).InlineText, "origin deletion and a fresh store preserve historical Plan bytes");
+                var resources = new ResourceJournal(paths);
+                var fresh = new DocumentArtifactStore(resources, resources, new ChatBlobStore(paths));
+                AssertEqual(first.InlineText, fresh.Read(ConversationMetadata.From(empty), exact).InlineText, "origin deletion and a fresh store preserve historical Plan bytes");
                 var foreign = NewSession(adapter);
                 foreign.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                RuntimeThrows<System.IO.InvalidDataException>(() => fresh.DocumentArtifacts.Read(ConversationMetadata.From(foreign), exact));
+                RuntimeThrows<System.IO.InvalidDataException>(() => fresh.Read(ConversationMetadata.From(foreign), exact));
                 System.IO.File.Delete(executor.Payloads.PathFor(first.ContentSha256));
                 AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() =>
                     executor.ResourceGateway.Read(empty, new ResourceReadRequest { Reference = exact, Representation = "text", MaxChars = 32000 })).ErrorCode,
@@ -180,10 +190,12 @@ namespace RNAssistant.Harness
                 var definition = executor.GetControllerTools().Single(item => item.Id == ResourceMutationToolCatalog.Write);
                 var runtime = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings(), ChatModes.Plan, false);
                 var call = PlanSourceCall("plan-link-failure", "Retained plan", "# Retained", "draft");
-                RuntimeThrows<System.IO.IOException>(() => ExecuteNative(runtime, call, runtime.Describe(call)));
-                var fresh = new ChatStore(paths);
-                var artifact = fresh.DocumentArtifacts.List(ConversationMetadata.From(session)).Single(item => item.Kind == ChatArtifactKinds.PlanDocument);
-                AssertEqual("# Retained", fresh.DocumentArtifacts.Read(ConversationMetadata.From(session), ChatResourceUri.CreateArtifactRevision(session, artifact)).InlineText,
+                var failure = RuntimeThrows<System.IO.IOException>(() => ExecuteNative(runtime, call, runtime.Describe(call)));
+                AssertEqual("Injected Plan chat-link failure.", failure.Message, "failure follows publication");
+                var resources = new ResourceJournal(paths);
+                var fresh = new DocumentArtifactStore(resources, resources, new ChatBlobStore(paths));
+                var artifact = fresh.List(ConversationMetadata.From(session)).Single(item => item.Kind == ChatArtifactKinds.PlanDocument);
+                AssertEqual("# Retained", fresh.Read(ConversationMetadata.From(session), ChatResourceUri.CreateArtifactRevision(session, artifact)).InlineText,
                     "resource publication survives a subsequent failed chat save");
                 var linkedRetry = ExecuteNative(runtime, call, runtime.Describe(call));
                 AssertTrue(linkedRetry.Outcome != ToolExecutionOutcome.Ok && !linkedRetry.MayHaveDispatched, "retained selection cannot turn a replayed create into an update");
@@ -192,8 +204,8 @@ namespace RNAssistant.Harness
                 var retry = ExecuteNative(runtime, call, runtime.Describe(call));
                 AssertEqual(ToolDispatchEvidence.NotDispatched, retry.Evidence.Dispatch, "same creation attempt is not replayed");
                 AssertTrue(retry.Outcome != ToolExecutionOutcome.Ok, "recovery identifies the retained publication");
-                AssertEqual(1, fresh.DocumentArtifacts.List(ConversationMetadata.From(session)).Count, "failed chat-link recovery creates no duplicate Plan");
-                session.Artifacts.Add(fresh.DocumentArtifacts.Read(ConversationMetadata.From(session), ChatResourceUri.CreateArtifactRevision(session, artifact)));
+                AssertEqual(1, fresh.List(ConversationMetadata.From(session)).Count, "failed chat-link recovery creates no duplicate Plan");
+                session.Artifacts.Add(fresh.Read(ConversationMetadata.From(session), ChatResourceUri.CreateArtifactRevision(session, artifact)));
                 session.ActivePlanDocumentArtifactId = artifact.Id;
                 var update = PlanSourceCall("plan-update-link-failure", "Retained plan", "# Updated", "ready");
                 RuntimeThrows<System.IO.IOException>(() => ExecuteNative(runtime, update, runtime.Describe(update)));
@@ -201,7 +213,7 @@ namespace RNAssistant.Harness
                 session.ActivePlanDocumentArtifactId = null;
                 var updateRetry = ExecuteNative(runtime, update, runtime.Describe(update));
                 AssertTrue(updateRetry.Outcome != ToolExecutionOutcome.Ok, "a failed update cannot replay as creation after selection is lost");
-                AssertEqual(2, fresh.DocumentArtifacts.List(ConversationMetadata.From(session)).Count, "only the two committed snapshots remain");
+                AssertEqual(2, fresh.List(ConversationMetadata.From(session)).Count, "only the two committed snapshots remain");
             });
         }
 
@@ -640,6 +652,20 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static ChatMessage LinkPlanNote(ChatSession session, ToolInvocation command, ToolRunResult result)
+        {
+            // Manual calls have no kernel run. Persist a note with the exact links
+            // resolved by the transcript, without fabricating a run checkpoint.
+            var message = AgentTranscript.CreateLocalResultMessage(command, result);
+            session.Messages.Add(message);
+            ChatResourceReferenceService.LinkMessageResources(session, session.Messages.Count - 1);
+            AssertEqual(1, message.ResourceRefs.Count, "the Plan result links its exact revision");
+            var note = new ChatMessage { Id = message.Id, Role = "assistant", Content = result.Message,
+                ResourceRefs = message.ResourceRefs };
+            session.Messages[session.Messages.Count - 1] = note;
+            return note;
+        }
+
         private static void PlanDocumentRestoreAndRemovalStayAppendOnly()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
@@ -653,9 +679,7 @@ namespace RNAssistant.Harness
                 var createdData = JObject.Parse(created.DataJson);
                 var planId = (string)createdData["planId"];
                 var firstId = (string)createdData["artifactId"];
-                var createMessage = AgentTranscript.CreateLocalResultMessage(createCommand, created);
-                session.Messages.Add(createMessage);
-                ChatResourceReferenceService.LinkMessageResources(session, 0);
+                LinkPlanNote(session, createCommand, created);
 
                 var updateCommand = PlanWriteCommand(
                     "title", "Release plan v2",
@@ -664,13 +688,12 @@ namespace RNAssistant.Harness
                 updateCommand.Arguments["target"] = "plan: Release plan";
                 var updated = executor.ExecuteManual(updateCommand, tools, new AppSettings(), false, false, session);
                 var secondId = (string)JObject.Parse(updated.DataJson)["artifactId"];
-                var updateMessage = AgentTranscript.CreateLocalResultMessage(updateCommand, updated);
-                session.Messages.Add(updateMessage);
-                ChatResourceReferenceService.LinkMessageResources(session, 1);
+                LinkPlanNote(session, updateCommand, updated);
 
-                var store = new ChatStore(FixturePaths.Value);
-                store.Save(session);
-                store.LoadArtifactBody(session, firstId);
+                var journal = new ConversationJournal(FixturePaths.Value, "document:" + session.DocumentAuthorityId);
+                IConversationStore store = journal;
+                store.Commit(session, new ConversationCommit(session.Messages));
+                AssertTrue(((IConversationArtifactBodyReader)store).LoadArtifactBody(session, firstId), "read selected original body");
                 var first = session.Artifacts.Single(item => item.Id == firstId);
                 var firstUri = ChatResourceUri.CreateArtifactRevisionUri(session, first);
                 session.Mode = ChatModes.Agent;
@@ -695,11 +718,8 @@ namespace RNAssistant.Harness
                     "logical restore points to the original logical Plan revision");
                 AssertTrue(executor.ResourceAuthority.Revisions.GetRevision(authorityScope, logicalMetadata.RestoredFrom).Dependencies
                     .Any(dependency => dependency.Resource.Uri == firstUri), "restore authority identifies the selected historical snapshot");
-                var restoreMessage = AgentTranscript.CreateLocalResultMessage(restoreCommand, restored);
-                session.Messages.Add(restoreMessage);
-                ChatResourceReferenceService.LinkMessageResources(session, 2);
-                store.Save(session);
-                AssertAppendOnlyPlanCommit(store, session, "restore");
+                var restoreMessage = LinkPlanNote(session, restoreCommand, restored);
+                store.Commit(session, new ConversationCommit(new[] { restoreMessage }));
 
                 var staleDelete = executor.ExecuteManual(PlanLifecycleCommand(session, ResourceMutationToolCatalog.Delete,
                     "id", planId),
@@ -730,9 +750,7 @@ namespace RNAssistant.Harness
                     .SelectMany(message => message.ResourceRefs)
                     .Select(reference => reference.Uri)),
                     "removal never rewrites exact historical message references");
-                var deleteMessage = AgentTranscript.CreateLocalResultMessage(deleteCommand, removed);
-                session.Messages.Add(deleteMessage);
-                ChatResourceReferenceService.LinkMessageResources(session, 3);
+                var deleteMessage = LinkPlanNote(session, deleteCommand, removed);
                 AssertEqual(deleteMessage.Id, session.Artifacts.Single(item => item.Id == tombstoneId).SourceMessageId,
                     "model-linked tombstone records its exact source message");
 
@@ -744,9 +762,9 @@ namespace RNAssistant.Harness
                 AssertTrue(ChatResourcePromptIndex.Build(session, 2000).IndexOf(firstUri, StringComparison.OrdinalIgnoreCase) < 0,
                     "removed Plan is not admitted to a new resource working set");
 
-                store.Save(session);
-                AssertAppendOnlyPlanCommit(store, session, "removal");
-                var loaded = new ChatStore(FixturePaths.Value).Load(session.Host, session.DocumentKey, session.Id);
+                store.Commit(session, new ConversationCommit(new[] { deleteMessage }));
+                journal.Rebuild();
+                var loaded = store.Load(session.Id);
                 AssertEqual(4, loaded.Artifacts.Count(item => PlanDocumentService.PlanId(item) == planId),
                     "replay retains all three bodies plus the tombstone");
                 AssertTrue(loaded.Messages.First().ResourceRefs.Any(reference => reference.Uri == firstUri),
@@ -767,17 +785,8 @@ namespace RNAssistant.Harness
                     "history rewind preserves the document-owned tombstone");
                 AssertTrue(string.IsNullOrEmpty(rewound.ActivePlanDocumentArtifactId),
                     "history rewind cannot restore a removed document Plan");
-                var forkMessages = ChatCloneService.CloneMessages(loaded.Messages
-                    .Where(message => message.Id != deleteMessage.Id));
-                var fork = new ChatSession
-                {
-                    DocumentAuthorityId = loaded.DocumentAuthorityId,
-                    Id = "plan_fork",
-                    Messages = forkMessages,
-                    Artifacts = ChatCloneService.CloneArtifactsForMessages(loaded.Artifacts, forkMessages)
-                };
-                ChatResourceReferenceService.LinkMessageResources(fork, 0);
-                ChatResourceReferenceService.RestoreActivePlanDocumentFromMessages(fork);
+                var fork = ForkSharedJournal(FixturePaths.Value, journal, new ResourceJournal(FixturePaths.Value),
+                    loaded, loaded.Messages.Count - 1);
                 AssertTrue(fork.Artifacts.Any(item => item.Id == tombstoneId),
                     "fork before removal preserves the document-owned tombstone");
                 AssertTrue(string.IsNullOrEmpty(fork.ActivePlanDocumentArtifactId),
@@ -810,7 +819,7 @@ namespace RNAssistant.Harness
                 LlmCompletionDelegate completion = (settings, messages, options, stream, cancellationToken) =>
                     Task.FromResult(CompactionReply(messages,
                         "Plan removal retained."));
-                var checkpoint = new ContextCompactionService(completion).EnsureWithinBudgetAsync(
+                var checkpoint = new ContextCompactionService(completion, executor.ResourceAuthority, executor.Payloads).EnsureWithinBudgetAsync(
                     loaded, new AppSettings(), null, true, null, CancellationToken.None).GetAwaiter().GetResult();
                 AssertTrue(checkpoint != null, "compaction checkpoint is created after Plan removal");
                 var compactionMessage = loaded.Messages.Last(message =>
@@ -819,19 +828,6 @@ namespace RNAssistant.Harness
                     string.Equals(reference.Uri, firstUri, StringComparison.OrdinalIgnoreCase)),
                     "removed Plan is not admitted to the compaction checkpoint working set");
             });
-        }
-
-        private static void AssertAppendOnlyPlanCommit(ChatStore store, ChatSession session, string operation)
-        {
-            var commit = store.ReadEvents(session.Host, session.DocumentKey, session.Id)
-                .Last(item => string.Equals(item.Type, SessionEventTypes.SessionCommit, StringComparison.Ordinal));
-            var operationTypes = ((JArray)commit.Data["Operations"])
-                .Select(item => (string)item["Type"])
-                .ToList();
-            AssertTrue(!operationTypes.Contains(SessionOperationTypes.ArtifactRevisionCreated),
-                operation + " keeps document snapshots out of the chat event store");
-            AssertTrue(!operationTypes.Contains(SessionOperationTypes.ArtifactRemove),
-                operation + " never appends artifact.remove");
         }
     }
 }

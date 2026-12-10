@@ -376,12 +376,14 @@ Task work without reclassifying previous tool outcomes or replaying the history 
 
 ### Native journal Plan integration — 2026-11-14
 
-The isolated native composition uses the existing Plan publication owner and
-persists only exact working-set references/selection in the conversation journal.
+The conversation journal persists exact working-set references and the selected
+Plan revision. Reopening a chat loads metadata. An explicit body read resolves
+the selected revision through the document or Workspace publication owner.
+The editor pins the displayed revision when saving. A competing save against
+that same revision fails once the first writer advances the shared head.
 Historical message pages retain removal semantics even when the tombstone is off
 page. Published bodies and lineage survive chat clear and Workspace restore.
 [Native contract](session-events.md#journal-plan-resources--2026-11-14).
-Default production composition and Windows qualification are unchanged.
 
 ### Implemented Plan publication slice
 

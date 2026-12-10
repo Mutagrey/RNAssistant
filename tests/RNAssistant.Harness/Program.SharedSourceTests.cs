@@ -38,7 +38,7 @@ namespace RNAssistant.Harness
                 var changed = execute("core.patch", new Dictionary<string, object> { ["targets"] = body });
                 AssertEqual(ToolExecutionOutcome.Ok, changed.Outcome, "two Plan targets need no confirmation: " + changed.Result?.DataJson);
                 AssertTrue(changed.ResourceEffect.Targets.All(target => target.Status == ResourceTargetStatus.Changed), "both targets verified");
-                var a = PlanResourceToolHandler.ResolveCurrent(new ChatStore(FixturePaths.Value).DocumentArtifacts, session, "plan: Alpha");
+                var a = PlanResourceToolHandler.ResolveCurrent(HtmlFixtureOwner(executor), session, "plan: Alpha");
                 var source = executor.ResourceGateway.ReadWhole(session, ChatResourceUri.CreateArtifactRevision(session, a), "source");
                 AssertEqual("---\ntitle: \"Alpha\"\nstatus: ready\n---\n# Tasks\nfirst\n", source.Result.Text, "source includes exact header and body");
                 var effect = changed.ResourceEffect.Targets[0];

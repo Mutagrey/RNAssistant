@@ -129,8 +129,11 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
-                var chats = new ChatStore(FixturePaths.Value);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(FixturePaths.Value));
+                var paths = FixturePaths.Value;
+                var artifacts = HtmlFixtureOwner(executor);
+                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
+                var library = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), artifacts, links,
+                    executor.ResourceAuthority.Store, executor.Payloads);
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var a = NewSession(adapter);
                 AssertTrue(executor.ExecuteManual(PlanWriteCommand(
@@ -139,11 +142,14 @@ namespace RNAssistant.Harness
                 var first = a.Artifacts.Single(item => item.Id == a.ActivePlanDocumentArtifactId);
                 var b = NewSession(adapter);
                 b.DocumentAuthorityId = a.DocumentAuthorityId;
-                var listed = WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
+                var journal = new ConversationJournal(paths, "document:" + a.DocumentAuthorityId);
+                IConversationStore chats = journal;
+                Action<ChatSession> persist = chat => chats.Commit(chat, new ConversationCommit());
+                var listed = library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id });
                 var candidate = listed.Items.Single();
                 AssertTrue(!candidate.Linked && !candidate.Selected && b.Artifacts.Count == 0, "discovery leaves chat membership unchanged");
-                links.Change(b, LinkRequest(b, candidate.ResourceUri, false), chats.Save);
-                b = new ChatStore(FixturePaths.Value).Load(b.Id);
+                links.Change(b, LinkRequest(b, candidate.ResourceUri, false), persist);
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertEqual(first.Id, b.ActivePlanDocumentArtifactId, "arbitrary empty chat retains exact selected Plan on restart");
                 ChatResourceReferenceService.RestoreActivePlanDocumentFromMessages(b);
                 ChatResourceReferenceService.PruneUnreachable(b);
@@ -154,31 +160,26 @@ namespace RNAssistant.Harness
                 var current = b.Artifacts.Single(item => item.Id == b.ActivePlanDocumentArtifactId);
                 var exact = ChatResourceUri.CreateArtifactRevision(b, current);
                 b.Messages.Add(new ChatMessage { Role = "assistant", Content = "Saved Plan", ResourceRefs = new List<ResourceRef> { exact } });
-                chats.Save(b);
-                links.Change(b, LinkRequest(b, exact.Uri, true), chats.Save);
-                b = new ChatStore(FixturePaths.Value).Load(b.Id);
+                chats.Commit(b, new ConversationCommit(b.Messages));
+                links.Change(b, LinkRequest(b, exact.Uri, true), persist);
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "detach clears Plan selection durably");
                 AssertEqual(exact.Uri, b.Messages.Last().ResourceRefs.Single().Uri, "detach preserves immutable message provenance");
                 AssertTrue(!ArtifactLibraryProjectionService.Project(b).Heads.Any(item => item.Kind == ChatArtifactKinds.PlanDocument), "detached Plan is absent from working-set heads");
                 AssertTrue(!ChatResourcePromptIndex.Build(b, 1000).Contains("Working set Plan"), "next prompt manifest excludes detached Plan");
                 ChatResourceReferenceService.RestoreActivePlanDocumentFromMessages(b);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "old messages cannot reactivate a detached Plan");
-                AssertEqual("# First body", chats.DocumentArtifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, first)).InlineText,
+                AssertEqual("# First body", artifacts.Read(ConversationMetadata.From(a), ChatResourceUri.CreateArtifactRevision(a, first)).InlineText,
                     "other chat's exact historical revision survives");
-                var fork = NewSession(adapter);
-                fork.DocumentAuthorityId = b.DocumentAuthorityId;
-                fork.ParentSessionId = b.Id;
-                fork.Messages = ChatCloneService.CloneMessages(b.Messages);
-                ChatCloneService.PrepareForkResources(b, fork, chats.LoadArtifactBody,
-                    new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
+                var fork = ForkSharedJournal(paths, journal, new ResourceJournal(paths), b, b.Messages.Count);
                 AssertTrue(fork.ActivePlanDocumentArtifactId == null && ArtifactWorkingSet.IsDetached(fork, current), "fork preserves detached membership");
-                links.Change(b, LinkRequest(b, exact.Uri, false), chats.Save);
+                links.Change(b, LinkRequest(b, exact.Uri, false), persist);
                 AssertEqual(current.Id, b.ActivePlanDocumentArtifactId, "same retained Plan can be selected again without copying");
                 File.Delete(new ChatBlobStore(FixturePaths.Value).PathFor(current.ContentSha256));
-                b = new ChatStore(FixturePaths.Value).Load(b.Id);
-                links.Change(b, LinkRequest(b, exact.Uri, true), chats.Save);
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
+                links.Change(b, LinkRequest(b, exact.Uri, true), persist);
                 AssertTrue(b.ActivePlanDocumentArtifactId == null, "missing body does not block unlinking metadata");
-                RuntimeThrows<InvalidDataException>(() => chats.DocumentArtifacts.Read(ConversationMetadata.From(b), exact));
+                RuntimeThrows<InvalidDataException>(() => artifacts.Read(ConversationMetadata.From(b), exact));
             });
         }
 
