@@ -4,6 +4,7 @@ using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
@@ -185,35 +186,35 @@ namespace RNAssistant.Harness
 
         private static void RunChangesVbaCapturedReadBack()
         {
-            WithTempPaths(paths =>
+            WithNativeToolFixture(fixture =>
             {
                 const string before = "Sub Main()\nDebug.Print \"old\"\nEnd Sub";
-                var adapter = new FakeOfficeAdapter { VbaModuleCode = before,
-                    VbaWriteTransform = code => code.Replace("Sub Main()", "sub Main ( )") + "\r\n\r\n" };
-                var journal = new VbaJournalStore(paths);
-                var executor = new OfficeToolExecutor(adapter, journal, new SkillStore(paths));
-                var session = NewSession(adapter);
-                var completed = ConfirmVbaNative(PrepareVbaNative(executor, session, Command("core.write",
-                    "target", "VBA module: Module1", "content", before.Replace("old", "new"))));
-                AssertEqual(ToolExecutionOutcome.Ok, completed.Outcome, "normalized source was verified");
-                AssertEqual(ToolEffectEvidence.VerifiedChange, completed.Evidence.Effect, "actual content changed");
+                const string target = "VBA module: Module1";
+                var adapter = fixture.Adapter;
+                adapter.VbaModuleCode = before;
+                adapter.VbaWriteTransform = code => code.Replace("Sub Main()", "sub Main ( )") + "\r\n\r\n";
+                var session = fixture.Session;
+                RunNativeToolScript(fixture, new[] {
+                    NativeCall("core.read", new JObject { ["target"] = target, ["representation"] = "source" }),
+                    NativeCall("core.write", new JObject { ["target"] = target, ["content"] = before.Replace("old", "new") })
+                }, () => ScriptedVerifiedFinish(session, "Report the verified edit.", "Module updated.",
+                    "Updated Module1.", "core.read", "core.write"));
+                var completed = NativeTerminal(fixture, "core.write");
+                AssertEqual(ToolExecutionOutcome.Ok, completed.ExecutionProgress.Outcome, "normalized source was verified");
+                AssertEqual(ResourceEffectOutcome.VerifiedChanged, completed.ResourceEffect.Outcome, "actual content changed");
                 var actual = adapter.VbaModuleCode;
-                var runId = completed.Context.RunId;
-                session.Messages.Add(new ChatMessage { Role = "tool", ProtocolMessage = true,
-                    RunId = runId, ToolCallId = completed.Context.Call.Id, ToolName = completed.Context.Call.Name,
-                    ResourceEffect = completed.ResourceEffect, AuthorityCommitId = completed.AuthorityCommitId });
-                var chatStore = new ChatStore(paths);
-                chatStore.Save(session);
+                var runId = completed.RunId;
 
                 // Move the live head, then reopen all persisted stores. Historical diff must stay pinned.
                 adapter.VbaModuleCode = before.Replace("old", "later");
-                ReadVbaSource(executor, session, "Module1");
+                ReadVbaSource(fixture.Executor, session, "Module1");
                 var readsBeforeDiff = adapter.TotalBackendCallCount;
-                var loaded = chatStore.Load(session.Host, session.DocumentKey, session.Id);
-                var reopenedJournal = new VbaJournalStore(paths);
-                var store = new ResourceAuthorityStore(paths);
-                var payloads = new ChatBlobStore(paths);
-                var authority = new ResourceAuthorityService(store, store, new ResourceMutationJournal(paths), payloads);
+                IConversationStore chats = new ConversationJournal(fixture.Paths, "document:" + session.DocumentAuthorityId);
+                var loaded = chats.Load(session.Id);
+                var reopenedJournal = new VbaJournalStore(fixture.Paths);
+                var store = new ResourceJournal(fixture.Paths);
+                var payloads = new ChatBlobStore(fixture.Paths);
+                var authority = new ResourceAuthorityService(store, store, store, payloads);
                 var service = new RunChangesService(a => a.InlineText,
                     query => reopenedJournal.QueryMutations(loaded.Host, loaded.DocumentKey, query),
                     id => reopenedJournal.GetMutationDetail(loaded.Host, loaded.DocumentKey, id), authority);
@@ -222,9 +223,11 @@ namespace RNAssistant.Harness
                 AssertEqual(before, changed.Before, "journal retains the before source");
                 AssertEqual(actual, changed.After, "diff uses VBE casing, spacing and newlines exactly as captured");
                 AssertTrue(changed.IntendedAfter == null, "actual source is not a planned preview");
+                var callChange = service.Read(loaded, runId, completed.ToolCallId).Items.Single();
+                AssertEqual(actual, callChange.After, "the individual call shows the same retained read-back");
                 AssertEqual(readsBeforeDiff, adapter.TotalBackendCallCount, "historical diff performs no Office reads");
 
-                var toolMessage = loaded.Messages.Single(m => m.ToolCallId == completed.Context.Call.Id);
+                var toolMessage = loaded.Messages.Single(m => m.Id == completed.Id);
                 var commitId = toolMessage.AuthorityCommitId;
                 toolMessage.AuthorityCommitId = "another-call-commit";
                 var unrelated = service.Read(loaded, runId).Items.Single();

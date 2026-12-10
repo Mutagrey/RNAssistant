@@ -250,6 +250,10 @@ namespace RNAssistant.Office.Services
             catch (Exception ex) when (ex is InvalidOperationException || ex is System.IO.IOException)
             { AddGap(result, "vba-journal", "Журнал VBA недоступен", "VBA", "unavailable"); result.Complete = false; return; }
             if (page.HasMore) result.Complete = false;
+            // All components in this diff share one publication history. Current heads are unnecessary.
+            var publications = new Lazy<ResourceAuthoritySnapshot>(() => _authority.Store.CaptureAddressed(
+                ResourceAuthorityScopeId.Document(new DocumentAuthorityId(session.DocumentAuthorityId)),
+                Array.Empty<ResourceIdentity>()));
             var chains = new Dictionary<string, RunTextChangeDto>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in page.Rows.Where(r => !patchCalls.Contains(r.ToolCallId) && Same(r.SessionId, session.Id) && (toolCallId == null || Same(r.ToolCallId, toolCallId))).OrderBy(r => r.FirstSequence))
             {
@@ -267,7 +271,7 @@ namespace RNAssistant.Office.Services
                 {
                     var oldName = detail.Components.FirstOrDefault(c => c.BeforeExists && !c.IntendedAfterExists);
                     var newName = detail.Components.FirstOrDefault(c => !c.BeforeExists && c.IntendedAfterExists);
-                    var renamedSource = newName == null ? null : VbaAfterSource(session, runId, row, newName);
+                    var renamedSource = newName == null ? null : VbaAfterSource(session, runId, row, newName, publications);
                     if (oldName != null && newName != null &&
                         !(MatchesExactState(oldName, false) && MatchesExactState(newName, false)) &&
                         !(oldName.ActualExists == false && newName.ActualExists == true && renamedSource != null))
@@ -302,7 +306,7 @@ namespace RNAssistant.Office.Services
                     var key = component.ModuleName ?? "VBA";
                     var exactBefore = MatchesExactState(component, false);
                     if (exactBefore) continue;
-                    var after = VbaAfterSource(session, runId, row, component);
+                    var after = VbaAfterSource(session, runId, row, component, publications);
                     if (after == null)
                     {
                         AddIntendedPreview(result, row.MutationId + ":" + key, key,
@@ -334,7 +338,7 @@ namespace RNAssistant.Office.Services
         }
 
         private string VbaAfterSource(ChatSession session, string runId, VbaMutationQueryRow row,
-            VbaMutationComponentDetail component)
+            VbaMutationComponentDetail component, Lazy<ResourceAuthoritySnapshot> publications)
         {
             // Read the exact publication of this call, never the current Office/authority head.
             // A comparable hash alone cannot turn planned text into captured source.
@@ -344,13 +348,12 @@ namespace RNAssistant.Office.Services
                 try
                 {
                     var commitIds = (session.Messages ?? new List<ChatMessage>())
-                        .Where(m => m != null && m.ProtocolMessage && m.Role == "tool" && Same(m.RunId, runId) &&
-                            Same(m.ToolCallId, row.ToolCallId) && !string.IsNullOrEmpty(m.AuthorityCommitId))
+                        .Where(m => m != null && m.RunId == runId && m.ToolCallId == row.ToolCallId &&
+                            ToolResultHistoryReader.TryReadHeader(m, out _) && !string.IsNullOrEmpty(m.AuthorityCommitId))
                         .Select(m => m.AuthorityCommitId).Distinct(StringComparer.Ordinal).ToArray();
                     if (commitIds.Length == 1)
                     {
-                        var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(session.DocumentAuthorityId));
-                        var snapshot = _authority.Store.Capture(scope);
+                        var snapshot = publications.Value;
                         var commit = snapshot.Commits.SingleOrDefault(c => c.CommitId == commitIds[0]);
                         var identity = VbaResourceProvider.ComponentIdentity(session.DocumentAuthorityId, component.ModuleName);
                         var impacts = commit?.Effect?.Impacts.Where(i => i.Identity.Equals(identity) &&
@@ -359,7 +362,7 @@ namespace RNAssistant.Office.Services
                         {
                             var exact = impacts[0].After;
                             var metadata = _authority.RequirePublished(snapshot, exact);
-                            var view = _authority.Revisions.GetView(scope, exact, ResourceRepresentations.Source);
+                            var view = _authority.Revisions.GetView(snapshot.ScopeId, exact, ResourceRepresentations.Source);
                             if (Same(metadata.ContentSha256, component.ActualCodeSha256) &&
                                 Same(view?.ContentSha256, component.ActualCodeSha256) &&
                                 view?.Coverage.Kind == ResourceCoverageKinds.Whole && view.Payload != null &&
