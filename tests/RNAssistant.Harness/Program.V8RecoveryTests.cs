@@ -394,12 +394,15 @@ namespace RNAssistant.Harness
                                 ResponseSchemaName = (string)format.SelectToken("json_schema.name"),
                                 ResponseSchemaJson = format.SelectToken("json_schema.schema").ToString(Formatting.None)
                             };
-                            var unprojectedBudget = Math.Max(1, ModelContextBudget.InputBudgetTokens(settings) -
-                                ModelContextBudget.EstimateRequestOptionsTokens(budgetOptions, settings) -
-                                ModelProtocolClient.EstimateFormatRepairOverheadTokens(settings) -
+                            var sent = wireRequests.Last()["messages"].ToObject<ChatMessage[]>();
+                            var frozen = service.GetSession(workspace, session.Id).LastContextReceipt;
+                            AssertTrue(ModelContextBudget.EstimateMessagesTokens(sent, settings) < frozen.EstimatedTokens,
+                                "strict projection reduces the frozen Workspace prompt");
+                            var admitted = ModelContextBudget.EstimateAdmittedRequestTokens(sent, budgetOptions, settings,
+                                ModelProtocolClient.EstimateFormatRepairOverheadTokens(settings),
                                 ModelContextBudget.ContinuationReserveTokens(settings));
-                            AssertTrue(service.GetSession(workspace, session.Id).LastContextReceipt.EstimatedTokens > unprojectedBudget,
-                                "the full frozen prompt exceeds the strict message budget, while its projected wire completed");
+                            AssertTrue(admitted <= ModelContextBudget.InputBudgetTokens(settings),
+                                "the actual Workspace request fits with its schema and reserves");
                         }
                     } finally { listener.Stop(); }
                 }

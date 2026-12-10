@@ -1442,7 +1442,7 @@ namespace RNAssistant.Harness
                 var settings = new AppSettings
                 {
                     AgentResponseMode = AgentResponseModes.JsonSchema,
-                    ContextWindowOverrideTokens = oversized ? 20000 : 22000,
+                    ContextWindowOverrideTokens = oversized ? 14000 : 22000,
                     MaxTokens = 512
                 };
                 AssertToolPackBudgetFixture(catalog, settings, oversized);
@@ -1977,7 +1977,7 @@ namespace RNAssistant.Harness
 
                 session.LastRun = new ChatRunRecord { RunId = "small-run", TurnId = "small-turn" };
                 var settings = new AppSettings { AgentResponseMode = AgentResponseModes.JsonSchema,
-                    ContextWindowOverrideTokens = 16384, MaxTokens = 512, AutoCompressContext = false };
+                    ContextWindowOverrideTokens = oversized ? 14000 : 16384, MaxTokens = 512, AutoCompressContext = false };
                 AssertToolPackBudgetFixture(catalog, settings, oversized);
                 if (oversized)
                 {
