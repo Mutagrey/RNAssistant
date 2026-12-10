@@ -96,11 +96,11 @@ namespace RNAssistant.Harness
                                 (configuration, messages, options, stream, token) => client.CompleteAsync(configuration, messages, options, stream, token),
                                 null, inbox: inbox, suspendOnCancellation: () => suspending);
                             Func<ChatSession, WorkspaceConversationService.WorkspacePorts> ports = session =>
-                                new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                                    new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                                    new WorkspaceWebSnapshotStore(paths, files), workspace, session, settings, () => "fixture-key",
+                                new WorkspaceConversationService.WorkspacePorts(
+                                    new WorkspaceResourceStores(paths, resources, payloads, files), store, journal, journal,
+                                    workspace, session, settings, () => "fixture-key",
                                     frame => { if (frame.Kind == "ToolWaiting") shutdown.Cancel(); },
-                                    agentCommunication: communication, agentInbox: inbox, resourceAuthority: resources, resourceMutations: resources);
+                                    agentCommunication: communication, agentInbox: inbox);
                             inbox.Bind(chat);
                             if (office)
                                 officeService().ExecuteAsync(ChatModes.Agent, "Wait for input", chat, chat.Context, settings,

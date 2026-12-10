@@ -151,7 +151,7 @@ namespace RNAssistant.Runtime
                 var session = ReadSessionMetadata(workspace, sessionId);
                 if (session == null) return new ConversationEventPage { SessionId = sessionId, After = after,
                     Reason = ConversationResyncReason.HistoryUnavailable };
-                return new ConversationEventFeed(_eventStore).Read(session, after, through, limit);
+                return new ConversationEventFeed(_conversationRouter).Read(session, after, through, limit);
             }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is InvalidOperationException || ex is JsonException || ex is UnauthorizedAccessException)
             { return new ConversationEventPage { SessionId = sessionId, After = after, Reason = ConversationResyncReason.HistoryUnavailable }; }
@@ -173,7 +173,7 @@ namespace RNAssistant.Runtime
                     Reason = ConversationResyncReason.HistoryUnavailable }).ConfigureAwait(false);
                 return;
             }
-            await new ConversationEventFeed(_eventStore)
+            await new ConversationEventFeed(_conversationRouter)
                 .SubscribeAsync(session, after, onPage, limit, cancellationToken).ConfigureAwait(false);
         }
 

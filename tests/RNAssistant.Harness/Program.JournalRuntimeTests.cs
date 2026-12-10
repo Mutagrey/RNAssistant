@@ -164,10 +164,11 @@ namespace RNAssistant.Harness
                                     var user = new ChatMessage { Role = "user", Content = text, RunId = runId };
                                     chat.Messages.Add(user); store.Commit(chat, ConversationCommit.UserInput(user));
                                 }
-                                var payloads = new ChatBlobStore(paths); var authority = new ResourceAuthorityStore(paths);
-                                var ports = new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                                    new DocumentArtifactStore(authority, authority, payloads), new WorkspaceFileService(paths), payloads,
-                                    new WorkspaceWebSnapshotStore(paths, new WorkspaceFileService(paths)), workspace, chat, settings, () => "fixture-key", null);
+                                var resources = new ResourceJournal(paths);
+                                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                                var storage = new WorkspaceResourceStores(paths, resources, new ChatBlobStore(paths), files);
+                                var ports = new WorkspaceConversationService.WorkspacePorts(storage, store, journal, journal,
+                                    workspace, chat, settings, () => "fixture-key", null);
                                 ConversationRunCoordinator.RunAsync(new AgentRunRequest(runId, runId, text, new AgentRunLimits(5, 5)),
                                     ports, ports.Tools, ports, CancellationToken.None).GetAwaiter().GetResult();
                             }

@@ -132,7 +132,7 @@ namespace RNAssistant.Runtime
                     item.ExecutionProgress?.Outcome, item.ResourceEffect, result);
             }).Where(item => item != null).ToArray();
             if (verification != null)
-                presentation.LatestVerification = VerificationSummary(_webSnapshots, workspace, session.Id,
+                presentation.LatestVerification = VerificationSummary(_storage.WebSnapshots, workspace, session.Id,
                     verification.RunId, verification.ToolCallId, verification.ResourceRefs);
             return presentation;
         }

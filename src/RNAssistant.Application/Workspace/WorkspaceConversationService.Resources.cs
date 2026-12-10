@@ -36,26 +36,23 @@ namespace RNAssistant.Runtime
                         !string.Equals(draft.ContentType, "application/json", StringComparison.OrdinalIgnoreCase) ||
                         draft.Size < 1 || draft.Size > HtmlVisualSelectionPolicy.MaximumBodyBytes)
                         throw new InvalidOperationException("Выделение HTML недействительно. Выберите элемент заново.");
-                    RNAssistant.Application.WorkspaceVisualSelectionService.RequireSource(_paths, workspace, draft, _files);
+                    RNAssistant.Application.WorkspaceVisualSelectionService.RequireSource(_paths, workspace, draft, _storage.Files);
                     HtmlVisualSelectionPolicy.ReadCapturedBody(attachments.ReadBytes(draft));
                 }
             }
             return drafts;
         }
 
-        private ResourceProviderRouter<WorkspaceFileResourceProvider> FileResources(WorkspaceDescriptor workspace)
-        { return new ResourceProviderRouter<WorkspaceFileResourceProvider>(new[] { new WorkspaceFileResourceProvider(_files, workspace) }); }
-
         public MarkdownGraphSnapshot ReadMarkdownGraph(WorkspaceDescriptor workspace, string directory, CancellationToken token)
         {
-            return FileResources(workspace).Select("file").ScanMarkdownGraph(directory, token);
+            return _storage.FileResources(workspace).Select("file").ScanMarkdownGraph(directory, token);
         }
 
         public WorkspaceResourcePage FindResources(WorkspaceDescriptor workspace, WorkspaceFindResourcesRequest request)
         {
             if (request == null || request.Limit < 1 || request.Limit > 200)
                 throw new ArgumentException("Resource discovery requires a limit from 1 to 200.");
-            var page = FileResources(workspace).Select("file").Find(request.Directory, request.Query, request.Limit);
+            var page = _storage.FileResources(workspace).Select("file").Find(request.Directory, request.Query, request.Limit);
             return new WorkspaceResourcePage { Directory = page.Directory, Query = page.Query,
                 Items = page.Items.Select(item => item.Descriptor).ToArray(), Complete = page.Complete,
                 ScannedEntries = page.ScannedEntries, AvailabilityHint = page.AvailabilityHint,
@@ -75,12 +72,12 @@ namespace RNAssistant.Runtime
             if (request.Exact != null && (!request.Exact.IsExact || request.SnapshotId != null) ||
                 request.Offset != 0 && request.Exact == null && request.SnapshotId == null)
                 throw new ArgumentException("Continuation requires one exact reference or retained snapshot.");
-            var resources = FileResources(workspace);
+            var resources = _storage.FileResources(workspace);
             if (binary)
             {
                 if (request.Offset != 0) throw new ArgumentException("Binary views are bounded whole-file reads; offsets are not supported.");
                 var bytes = request.SnapshotId != null
-                    ? resources.Select("file").ReadSnapshotBytes(_webSnapshots.ReadSnapshot(workspace, request.SnapshotId), request.Target)
+                    ? resources.Select("file").ReadSnapshotBytes(_storage.WebSnapshots.ReadSnapshot(workspace, request.SnapshotId), request.Target)
                     : request.Exact != null ? resources.ForUri(request.Exact.Uri).ReadExactBytes(request.Target, request.Exact)
                     : resources.Select("file").ReadBytes(request.Target);
                 bytes.RequireCompleteExactBytes();
@@ -102,7 +99,7 @@ namespace RNAssistant.Runtime
             try
             {
                 read = request.SnapshotId != null
-                    ? resources.Select("file").ReadSnapshot(_webSnapshots.ReadSnapshot(workspace, request.SnapshotId), request.Target)
+                    ? resources.Select("file").ReadSnapshot(_storage.WebSnapshots.ReadSnapshot(workspace, request.SnapshotId), request.Target)
                     : request.Exact != null ? resources.ForUri(request.Exact.Uri).ReadExact(request.Target, request.Exact)
                     : resources.Select("file").Read(request.Target);
             }
@@ -162,15 +159,15 @@ namespace RNAssistant.Runtime
 
         public Task<WorkspacePreviewReport> OpenPreviewAsync(WorkspaceDescriptor workspace, WorkspacePreviewRequest request,
             Action<WorkspacePreviewReport> opened, CancellationToken cancellationToken = default(CancellationToken))
-        { return RequireWebHost().Create(FileResources(workspace), _webSnapshots, workspace)
+        { return RequireWebHost().Create(_storage.FileResources(workspace), _storage.WebSnapshots, workspace)
                 .PreviewAsync(request, opened, cancellationToken); }
 
         public WorkspaceWebDiagnosticView OpenWebDiagnostic(WorkspaceDescriptor workspace, WorkspaceWebDiagnosticRequest request)
         {
             if (request == null || !Enum.IsDefined(typeof(WebDiagnosticKind), request.Kind))
                 throw new ArgumentException("A valid browser diagnostic request is required.");
-            var record = _webSnapshots.ReadVerification(workspace, request.VerificationId);
-            var bytes = _webSnapshots.ReadDiagnostic(workspace, record.Reference, request.Kind);
+            var record = _storage.WebSnapshots.ReadVerification(workspace, request.VerificationId);
+            var bytes = _storage.WebSnapshots.ReadDiagnostic(workspace, record.Reference, request.Kind);
             return new WorkspaceWebDiagnosticView { VerificationId = record.Id, SnapshotId = record.SnapshotId,
                 Diagnostic = record.Diagnostics.Single(item => item.Kind == request.Kind), Bytes = bytes };
         }

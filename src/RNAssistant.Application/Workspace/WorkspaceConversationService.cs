@@ -50,14 +50,8 @@ namespace RNAssistant.Runtime
         private readonly ConversationApplicationService _conversationApplication;
         private readonly ConversationJournalRouter _conversationRouter;
         private readonly IConversationStore _conversationStore;
-        private readonly IConversationContextStore _contextStore;
-        private readonly IEventStore _eventStore;
-        private readonly ResourceJournal _resources;
-        private readonly DocumentArtifactStore _artifacts;
+        private readonly WorkspaceResourceStores _storage;
         private readonly WorkspaceStore _workspaces;
-        private readonly WorkspaceFileService _files;
-        private readonly ChatBlobStore _payloads;
-        private readonly WorkspaceWebSnapshotStore _webSnapshots;
         private readonly IWorkspaceWebVerifierFactory _webHost;
         private readonly Func<WorkspaceDescriptor, ChatSession, IReadOnlyList<WorkspaceToolContribution>> _extraTools;
         private readonly IWorkspaceOfficeCapabilities _officeCapabilities;
@@ -100,18 +94,14 @@ namespace RNAssistant.Runtime
             _isPluginSourceWorkspace = isPluginSourceWorkspace;
             _toolProfile = toolProfile ?? CallableToolProfile.Core();
             _runtimeUseLease = runtimeUseLease;
-            _resources = new ResourceJournal(paths, protection());
-            _payloads = new ChatBlobStore(paths, protection);
+            var journal = new ResourceJournal(paths, protection());
+            var files = new WorkspaceFileService(paths, journal, journal, journal);
+            _storage = new WorkspaceResourceStores(paths, journal, new ChatBlobStore(paths, protection), files, protection);
             _conversationRouter = new ConversationJournalRouter(paths, ResolveConversationScope, protection());
             _conversationStore = _conversationRouter;
-            _contextStore = _conversationRouter;
-            _eventStore = _conversationRouter;
             _conversationInbox = new ConversationInboxService(_conversationRouter);
             _conversationApplication = new ConversationApplicationService(_conversationInbox, _activeRuns);
             _workspaces = new WorkspaceStore(paths);
-            _files = new WorkspaceFileService(paths, _resources, _resources, _resources);
-            _artifacts = new DocumentArtifactStore(_resources, _resources, _payloads);
-            _webSnapshots = new WorkspaceWebSnapshotStore(paths, _files, protection, _resources, _resources);
         }
 
         private static string ResolveConversationScope(string host, string key)
@@ -120,11 +110,11 @@ namespace RNAssistant.Runtime
             throw new InvalidOperationException("Workspace conversation scope is unavailable.");
         }
 
-        internal IResourceAuthorityStore ResourceAuthority { get { return _resources; } }
-        internal IResourceRevisionStore ResourceRevisions { get { return _resources; } }
-        internal IResourceMutationJournal ResourceMutations { get { return _resources; } }
-        internal WorkspaceFileService WorkspaceFiles { get { return _files; } }
-        internal ChatBlobStore Payloads { get { return _payloads; } }
+        internal IResourceAuthorityStore ResourceAuthority { get { return _storage.Journal; } }
+        internal IResourceRevisionStore ResourceRevisions { get { return _storage.Journal; } }
+        internal IResourceMutationJournal ResourceMutations { get { return _storage.Journal; } }
+        internal WorkspaceFileService WorkspaceFiles { get { return _storage.Files; } }
+        internal ChatBlobStore Payloads { get { return _storage.Payloads; } }
 
         public void Dispose()
         {
@@ -236,7 +226,7 @@ namespace RNAssistant.Runtime
                     throw new InvalidOperationException("Create a current-format chat before branching history.");
                 RequireIdleSession(workspace, sessionId);
                 return ForkHistorySession(_paths, _conversationStore, workspace, source, messageId, new AttachmentStore(_paths),
-                    _resources, _resources);
+                    _storage.Journal, _storage.Journal);
             }
         }
 
@@ -303,7 +293,7 @@ namespace RNAssistant.Runtime
                 if (!session.UsesCurrentProtocol)
                     throw new InvalidOperationException("Old-format history is read-only.");
                 RequireIdleSession(workspace, sessionId);
-                DeleteHistoryMessage(_paths, _conversationStore, session, messageId, _resources, _resources, _payloads);
+                DeleteHistoryMessage(_paths, _conversationStore, session, messageId, _storage.Journal, _storage.Journal, _storage.Payloads);
                 return session;
             }
         }
@@ -437,27 +427,25 @@ namespace RNAssistant.Runtime
 
         public IReadOnlyList<string> AvailableToolIds(WorkspaceDescriptor workspace, string mode = ChatModes.Agent, MutationPolicy mutationPolicy = MutationPolicy.Ask)
         {
-            return new WorkspacePorts(_paths, _conversationStore, _contextStore, _eventStore, _artifacts, _files, _payloads, _webSnapshots, workspace, null, new AppSettings(), null, null,
-                runPolicy: ConversationRunPolicy.For(ChatModes.Require(mode), mutationPolicy), webHost: _webHost,
-                extraTools: _extraTools?.Invoke(workspace, null), pluginSource: IsPluginSource(workspace), toolProfile: _toolProfile,
-                agentCommunication: AgentCommunication, agentInbox: _conversationInbox, browser: _browserCapabilities,
-                resourceAuthority: _resources, resourceMutations: _resources,
-                mutationOrigin: null)
-                .ToolIds;
+            var policy = ConversationRunPolicy.For(ChatModes.Require(mode), mutationPolicy);
+            return new WorkspacePorts(_storage, _conversationStore, _conversationRouter, _conversationRouter,
+                workspace, null, new AppSettings(), null, null, runPolicy: policy, webHost: _webHost,
+                extraTools: _extraTools?.Invoke(workspace, null), pluginSource: IsPluginSource(workspace),
+                toolProfile: _toolProfile, agentCommunication: AgentCommunication, agentInbox: _conversationInbox).ToolIds;
         }
 
         private bool IsPluginSource(WorkspaceDescriptor workspace)
         { return _isPluginSourceWorkspace?.Invoke(workspace) == true; }
 
         public WorkspacePlanState GetPlan(WorkspaceDescriptor workspace, ChatSession session)
-        { return new WorkspacePlanService(_paths, _conversationStore, _payloads, workspace, session, _artifacts, _resources, _resources).Inspect(); }
+        { return _storage.Plans(_conversationStore, workspace, session).Inspect(); }
 
         public TaskListStateProjection GetTaskList(ChatSession session)
-        { return new WorkspaceTaskListObserver(_paths, _conversationStore, _payloads, session, _resources, _resources).Inspect(); }
+        { return _storage.TaskLists(_conversationStore, session).Inspect(); }
 
         public WorkspaceUserInput GetPendingQuestions(ChatSession session)
         {
-            var pending = UserQuestionAnswers.Pending(session, _payloads);
+            var pending = UserQuestionAnswers.Pending(session, _storage.Payloads);
             return pending == null ? null : new WorkspaceUserInput { RunId = pending.RunId, QuestionSet = pending.QuestionSet };
         }
 
@@ -470,22 +458,22 @@ namespace RNAssistant.Runtime
 
         public WorkspaceFileRecoveryResult ReconcileFile(WorkspaceDescriptor workspace, string relativePath)
         {
-            return _files.ReconcileUncertain(workspace, relativePath);
+            return _storage.Files.ReconcileUncertain(workspace, relativePath);
         }
 
         public Task<WebVerificationResult> VerifyWebAsync(WorkspaceDescriptor workspace,
             string entryPath, CancellationToken cancellationToken = default(CancellationToken), string snapshotId = null,
             WebFunctionalChecks checks = null)
         {
-            return RequireWebHost().Create(FileResources(workspace), _webSnapshots, workspace)
+            return RequireWebHost().Create(_storage.FileResources(workspace), _storage.WebSnapshots, workspace)
                 .VerifyAsync(entryPath, cancellationToken, snapshotId, checks: checks);
         }
 
         public WebVerificationRecord GetWebVerification(WorkspaceDescriptor workspace, string id)
-        { return _webSnapshots.ReadVerification(workspace, id); }
+        { return _storage.WebSnapshots.ReadVerification(workspace, id); }
 
         public WebVerificationPage ListWebVerifications(WorkspaceDescriptor workspace, int offset = 0)
-        { return _webSnapshots.ListVerifications(workspace, offset); }
+        { return _storage.WebSnapshots.ListVerifications(workspace, offset); }
 
         private static void ValidateMessageRoles(AppSettings settings)
         {
@@ -496,10 +484,23 @@ namespace RNAssistant.Runtime
                 throw new ArgumentException("Workspace tool results require role user, developer or tool.", nameof(settings));
         }
 
-        private WorkspaceOfficeCapabilitySet OfficeFor(WorkspaceDescriptor workspace, WorkspaceOfficeRunTarget target,
-            ChatSession session, AppSettings settings, string runId)
-        { return target == null || _officeCapabilities == null || IsPluginSource(workspace) ? null :
-            _officeCapabilities.ForTarget(target, session, settings, runId); }
+        private WorkspacePorts CreateRunPorts(WorkspaceDescriptor workspace, ChatSession session, string runId,
+            WorkspaceOfficeRunTarget officeTarget, bool pluginSource, AppSettings settings, Func<string> apiKeyProvider,
+            Action<WorkspaceRunEvent> progress, WorkspaceRunAcceptance acceptance, ConversationRunPolicy policy = null,
+            bool restorePendingObservation = true, Action<LlmRequestDiagnosticUpdate> diagnostics = null)
+        {
+            var extraTools = _extraTools?.Invoke(workspace, session);
+            var office = officeTarget == null || pluginSource ? null :
+                _officeCapabilities?.ForTarget(officeTarget, session, settings, runId);
+            return new WorkspacePorts(_storage, _conversationStore, _conversationRouter, _conversationRouter,
+                workspace, session, settings, apiKeyProvider, progress, acceptance, restorePendingObservation,
+                policy, _webHost, extraTools, office, pluginSource,
+                modelProgress: value => _activeRuns.SetModelProgress(session.Id, runId, value),
+                toolProfile: _toolProfile, diagnosticProgress: diagnostics,
+                agentCommunication: AgentCommunication, agentInbox: _conversationInbox,
+                mutationOrigin: context => _conversationRouter.MutationOrigin(session, context),
+                browser: _browserCapabilities, browserRunId: runId);
+        }
 
         private async Task<WorkspaceRunResult> ExecuteInputAsync(WorkspaceDescriptor workspace,
             WorkspaceSubmitInputRequest request, AppSettings settings, Func<string> apiKeyProvider,
@@ -559,17 +560,12 @@ namespace RNAssistant.Runtime
                 if (changedPolicy && session.LastRun?.KernelState?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
                 {
                     var pendingRun = session.LastRun.KernelState;
-                    var pendingPorts = new WorkspacePorts(_paths, _conversationStore, _contextStore, _eventStore, _artifacts, _files, _payloads, _webSnapshots, workspace,
-                        session, settings, apiKeyProvider, progress, session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance(),
-                        webHost: _webHost, extraTools: _extraTools?.Invoke(workspace, session),
-                        office: OfficeFor(workspace, session.LastRun.OfficeTarget, session, settings, session.LastRun.RunId),
-                        pluginSource: IsPluginSource(workspace), modelProgress: value => _activeRuns.SetModelProgress(session.Id, session.LastRun?.RunId, value), toolProfile: _toolProfile,
-                        agentCommunication: AgentCommunication, agentInbox: _conversationInbox, browser: _browserCapabilities,
-                        resourceAuthority: _resources, resourceMutations: _resources,
-                        mutationOrigin: context => _conversationRouter.MutationOrigin(session, context));
+                    var pendingPorts = CreateRunPorts(workspace, session, session.LastRun.RunId,
+                        session.LastRun.OfficeTarget, IsPluginSource(workspace), settings, apiKeyProvider, progress,
+                        session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance());
                     await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId,
                         pendingRun.Summary.PendingConfirmation.PendingId,
-                        AgentRunContinuation.Restore(pendingRun, 0, RestoreAcceptedHistory(session, _payloads, currentRunOnly: true)),
+                        AgentRunContinuation.Restore(pendingRun, 0, RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true)),
                         pendingPorts, pendingPorts.Tools, pendingPorts, cancellationToken, rejectPending: true, admission: _executionAdmission).ConfigureAwait(false);
                 }
                 if (ConversationInboxService.HasPendingWait(session))
@@ -615,14 +611,8 @@ namespace RNAssistant.Runtime
                 if (!string.IsNullOrWhiteSpace(provisionalTitle)) session.Title = provisionalTitle;
                 var pluginSource = IsPluginSource(workspace);
                 var officeTarget = pluginSource ? null : _officeCapabilities?.CaptureCurrentTarget();
-                var ports = new WorkspacePorts(_paths, _conversationStore, _contextStore, _eventStore, _artifacts, _files, _payloads, _webSnapshots, workspace, session, settings, apiKeyProvider,
-                    progress, acceptedContract, runPolicy: policy, webHost: _webHost,
-                    extraTools: _extraTools?.Invoke(workspace, session), office: OfficeFor(workspace, officeTarget, session, settings, runId), browserRunId: runId,
-                    pluginSource: pluginSource, modelProgress: value => _activeRuns.SetModelProgress(session.Id, session.LastRun?.RunId, value),
-                    toolProfile: _toolProfile, diagnosticProgress: ReportModelRequestDiagnostics,
-                    agentCommunication: AgentCommunication, agentInbox: _conversationInbox, browser: _browserCapabilities,
-                    resourceAuthority: _resources, resourceMutations: _resources,
-                    mutationOrigin: context => _conversationRouter.MutationOrigin(session, context));
+                var ports = CreateRunPorts(workspace, session, runId, officeTarget, pluginSource, settings,
+                    apiKeyProvider, progress, acceptedContract, policy, diagnostics: ReportModelRequestDiagnostics);
                 var userMessage = new ChatMessage { Id = queuedInput?.Id ?? Guid.NewGuid().ToString("N"), Role = "user",
                     Content = message ?? string.Empty, RunId = runId, AgentCommunication = queuedInput?.AgentCommunication,
                     Attachments = editedSource == null ? drafts : editedSource.Attachments ?? new List<ChatAttachment>(),
@@ -680,7 +670,7 @@ namespace RNAssistant.Runtime
                     LinkInputAttachments(session, userMessage);
                 }
                 if (editedSource == null) _conversationStore.Commit(session, ConversationCommit.UserInput(userMessage));
-                else new WorkspaceTaskListObserver(_paths, _conversationStore, _payloads, session, _resources, _resources).CommitHistoryReset(
+                else _storage.TaskLists(_conversationStore, session).CommitHistoryReset(
                     ConversationCommit.RewriteHistory(editedPreviousIds, session.Messages), editedSource.Id, userMessage.Id);
                 if (drafts.Count > 0 && queuedInput == null) attachmentStore.DeleteDrafts(userMessage);
                 input.Status = ConversationInputStatus.Applied; input.Revision++;
@@ -745,7 +735,7 @@ namespace RNAssistant.Runtime
                      !string.Equals(settings.ReasoningRequestMode, modelConfiguration.ReasoningRequestMode,
                          StringComparison.Ordinal)))
                     throw new InvalidOperationException("Approval must continue with the accepted run's endpoint, model digest, context, response mode, instruction role, tool result role and reasoning mode.");
-                var history = RestoreAcceptedHistory(session, _payloads, currentRunOnly: true);
+                var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
                 var continuation = AgentRunContinuation.Restore(run, 0, history);
                 var acceptance = session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance();
                 var pendingCursor = ConversationEventFeed.Cursor(session);
@@ -762,15 +752,9 @@ namespace RNAssistant.Runtime
                     }
                     progress?.Invoke(value);
                 };
-                var ports = new WorkspacePorts(_paths, _conversationStore, _contextStore, _eventStore, _artifacts, _files, _payloads, _webSnapshots, workspace, session,
-                    settings ?? new AppSettings(), apiKeyProvider, report, acceptance, approve, webHost: _webHost,
-                    extraTools: _extraTools?.Invoke(workspace, session),
-                    office: OfficeFor(workspace, session.LastRun.OfficeTarget, session, settings ?? new AppSettings(), session.LastRun.RunId),
-                    pluginSource: IsPluginSource(workspace), modelProgress: value => _activeRuns.SetModelProgress(session.Id, session.LastRun?.RunId, value),
-                    toolProfile: _toolProfile, diagnosticProgress: ReportModelRequestDiagnostics,
-                    agentCommunication: AgentCommunication, agentInbox: _conversationInbox, browser: _browserCapabilities,
-                    resourceAuthority: _resources, resourceMutations: _resources,
-                    mutationOrigin: context => _conversationRouter.MutationOrigin(session, context));
+                var ports = CreateRunPorts(workspace, session, session.LastRun.RunId, session.LastRun.OfficeTarget,
+                    IsPluginSource(workspace), settings ?? new AppSettings(), apiKeyProvider, report, acceptance,
+                    restorePendingObservation: approve, diagnostics: ReportModelRequestDiagnostics);
                 using (var inputChannel = approve ? new WorkspaceInputChannel(this, session, workspace) : null)
                 using (var control = OpenRunControl(session, runReservation, cancellationToken, inputChannel))
                 {
@@ -976,15 +960,12 @@ namespace RNAssistant.Runtime
             private CallableToolSet _callable;
             private ToolPackAdmissionJournal _admissions;
             private ChatMessage _packState;
-            private readonly ResourceProviderRouter<WorkspaceFileResourceProvider> _resources;
-            private readonly WorkspaceChatAttachmentResourceProvider _chatAttachments;
             private readonly ModelContextCompiler _compiler;
             private readonly ContextCompactionRuntime _compaction;
             private readonly WorkspaceTaskListObserver _taskLists;
             private readonly WorkspacePlanService _plans;
             private readonly SkillPublicationService _skillPublications;
             private readonly SkillCatalogService _skillCatalog;
-            private readonly IResourceAuthorityStore _catalogAuthority;
             private SkillCatalogSnapshot _skills;
             private readonly ToolPackSnapshot _toolPack;
             private SkillRequestSurface _skillSurface;
@@ -1001,9 +982,8 @@ namespace RNAssistant.Runtime
             public ToolRuntime Tools { get; private set; }
             public IReadOnlyList<string> ToolIds { get { return _catalog.Select(item => item.Id).ToArray(); } }
 
-            public WorkspacePorts(AppDataPaths paths, IConversationStore conversations, IConversationContextStore contextStore,
-                IEventStore events, DocumentArtifactStore artifacts, WorkspaceFileService files, ChatBlobStore payloads,
-                WorkspaceWebSnapshotStore webSnapshots, WorkspaceDescriptor workspace,
+            public WorkspacePorts(WorkspaceResourceStores storage, IConversationStore conversations,
+                IConversationContextStore contextStore, IEventStore events, WorkspaceDescriptor workspace,
                 ChatSession session, AppSettings settings, Func<string> apiKeyProvider,
                 Action<WorkspaceRunEvent> progress, WorkspaceRunAcceptance acceptance = null,
                 bool restorePendingObservation = true, ConversationRunPolicy runPolicy = null, IWorkspaceWebVerifierFactory webHost = null,
@@ -1012,14 +992,17 @@ namespace RNAssistant.Runtime
                 CallableToolProfile toolProfile = null, Action<LlmRequestDiagnosticUpdate> diagnosticProgress = null,
                 AgentCommunicationService agentCommunication = null, ConversationInboxService agentInbox = null,
                 Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin = null,
-                IResourceAuthorityStore resourceAuthority = null, IResourceMutationJournal resourceMutations = null,
                 IBrowserCapabilityContribution browser = null, string browserRunId = null)
             {
+                var paths = storage.Paths;
+                var payloads = storage.Payloads;
+                var files = storage.Files;
+                var journal = storage.Journal;
                 _conversations = conversations; _contextStore = contextStore ?? throw new ArgumentNullException(nameof(contextStore));
                 _events = events; _payloads = payloads; _workspace = workspace; _session = session;
                 _agentInbox = agentInbox;
-                _webSnapshots = webSnapshots;
-                _evaluator = new WorkspaceAcceptanceEvaluator(files, webSnapshots, workspace, session);
+                _webSnapshots = storage.WebSnapshots;
+                _evaluator = new WorkspaceAcceptanceEvaluator(files, _webSnapshots, workspace, session);
                 _settings = settings.Clone(); _progress = progress; _modelProgress = modelProgress; _acceptance = acceptance; _office = office;
                 _pluginSource = pluginSource;
                 _directProfile = toolProfile ?? CallableToolProfile.Core();
@@ -1031,27 +1014,19 @@ namespace RNAssistant.Runtime
                     throw new InvalidOperationException("The bound Office result projection is unavailable.");
                 _attachmentStore = new AttachmentStore(paths);
                 if (session != null) _mediaUpdates.AddRange(ResourceMediaMessages.Release(session.Messages));
-                if ((resourceAuthority == null) != (resourceMutations == null))
-                    throw new ArgumentException("Resource authority and mutation journal must be supplied together.");
-                var sharedResources = resourceAuthority as ResourceJournal;
-                var authorityStore = resourceAuthority ?? (sharedResources = new ResourceJournal(paths));
-                var mutations = resourceMutations ?? sharedResources;
-                var revisions = authorityStore as IResourceRevisionStore ??
-                    throw new ArgumentException("Resource owner must provide revisions.", nameof(resourceAuthority));
                 var browserSet = session == null ? null : browser?.ForOwner(new BrowserOwnerScope { Kind = BrowserOwnerKind.Workspace,
                     ScopeId = workspace.WorkspaceId, ChatId = session.Id }, session, _settings, browserRunId ?? session.LastRun?.RunId,
-                    CaptureMedia, authorityStore, revisions, mutations, payloads, mutationOrigin);
+                    CaptureMedia, journal, journal, journal, payloads, mutationOrigin);
                 var projection = office?.ModelProjection ?? browserSet?.ModelProjection;
 
-                _taskLists = new WorkspaceTaskListObserver(paths, conversations, payloads, session, authorityStore, mutations, mutationOrigin);
-                _plans = new WorkspacePlanService(paths, conversations, payloads, workspace, session, artifacts, authorityStore, mutations, mutationOrigin);
+                _taskLists = storage.TaskLists(conversations, session, mutationOrigin);
+                _plans = storage.Plans(conversations, workspace, session, mutationOrigin);
                 _modelTrace = new ModelTracePersistenceService(events, message =>
                     new DiagnosticLogStore(paths.Root).Append("rnassistant.log", new[] { message }), paths);
-                _resources = new ResourceProviderRouter<WorkspaceFileResourceProvider>(new[]
-                    { new WorkspaceFileResourceProvider(files, workspace) });
-                _chatAttachments = session == null ? null : new WorkspaceChatAttachmentResourceProvider(paths, session);
-                var attachments = new AttachmentStore(paths);
-                var client = new LlmClient(apiKeyProvider, attachments.ReadBytes, attachments.ReadExtractedText,
+                var providers = storage.FileResources(workspace);
+                var fileProvider = providers.Select("file");
+                var chatAttachments = session == null ? null : new WorkspaceChatAttachmentResourceProvider(paths, session);
+                var client = new LlmClient(apiKeyProvider, _attachmentStore.ReadBytes, _attachmentStore.ReadExtractedText,
                     null, null, diagnosticProgress);
                 _compaction = new ContextCompactionRuntime((configuration, messages, options, stream, token) =>
                 {
@@ -1061,82 +1036,80 @@ namespace RNAssistant.Runtime
                     return client.CompleteAsync(configuration, messages, options, stream, token);
                 }, payloads, projection);
                 _protocol = new ModelProtocolClient(client.CompleteAsync);
-                var registry = new ToolHandlerRegistry();
+                var registration = new WorkspaceToolRegistration(_mode);
                 var chatCatalog = new ConversationCatalogAccess(agentCommunication, session, _settings.MaxCollaborationAgents);
-                var entries = new List<ToolCatalogEntry>();
-                _catalogAuthority = authorityStore;
-                _skillPublications = new SkillPublicationService(authorityStore,
-                    revisions, mutations, payloads, new SkillStore(paths), "Workspace", WorkspaceSkillProvider.GetSkills());
+                _skillPublications = new SkillPublicationService(journal,
+                    journal, journal, payloads, new SkillStore(paths), "Workspace", WorkspaceSkillProvider.GetSkills());
                 _skillCatalog = new SkillCatalogService("Workspace", _skillPublications.Capture);
-                Register(registry, entries, SkillLoadToolHandler.Entry(),
+                registration.Add(SkillLoadToolHandler.Entry(),
                     new SkillLoadToolHandler(session, () => _skills, () => _toolPack, _settings, AdmitSkillSelection));
                 var maximumFileReadCharacters = Math.Min(WorkspaceFileService.MaximumWindowTextCharacters,
                     ModelContextBudget.ApproximateTextCharacterCapacity(
                         ModelContextBudget.InputBudgetTokens(_settings), _settings));
-                Register(registry, entries, "core.find", (_mode.AllowsSkills ? "Browse workspace files and directories (default type=file, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants) or enabled skills (type=skill, up to 50), or workspace Plans (type=plan, up to 50 from at most 100 heads). For workspace root omit directory or use null, never / or .; directory applies only to files. Narrow the query when incomplete." : "Browse workspace files and directories, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants. For workspace root omit directory or use null, never / or .; narrow the query when incomplete.") +
+                registration.AddRead("core.find", (_mode.AllowsSkills ? "Browse workspace files and directories (default type=file, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants) or enabled skills (type=skill, up to 50), or workspace Plans (type=plan, up to 50 from at most 100 heads). For workspace root omit directory or use null, never / or .; directory applies only to files. Narrow the query when incomplete." : "Browse workspace files and directories, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants. For workspace root omit directory or use null, never / or .; narrow the query when incomplete.") +
                     " Use type=chat to find bounded overviews of saved chats in this project without starting them; query filters title or agent address. Use type=attachment to find accepted message attachments in this chat." +
                     (office == null ? string.Empty : " Use type=office to discover resources in this run's exact Office document.") +
                     (browserSet == null ? string.Empty : " Use type=browser to discover local pages belonging to this chat."),
-                    WorkspaceResourceSchema.Create(true, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
-                    new WorkspaceResourceHandler(_resources.Select("file"), _skillPublications, () => _skills, true, _plans,
+                    WorkspaceResourceSchema.Create(true, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null),
+                    new WorkspaceResourceHandler(fileProvider, _skillPublications, () => _skills, true, _plans,
                         maximumFileReadCharacters,
-                        office?.ResourceFind, _chatAttachments, chatCatalog, browserSet?.ResourceFind));
-                Register(registry, entries, "core.read", (_mode.AllowsSkills ? "Read a UTF-8 file (default type=file, target is its workspace-relative path) or published skill instructions (type=skill, target is the skill ID). referencePath belongs only to a listed skill reference. For a workspace Plan use type=plan, omit target for the selected plan or supply an exact unique title. Optional version reads history without selecting it; a current read selects its exact revision. File text delivery follows this run's model input budget; Plans and published skill sources use the same budget and excerpt selectors; reading an excerpt does not activate a skill. For large files use startLine and positive lineCount, or zero-based UTF-16 startChar and charCount for a long single line; each slice observes the current version. core.patch accepts structured substring edits and full-line context from a delivered excerpt of a UTF-8 source. No partial skill activation." : "Read UTF-8 text by workspace-relative target. File text delivery follows this run's model input budget; use startLine/positive lineCount or zero-based UTF-16 startChar/charCount for bounded excerpts of files.") +
+                        office?.ResourceFind, chatAttachments, chatCatalog, browserSet?.ResourceFind));
+                registration.AddRead("core.read", (_mode.AllowsSkills ? "Read a UTF-8 file (default type=file, target is its workspace-relative path) or published skill instructions (type=skill, target is the skill ID). referencePath belongs only to a listed skill reference. For a workspace Plan use type=plan, omit target for the selected plan or supply an exact unique title. Optional version reads history without selecting it; a current read selects its exact revision. File text delivery follows this run's model input budget; Plans and published skill sources use the same budget and excerpt selectors; reading an excerpt does not activate a skill. For large files use startLine and positive lineCount, or zero-based UTF-16 startChar and charCount for a long single line; each slice observes the current version. core.patch accepts structured substring edits and full-line context from a delivered excerpt of a UTF-8 source. No partial skill activation." : "Read UTF-8 text by workspace-relative target. File text delivery follows this run's model input budget; use startLine/positive lineCount or zero-based UTF-16 startChar/charCount for bounded excerpts of files.") +
                     " For Markdown files (.md/.markdown), section selects a unique visible ATX or Setext heading, including descendants, within 32000 characters and the model budget. Read resources.outline first; duplicate headings require line/character selectors. Structure analysis supports complete sources up to 1048576 UTF-16 characters." +
                     " For VBA files, procedure selects a unique procedure by name; optional procedureKind=sub/function/property-get/property-let/property-set disambiguates accessors. Do not combine with line/character selectors." +
                     " For PDF files, representation=text with startPage/pageCount reads consecutive complete pages within the model budget; nextPageIndex continues the range. Use pageIndex with optional startChar/charCount for a long page. Extracted text may omit visual or scanned content." +
                     " Use type=chat with target=Chat overview: <agent_id> from discovery, representation=text or metadata, and no history selectors to read a bounded historical overview without starting that chat. Use type=attachment with the exact semantic target from discovery to read an immutable attachment; it does not authorize a source edit." +
                     (office == null ? string.Empty : " Use type=office and a semantic target to read the pinned Office document; VBA source supports the same procedure selector with representation=source.") +
                     (browserSet == null ? string.Empty : " Use type=browser and an exact discovered Browser target for text or bounded viewport media. Media is hydrated for the next model request only."),
-                    WorkspaceResourceSchema.Create(false, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
-                    new WorkspaceResourceHandler(_resources.Select("file"), _skillPublications, () => _skills, false, _plans,
+                    WorkspaceResourceSchema.Create(false, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null),
+                    new WorkspaceResourceHandler(fileProvider, _skillPublications, () => _skills, false, _plans,
                         maximumFileReadCharacters,
-                        office?.ResourceRead, _chatAttachments, chatCatalog, browserSet?.ResourceRead));
-                Register(registry, entries, "resources.outline",
+                        office?.ResourceRead, chatAttachments, chatCatalog, browserSet?.ResourceRead));
+                registration.AddRead("resources.outline",
                     "Navigate Markdown workspace files by heading level, parent heading and source line. target is a workspace-relative .md/.markdown path. Complete structure analysis is bounded to 1048576 UTF-16 characters; larger sources remain readable by line/character windows. fromPart/limit paginate a 32000-character navigation map; core.read partNumber is for Office artifacts only, not workspace files. Use core.read section for a unique visible heading; use startLine/lineCount for duplicates or nameTruncated=true. This navigation result does not grant mutation evidence." +
                         (office?.ResourceOutline == null ? string.Empty : " Use type=office for an indexed document artifact target."),
-                    WorkspaceResourceSchema.MarkdownOutline(office?.ResourceOutline != null), false,
-                    new WorkspaceMarkdownOutlineHandler(_resources.Select("file"), office?.ResourceOutline));
+                    WorkspaceResourceSchema.MarkdownOutline(office?.ResourceOutline != null),
+                    new WorkspaceMarkdownOutlineHandler(fileProvider, office?.ResourceOutline));
                 var searchObservation = new ResourceSearchObservation();
-                var searchHandler = new WorkspaceSearchHandler(_resources.Select("file"), office?.ResourceSearch, searchObservation, browserSet?.ResourceSearch);
+                var searchHandler = new WorkspaceSearchHandler(fileProvider, office?.ResourceSearch, searchObservation, browserSet?.ResourceSearch);
                 _compiler = new ModelContextCompiler(payloads, projection, searchHandler.OwnsResult, browserSet?.MediaCurrent);
-                Register(registry, entries, "core.search", ResourceModelSearchSchema.Description,
-                    ResourceModelSearchSchema.Create(true, office != null, browserSet != null), false,
+                registration.AddRead("core.search", ResourceModelSearchSchema.Description,
+                    ResourceModelSearchSchema.Create(true, office != null, browserSet != null),
                     searchHandler, independentRead: false);
                 if (webHost != null && webHost.IsAvailable)
-                    Register(registry, entries, "web.verify", "Load an immutable local HTML/CSS/JS snapshot in an isolated browser; check asset/runtime errors and any functional checks fixed by the accepted task contract.",
-                        WorkspaceResourceSchema.WebVerification(), false,
-                        new WebVerifierHandler(webHost.Create(_resources, webSnapshots, workspace), session?.Id, acceptance?.WebChecks), requiresConfirmation: true, independentRead: false, executesCode: true);
+                    registration.AddRead("web.verify", "Load an immutable local HTML/CSS/JS snapshot in an isolated browser; check asset/runtime errors and any functional checks fixed by the accepted task contract.",
+                        WorkspaceResourceSchema.WebVerification(),
+                        new WebVerifierHandler(webHost.Create(providers, _webSnapshots, workspace), session?.Id, acceptance?.WebChecks), requiresConfirmation: true, independentRead: false, executesCode: true);
                 {
                     var maximumPatchTargets = mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets;
                     foreach (var entry in ResourceMutationToolCatalog.GetTools(maximumPatchTargets))
                     {
                         var handler = new WorkspaceFileMutationHandler(files, workspace,
                             entry.Id, searchObservation, office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler, _delivered, _plans.Handler(_delivered), mutationOrigin);
-                        Register(registry, entries, entry, entry.Id == ResourceMutationToolCatalog.Patch ?
+                        registration.Add(entry, entry.Id == ResourceMutationToolCatalog.Patch ?
                             (IToolHandler)new ResourcePatchBatchHandler(handler, maximumPatchTargets) : handler);
                     }
                 }
-                if (agentCommunication != null && agentCommunication.IsEnabled(settings.MaxCollaborationAgents)) foreach (var entry in AgentCommunicationToolCatalog.GetTools())
-                    Register(registry, entries, entry, new AgentCommunicationToolHandler(agentCommunication, agentInbox, session, settings.MaxCollaborationAgents));
-                Register(registry, entries, ChatRenameToolHandler.Entry(mutationOrigin != null),
+                if (agentCommunication != null && agentCommunication.IsEnabled(settings.MaxCollaborationAgents))
+                {
+                    foreach (var entry in AgentCommunicationToolCatalog.GetTools())
+                        registration.Add(entry, new AgentCommunicationToolHandler(agentCommunication, agentInbox, session, settings.MaxCollaborationAgents));
+                }
+                registration.Add(ChatRenameToolHandler.Entry(mutationOrigin != null),
                     new ChatRenameToolHandler(session, chatCatalog.Rename, mutationOrigin != null));
-                Register(registry, entries, UserQuestionToolCatalog.GetTools().Single(), new UserQuestionToolHandler());
-                Register(registry, entries, TaskListToolCatalog.GetTools().Single(), new TaskListToolHandler(TaskListToolCatalog.SetToolId, session));
-                if (extraTools != null) foreach (var contribution in extraTools) Register(registry, entries, contribution.Entry, contribution.Handler);
-                if (browserSet?.Tools != null) foreach (var contribution in browserSet.Tools) Register(registry, entries, contribution.Entry, contribution.Handler);
-                if (office?.Tools != null) foreach (var contribution in office.Tools)
-                    if (!entries.Any(item => item.Id == contribution.Entry.Id)) Register(registry, entries, contribution.Entry, contribution.Handler);
+                registration.Add(UserQuestionToolCatalog.GetTools().Single(), new UserQuestionToolHandler());
+                registration.Add(TaskListToolCatalog.GetTools().Single(), new TaskListToolHandler(TaskListToolCatalog.SetToolId, session));
+                registration.AddContributions(extraTools);
+                registration.AddContributions(browserSet?.Tools);
+                registration.AddContributions(office?.Tools, preferExisting: true);
                 var discovery = new CapabilityCatalogService(_skillCatalog);
                 foreach (var entry in CapabilityToolCatalog.GetTools())
-                    Register(registry, entries, entry, new WorkspaceCapabilityHandler(entry.Id, discovery,
+                    registration.Add(entry, new WorkspaceCapabilityHandler(entry.Id, discovery,
                         () => _catalog, () => _skills.Skills));
-                _catalog = entries;
-                _toolPack = new ToolPackSnapshot("workspace", _mode.Mode, "Workspace", entries.Select(item =>
-                    ToolPackSnapshot.Capture(new ToolDescriptor(item.Id, item.Description, item.ArgumentSchemaJson,
-                        item.Exposure, item.ContractVersion), item.Policy, item.Binding)));
+                _catalog = registration.Entries;
+                _toolPack = registration.Snapshot();
                 _skills = VisibleSkills(_skillPublications.Capture());
-                Tools = new ToolRuntime(registry, _mode.Mode, false, _mode.AllowsConfirmation,
+                Tools = new ToolRuntime(registration.Registry, _mode.Mode, false, _mode.AllowsConfirmation,
                     (context, preparation) => "pending_" + Guid.NewGuid().ToString("N"),
                     mutationObserver: new WorkspacePlanningObserver(_taskLists, _plans, office?.MutationObserver,
                         office?.Tools?.Select(item => item.Entry.Id), browserSet), runPolicy: _mode,
@@ -1147,7 +1120,7 @@ namespace RNAssistant.Runtime
                         long generation;
                         if (!_session.LastContextReceipt.ResourceGenerations.TryGetValue(SkillPublicationService.ScopeId.ToString(), out generation))
                             return "The originating catalog publication is unavailable.";
-                        if (generation != _catalogAuthority.Capture(SkillPublicationService.ScopeId).Generation)
+                        if (generation != journal.Capture(SkillPublicationService.ScopeId).Generation)
                             return SkillTaskService.CheckPublishedBindings(_session, context, _toolPack,
                                 VisibleSkills(_skillPublications.Capture()));
                         return null;
@@ -1175,36 +1148,6 @@ namespace RNAssistant.Runtime
             {
                 foreach (var source in WorkspaceFileMutationHandler.PendingObservations(call, path, state))
                     _delivered["prepared:" + call.Id + ":" + path + ":" + source.EvidenceId] = source;
-            }
-
-            private void Register(ToolHandlerRegistry registry, List<ToolCatalogEntry> entries,
-                string id, string description, string schema, bool mutation, IToolHandler handler,
-                bool requiresConfirmation = false, bool independentRead = true, bool executesCode = false)
-            {
-                var policy = new ToolPolicy(mutation ? ToolEffect.Write : ToolEffect.Read,
-                    mutation ? ToolVerification.Tool : ToolVerification.None,
-                    requiresConfirmation, !mutation && independentRead,
-                    mutation ? new[] { ChatModes.Agent } : new[] { ChatModes.Chat, ChatModes.Plan, ChatModes.Agent }, mutation ? 1 : 0, executesCode,
-                    id == "core.find" || id == "core.search" || id == "resources.outline" ? EvidenceEligibility.None : EvidenceEligibility.Eligible);
-                var binding = new ToolBinding(id, scope: "workspace", host: "Common");
-                Register(registry, entries, new ToolCatalogEntry
-                { Id = id, Host = "Common", Name = id, Description = description,
-                    ArgumentSchemaJson = schema, Policy = policy, Binding = binding, AgentCanRun = true,
-                    BuiltIn = true, Enabled = true, MutatesLocalState = mutation, RequiresConfirmation = requiresConfirmation }, handler);
-            }
-
-            private void Register(ToolHandlerRegistry registry, List<ToolCatalogEntry> entries,
-                ToolCatalogEntry entry, IToolHandler handler)
-            {
-                JObject schema;
-                string schemaError;
-                if (entry == null || handler == null || !ToolSchemaSupport.TryParse(entry, out schema, out schemaError)) return;
-                entry = _mode.SelectTools(new[] { entry }).SingleOrDefault();
-                if (entry == null) return;
-                if (entry.Id == "web.verify") entry.Exposure = ToolExposure.Skill;
-                registry.Register(ToolPackSnapshot.Capture(new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson,
-                    entry.Exposure, entry.ContractVersion), entry.Policy, entry.Binding), handler);
-                entries.Add(entry);
             }
 
             private SkillCatalogSnapshot VisibleSkills(SkillCatalogSnapshot published)
@@ -1418,25 +1361,7 @@ namespace RNAssistant.Runtime
                 var surface = candidateSurface ?? _skillSurface;
                 var required = new List<ChatMessage>
                 { new ChatMessage { Role = _settings.SystemPromptRole, Content = RuntimeContextPrompt.AgentHeader + Prompt() } };
-                var context = new WorkspaceModelContext
-                {
-                    CompletionFeedback = ModelProtocolWire.RuntimeFeedback(request),
-                    ActiveTaskList = _taskLists.Project(authority.Resources),
-                    ActivePlan = _plans.Project(authority.Resources),
-                    ReadAcceptance = _evaluator.ProjectReads(request.RunId, _acceptance, authority.Resources),
-                    WebAcceptance = _evaluator.ProjectWeb(request.RunId, _acceptance, authority.Resources)
-                };
-                var runtime = JObject.FromObject(context);
-                runtime["mode"] = _mode.Mode;
-                runtime["host"] = "Workspace";
-                runtime["mutation_policy"] = _mode.MutationPolicy.ToString();
-                runtime["auto_confirm_tool_actions"] = _mode.AutoConfirmsToolActions;
-                runtime["loaded_skills"] = new JArray(surface.Instructions.Select(skill => skill.Id));
-                runtime["tools"] = RuntimeContextPrompt.Tools(surface.Tools);
-                runtime["capabilities"] = CapabilityCatalogService.BuildPromptCatalog(_catalog, _skills.Skills, surface.Tools);
-                var runtimeContext = new ChatMessage { Role = _settings.SystemPromptRole,
-                    Content = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(_session)) };
-                required.Add(runtimeContext);
+                required.Add(BuildRuntimeContext(request, authority.Resources, surface));
                 var state = packState ?? _packState ?? _callable?.RestorationStateMessage;
                 if (state != null) required.Add(state);
                 var budget = preparation.MessageBudget(required);
@@ -1447,6 +1372,29 @@ namespace RNAssistant.Runtime
                     : window.Restored.ForBudget(budget / 3);
                 return _compiler.Compile(authority, required, facts, _session.Context?.Notes, _catalog, _settings,
                     budget, skillSurface: surface, workingSet: workingSet, token: token);
+            }
+
+            private ChatMessage BuildRuntimeContext(AgentModelRequest request, ResourceAuthoritySnapshotSet frozen,
+                SkillRequestSurface surface)
+            {
+                var context = new WorkspaceModelContext
+                {
+                    CompletionFeedback = ModelProtocolWire.RuntimeFeedback(request),
+                    ActiveTaskList = _taskLists.Project(frozen),
+                    ActivePlan = _plans.Project(frozen),
+                    ReadAcceptance = _evaluator.ProjectReads(request.RunId, _acceptance, frozen),
+                    WebAcceptance = _evaluator.ProjectWeb(request.RunId, _acceptance, frozen)
+                };
+                var runtime = JObject.FromObject(context);
+                runtime["mode"] = _mode.Mode;
+                runtime["host"] = "Workspace";
+                runtime["mutation_policy"] = _mode.MutationPolicy.ToString();
+                runtime["auto_confirm_tool_actions"] = _mode.AutoConfirmsToolActions;
+                runtime["loaded_skills"] = new JArray(surface.Instructions.Select(skill => skill.Id));
+                runtime["tools"] = RuntimeContextPrompt.Tools(surface.Tools);
+                runtime["capabilities"] = CapabilityCatalogService.BuildPromptCatalog(_catalog, _skills.Skills, surface.Tools);
+                return new ChatMessage { Role = _settings.SystemPromptRole,
+                    Content = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(_session)) };
             }
 
             private ResourceAuthoritySnapshotSet CaptureContextAuthority(ModelWindow window, CancellationToken cancellationToken)

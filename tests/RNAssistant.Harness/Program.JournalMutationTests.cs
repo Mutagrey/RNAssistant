@@ -108,11 +108,10 @@ namespace RNAssistant.Harness
                 settings.MaxAgentFormatRetries = 0;
                 var payloads = new ChatBlobStore(paths);
                 WorkspaceConversationService.WorkspacePorts OpenPorts(ChatSession session) =>
-                    new WorkspaceConversationService.WorkspacePorts(paths, chats, contextStore ?? journal, journal,
-                    new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                    new WorkspaceWebSnapshotStore(paths, files), workspace, session, settings, () => "fixture-key", null,
-                    toolProfile: profile, diagnosticProgress: diagnostics, mutationOrigin: context => journal.MutationOrigin(session, context),
-                    resourceAuthority: resources, resourceMutations: resources);
+                    new WorkspaceConversationService.WorkspacePorts(
+                    new WorkspaceResourceStores(paths, resources, payloads, files), chats, contextStore ?? journal, journal,
+                    workspace, session, settings, () => "fixture-key", null,
+                    toolProfile: profile, diagnosticProgress: diagnostics, mutationOrigin: context => journal.MutationOrigin(session, context));
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -345,10 +344,10 @@ namespace RNAssistant.Harness
                     try
                     {
                         Func<ChatSession, WorkspaceConversationService.WorkspacePorts> workspacePorts = session =>
-                            new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                                new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                                new WorkspaceWebSnapshotStore(paths, files), workspace, session, settings, () => "fixture-key", null,
-                                mutationOrigin: context => journal.MutationOrigin(session, context), resourceAuthority: resources, resourceMutations: resources);
+                            new WorkspaceConversationService.WorkspacePorts(
+                                new WorkspaceResourceStores(paths, resources, payloads, files), store, journal, journal,
+                                workspace, session, settings, () => "fixture-key", null,
+                                mutationOrigin: context => journal.MutationOrigin(session, context));
                         var client = new LlmClient(() => "fixture-key");
                         var service = office ? new ConversationRunService(adapter, executor, store, journal,
                             (configuration, messages, options, stream, token) => client.CompleteAsync(configuration, messages, options, stream, token)) : null;

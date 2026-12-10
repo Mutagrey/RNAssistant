@@ -19,7 +19,7 @@ namespace RNAssistant.Runtime
         private ConversationGroupService NativeGroups(ChatSession scope)
         {
             return new ConversationGroupService(_conversationStore, DocumentArtifactStore.PlanScope(scope),
-                _resources, _resources, _resources, _payloads,
+                _storage.Journal, _storage.Journal, _storage.Journal, _storage.Payloads,
                 (session, context) => _conversationRouter.MutationOrigin(session, context));
         }
 
@@ -51,7 +51,7 @@ namespace RNAssistant.Runtime
                 Key = "workspace:" + workspace.WorkspaceId,
                 Groups = NativeGroups(new ChatSession { Host = "Workspace", DocumentKey = workspace.WorkspaceId,
                     WorkspaceId = workspace.WorkspaceId }),
-                Catalog = new ConversationCatalogService(_conversationStore, _payloads),
+                Catalog = new ConversationCatalogService(_conversationStore, _storage.Payloads),
                 Contains = session => session?.WorkspaceId == workspace.WorkspaceId,
                 ReadCatalog = () => _conversationStore.ListHeaders(includeStorageUsage: false)
                     .Where(header => header.WorkspaceId == workspace.WorkspaceId)
@@ -76,7 +76,7 @@ namespace RNAssistant.Runtime
             Action<ChatSession> changed = current => progress(new WorkspaceRunEvent("QueueChanged", current.LastRun?.KernelState?.Summary,
                 null, ConversationEventFeed.Cursor(current)));
             return new AgentConversationEndpoint { Address = address,
-                Runs = _activeRuns, Store = _conversationStore, Payloads = _payloads,
+                Runs = _activeRuns, Store = _conversationStore, Payloads = _storage.Payloads,
                 Changed = changed,
                 Inbox = _conversationInbox, Load = () => GetSession(_workspaces.OpenConnected(workspaceId), address.ChatId),
                 Reserve = () => ReserveRun(address.ChatId, false),

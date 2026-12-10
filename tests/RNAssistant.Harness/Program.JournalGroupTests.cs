@@ -163,10 +163,10 @@ namespace RNAssistant.Harness
                         }
                         else
                         {
-                            var ports = new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                                new DocumentArtifactStore(resources, resources, bodies), files, bodies,
-                                new WorkspaceWebSnapshotStore(paths, files), workspace, source, settings, () => "fixture-key", null,
-                                agentCommunication: communication, agentInbox: inbox, resourceAuthority: resources, resourceMutations: resources);
+                            var ports = new WorkspaceConversationService.WorkspacePorts(
+                                new WorkspaceResourceStores(paths, resources, bodies, files), store, journal, journal,
+                                workspace, source, settings, () => "fixture-key", null,
+                                agentCommunication: communication, agentInbox: inbox);
                             ConversationRunCoordinator.RunAsync(new AgentRunRequest(id, id, user.Content, new AgentRunLimits(12, 12)),
                                 ports, ports.Tools, ports, CancellationToken.None).GetAwaiter().GetResult();
                         }

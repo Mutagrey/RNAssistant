@@ -183,10 +183,10 @@ namespace RNAssistant.Harness
                         ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent, autoConfirmToolActions: true) };
                     var user = new ChatMessage { Role = "user", Content = "Continue after deletion", RunId = run };
                     chat.Messages.Add(user); store.Commit(chat, ConversationCommit.UserInput(user));
-                    var ports = new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                        new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                        new WorkspaceWebSnapshotStore(paths, files), workspace, chat, settings, () => "fixture-key", null,
-                        mutationOrigin: context => journal.MutationOrigin(chat, context), resourceAuthority: resources, resourceMutations: resources);
+                    var ports = new WorkspaceConversationService.WorkspacePorts(
+                        new WorkspaceResourceStores(paths, resources, payloads, files), store, journal, journal,
+                        workspace, chat, settings, () => "fixture-key", null,
+                        mutationOrigin: context => journal.MutationOrigin(chat, context));
                     ConversationRunCoordinator.RunAsync(new AgentRunRequest(run, run, user.Content, new AgentRunLimits(4, 4)),
                         ports, ports.Tools, ports, CancellationToken.None).GetAwaiter().GetResult();
                     AssertEqual(RunLifecycle.Completed, chat.LastRun.KernelState.Summary.Lifecycle, "ordinary read and finish remain available");

@@ -157,14 +157,14 @@ namespace RNAssistant.Harness
                                 }
                                 else
                                 {
-                                    var ports = new WorkspaceConversationService.WorkspacePorts(paths, store, journal, journal,
-                                        new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                                        new WorkspaceWebSnapshotStore(paths, files), workspace, chat, settings, () => "fixture-key", frame => {
+                                    var ports = new WorkspaceConversationService.WorkspacePorts(
+                                        new WorkspaceResourceStores(paths, resources, payloads, files), store, journal, journal,
+                                        workspace, chat, settings, () => "fixture-key", frame => {
                                             if (chat.Id == target.Id && cold && frame.Kind == "ToolWaiting") requested.Set();
                                             if (chat.Id == target.Id && controlBeforeClaim && frame.Kind == "ToolWaiting")
                                             { requested.Set(); AssertTrue(release.Task.Wait(5000), "control precedes the pending-wait claim"); }
                                         },
-                                        agentCommunication: communication, agentInbox: inbox, resourceAuthority: resources, resourceMutations: resources);
+                                        agentCommunication: communication, agentInbox: inbox);
                                     using (var input = new ConversationRunInputChannel(inbox, chat, (incoming, token) => {
                                         PersistPeerInput(store, chat, incoming, chat.LastRun.RunId);
                                         return Task.FromResult(AgentMessage.User(ConversationInputMessage.ModelText(chat.Messages.Single(item => item.Id == incoming.Id))));

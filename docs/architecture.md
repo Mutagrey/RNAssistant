@@ -91,6 +91,10 @@ existing draft files.
 Workspace and plugin services share `src/RNAssistant.Application`, imported into
 Office Framework 4.8 and CLI Runtime. `Workspace/WorkspaceConversationService`
 reuses the same coordinator/kernel, ToolRuntime, file authority and chat stores.
+`CreateRunPorts` binds each run to its session, Office target and progress callbacks.
+`WorkspaceResourceStores` shares one resource journal across files, plans, artifacts
+and browser snapshots. `WorkspaceToolRegistration` builds the model tool pack from
+the registrations used for dispatch.
 The plugin source chat is independent of document chat; source, immutable release
 and granted data-project identities never substitute for each other. Core owns
 manifest/catalog/CAS; application owns publication/grants/execution; WebView2 owns
