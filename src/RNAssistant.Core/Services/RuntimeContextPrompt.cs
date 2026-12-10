@@ -22,7 +22,7 @@ namespace RNAssistant.Core.Services
         public const string DefinitionsHeader = "## Callable tool definitions\n";
         public const string SchemaDefinitions = DefinitionsHeader + "Exact argument contracts are in response_format.json_schema.\n";
 
-        public static string Render(JObject context, bool hasAgentMessages = false)
+        public static string Render(JObject context, bool hasAgentMessages = false, SkillRequestSurface surface = null)
         {
             var text = new StringBuilder(Header);
             var metadata = new JObject(context.Properties().Where(p => p.Name != "tools" && p.Name != "capabilities")
@@ -54,6 +54,7 @@ namespace RNAssistant.Core.Services
             text.Append("\n## Capabilities — load on demand\n");
             var loaded = new HashSet<string>((context["loaded_skills"] as JArray ?? new JArray()).Values<string>(), StringComparer.Ordinal);
             var items = ((context["capabilities"] as JObject)?["items"] as JArray ?? new JArray()).OfType<JObject>()
+                .Select(item => surface?.ProjectCapability(item) ?? item)
                 .Where(item => (string)item["kind"] == "tool" ? !callable.Contains((string)item["id"]) : !loaded.Contains((string)item["id"])).ToArray();
             var byIdOnly = items.ToLookup(item => (string)item["kind"] == "tool" && item["summary"] == null);
             foreach (var group in byIdOnly[true].GroupBy(item => item["loadSkill"]?.ToString(Formatting.None)))
@@ -64,7 +65,8 @@ namespace RNAssistant.Core.Services
             foreach (var item in byIdOnly[false])
             {
                 text.Append("- `").Append((string)item["id"]).Append("` (").Append((string)item["kind"])
-                    .Append(") — ").Append(Line((string)item["summary"])).Append('\n');
+                    .Append(") — ").Append(Line(item["unavailableReason"] == null ? (string)item["summary"] :
+                        "Unavailable. " + (string)item["unavailableReason"])).Append('\n');
                 if (item["loadSkill"] is JArray skills)
                     text.Append("  loadSkill: ").Append(skills.ToString(Formatting.None)).Append('\n');
             }

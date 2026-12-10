@@ -398,6 +398,13 @@ namespace RNAssistant.Harness
             RuntimeThrows<InvalidOperationException>(() => SkillTaskService.Select(session, missing.Id, skills, pack, "missing"));
             RuntimeThrows<InvalidOperationException>(() => SkillTaskService.Select(session, incompatible.Id, skills, pack, "version"));
             AssertEqual(0, session.LastRun.SelectedSkills.Count, "S06/S09 missing or incompatible dependencies never partially select");
+            var surface = SkillTaskService.Compile(session, skills, pack, catalog, catalog, "step", new AppSettings());
+            var discovery = new JObject { ["id"] = tool.Id, ["loadSkill"] = new JArray(good.Id, incompatible.Id) };
+            AssertEqual(good.Id, surface.ProjectCapability(discovery)["loadSkill"].Values<string>().Single(),
+                "only compatible packages can supply a skill tool");
+            AssertEqual(2, discovery["loadSkill"].Count(), "request availability never mutates retained discovery");
+            AssertTrue(surface.ProjectCapability(new JObject { ["id"] = optional.Id, ["kind"] = "skill" })["unavailableReason"] == null,
+                "optional dependencies preserve availability");
             var loaded = SkillTaskService.Select(session, optional.Id, skills, pack, "optional");
             AssertTrue(loaded.Reason.Contains("Report unavailable"), "S07 optional fallback is explicit");
             SkillTaskService.Select(session, good.Id, skills, pack, "good");

@@ -37,7 +37,7 @@ namespace RNAssistant.Core.Services
             IEnumerable<SkillDefinition> skills = null,
             Action<List<ContextMessagePresentation>> recordPresentation = null,
             IEnumerable<ToolCatalogEntry> callableTools = null,
-            bool liveContinuation = false)
+            bool liveContinuation = false, SkillRequestSurface skillSurface = null)
         {
             var projected = HistoricalContextProjector.Project(source);
             if (projected == null) return null;
@@ -76,6 +76,22 @@ namespace RNAssistant.Core.Services
             var model = IsResourceEvidence(wire.Name) || IsWorkspaceMutation(wire.Name) || _projectData == null
                 ? ProjectData(wire.Name, materialized, liveContinuation)
                 : _projectData(wire.Name, materialized, tools, skills, callableTools);
+            if (skillSurface != null && CapabilityToolCatalog.Owns(wire.Name) && model.Data is JObject catalog)
+            {
+                if (catalog["items"] is JArray items)
+                {
+                    foreach (var item in items.OfType<JObject>().ToArray())
+                    {
+                        var entry = skillSurface.ProjectCapability(item);
+                        if (!ReferenceEquals(entry, item)) item.Replace(entry);
+                    }
+                }
+                else
+                {
+                    var entry = skillSurface.ProjectCapability(catalog);
+                    if (!ReferenceEquals(entry, catalog)) model.ReplaceResult(model.Result, entry);
+                }
+            }
             if (source.ResourceEvidence?.Any(item => item.BrowserOrigin == BrowserObservationOrigin.AfterAction) == true &&
                 data?["observation"] is JObject observation && model.Data is JObject browser)
             {

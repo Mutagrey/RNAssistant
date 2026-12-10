@@ -75,6 +75,30 @@ namespace RNAssistant.Core.Services
         public IReadOnlyList<ToolCatalogEntry> Tools { get; internal set; }
         public IReadOnlyList<SkillDefinition> Instructions { get; internal set; }
         public AgentArsenal Arsenal { get; internal set; }
+
+        // Discovery is durable, availability belongs to this frozen request.
+        // Reuse the same dependency resolution as selection, including optional pins.
+        internal JObject ProjectCapability(JObject item)
+        {
+            var id = (string)item["id"];
+            if (Arsenal == null || id == null) return item;
+            if (item["loadSkill"] is JArray)
+            {
+                var projected = (JObject)item.DeepClone();
+                projected["loadSkill"] = new JArray(Arsenal.Available
+                    .Where(skill => skill.Status == "available" && skill.Tools.Contains(id))
+                    .Select(skill => skill.Id).OrderBy(name => name, StringComparer.Ordinal));
+                return projected;
+            }
+            if ((string)item["kind"] != "skill" && item["loadSkill"]?.Type != JTokenType.String) return item;
+            var match = Arsenal.Available.FirstOrDefault(skill => skill.Id == id);
+            if (match?.Status == "available") return item;
+            var unavailable = (JObject)item.DeepClone();
+            unavailable.Remove("loadSkill");
+            unavailable["unavailableReason"] = ModelResultProjection.SanitizeOperationalText(
+                match?.Reason ?? "Skill absent from the current catalog.");
+            return unavailable;
+        }
     }
 
     // One resolver for both hosts. Only frozen published metadata enters this owner.

@@ -39,7 +39,7 @@ namespace RNAssistant.Office.Services
             if (taskList != null) runtime["active_task_list"] = JObject.FromObject(taskList);
             if (completionFeedback != null) runtime["completionFeedback"] = completionFeedback.DeepClone();
             if (skillSurface != null) runtime["loaded_skills"] = new JArray(skillSurface.Instructions.Select(skill => skill.Id));
-            var runtimeContext = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(session));
+            var runtimeContext = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(session), skillSurface);
             var role = NormalizeInstructionRole(settings.SystemPromptRole);
             var messages = new List<ChatMessage>
             {

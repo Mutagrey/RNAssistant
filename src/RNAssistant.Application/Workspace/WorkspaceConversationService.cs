@@ -1160,7 +1160,7 @@ namespace RNAssistant.Runtime
                 runtime["tools"] = RuntimeContextPrompt.Tools(surface.Tools);
                 runtime["capabilities"] = CapabilityCatalogService.BuildPromptCatalog(_catalog, _skills.Skills, surface.Tools);
                 return new ChatMessage { Role = _settings.SystemPromptRole,
-                    Content = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(_session)) };
+                    Content = RuntimeContextPrompt.Render(runtime, ConversationInputMessage.HasAgentMessages(_session), surface) };
             }
 
             private ResourceAuthoritySnapshotSet CaptureContextAuthority(ModelWindow window, CancellationToken cancellationToken)

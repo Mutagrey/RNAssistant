@@ -104,12 +104,17 @@ def run_case(root):
         assert "UNPUBLISHED_REFERENCE_DRIFT" not in json.dumps(requests)
         for read_only in (False, True):
             skill_id = "skills.workspace.files" if read_only else "skills.workspace.web.verify.repair"
-            scenario.responses.extend([call("core.skills.load", id=skill_id), DONE])
-            run(*(["--mutation-policy", "deny"] if read_only else []), iterations="2", code=5)
+            scenario.responses.extend([call("core.tools.search", query=skill_id),
+                                       call("core.skills.load", id=skill_id), DONE])
+            run(*(["--mutation-policy", "deny"] if read_only else []), iterations="3", code=5)
             # Discovery retains unavailable metadata. Admission owns capability refusal.
             context = requests[-1]["messages"][1]["content"]
             for skill in ("skills.workspace.files", "skills.workspace.web.verify.repair"):
                 assert f"`{skill}` (skill)" in context
+            assert f"`{skill_id}` (skill) — Unavailable." in requests[-3]["messages"][1]["content"]
+            _, search = tool_pairs(requests[-2])[-1]
+            entry = next(item for item in search["data"]["items"] if item["id"] == skill_id)
+            assert "Required tool unavailable" in entry["unavailableReason"]
             _, refusal = tool_pairs(requests[-1])[-1]
             assert refusal["status"] == "error" and refusal["data"]["code"] == "skill_unavailable"
             assert "Required tool unavailable" in refusal["message"]

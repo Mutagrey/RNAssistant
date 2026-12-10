@@ -325,6 +325,11 @@ The workspace built-ins are `skills.workspace.files` and
 and local browser verification/repair. Both require available file mutation
 tools; the web skill also requires `web.verify`. They remain discoverable with an explicit unavailable status when required tools
 are missing, the workspace is read-only or the browser provider is absent.
+Office and Workspace use the current request's resolved dependencies in the
+model catalog and when projecting discovery results. Unavailable skills carry
+the reason in the prompt and `unavailableReason` in search results. Skill-only
+tool hints list compatible providers. Missing optional dependencies retain
+their declared fallback. Loading still checks the full request budget.
 Skill selection stays with the single existing agent loop; the runtime does not
 force a skill call or retry `done` to satisfy an acceptance check. Actual LLM
 selection and task completion are separate evidence from scripted contract tests.

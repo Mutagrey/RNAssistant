@@ -280,7 +280,7 @@ namespace RNAssistant.Core.Tools
                 string.Equals(candidate.Id, id, StringComparison.Ordinal));
             if (skill != null)
                 return CapabilityToolOutcome.Error(
-                    "This id is a skill. Call core.skills.load with this id to select its instructions and tools; no preliminary read is required. Use core.read only to inspect its source.",
+                    "This id is a skill. Check its current availability before selecting it with core.skills.load. Use core.read to inspect its source.",
                     new JObject { ["id"] = id, ["loadSkill"] = id }.ToString(Formatting.None),
                     "skill_requires_load", true);
             if (tool == null)
