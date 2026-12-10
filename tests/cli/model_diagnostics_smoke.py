@@ -1,5 +1,6 @@
 """Exercise diagnostic CLI capture/redaction through the production HTTP client; no build."""
 import json
+from conversation_transport import message_body, message_receipts
 import os
 import re
 import subprocess
@@ -33,14 +34,14 @@ def main():
                         latest_id = call["id"]
                 if message["role"] == "tool":
                     tool_results[message["tool_call_id"]] = json.loads(content)["marker"]
-                elif content.startswith("TOOL_RESULT:\n"):
-                    value = json.loads(content.split("\n", 1)[1])
-                    latest_id = value["tool_call_id"]
-                    tool_results[latest_id] = value["data"]["marker"]
+                else:
+                    for receipt in message_receipts(message_body(message)):
+                        latest_id = None
+                        tool_results[latest_id] = receipt["data"]["marker"]
             marker = tool_results.get(latest_id)
             answer = json.dumps({"target": "ModuleB", "marker": marker, "tool_call_id": latest_id})
             last_user = next(m["content"] for m in reversed(request["messages"]) if m["role"] == "user")
-            if "{" in last_user:
+            if not tool_results and "{" in last_user:
                 answer = json.dumps(json.loads(last_user[last_user.index("{"):]))
             role_marker = next((re.search(r"ROLE_MARKER=([A-F0-9]{24})", m.get("content") or "")
                                 for m in request["messages"] if "ROLE_MARKER=" in (m.get("content") or "")), None)
@@ -48,7 +49,9 @@ def main():
                 answer = role_marker.group(1)
             message = {"role": "assistant", "content": answer}
             finish = "stop"
-            if request.get("tools"):
+            if request.get("tools") and tool_results:
+                message["content"] = json.dumps({"marker": tool_results["provider_call_1"]})
+            elif request.get("tools"):
                 value = re.search(r"value=([A-F0-9]{24})", last_user).group(1)
                 message = {"role": "assistant", "content": None, "tool_calls": [{"id": "provider_call_1",
                     "type": "function", "function": {"name": "diagnostic_echo", "arguments": json.dumps({"value": value})}}]}
@@ -93,10 +96,15 @@ def main():
             first = run(root / "pass")
             assert first.returncode == 0, (first.stdout, first.stderr)
             report = json.loads((root / "pass/report.json").read_text())
-            assert len(report["Results"]) == 23
+            assert len(report["Results"]) == 26
             assert report["NativeGeneration"] == report["V8Parser"] == report["Sse"] == "Pass"
             assert report["TargetCriterion"] == "Pass" and report["FinishResultField"] == "criterion"
-            for raw, response, row in zip(requests, responses, report["Results"]):
+            # B8-cycle performs a second HTTP exchange inside its report row.
+            continuation = next(i for i, row in enumerate(report["Results"]) if row["Result"]["ScenarioId"] == "B8-cycle") + 1
+            exchanges = list(zip(requests, responses))
+            exchanges.pop(continuation)
+            assert len(exchanges) == len(report["Results"])
+            for (raw, response), row in zip(exchanges, report["Results"]):
                 assert (root / "pass" / row["RequestFile"]).read_bytes() == raw
                 captured = (root / "pass" / row["ResponseFile"]).read_bytes()
                 assert response.startswith(captured)
@@ -105,7 +113,7 @@ def main():
                 assert row["Result"]["Verdict"] == "Pass"
                 assert row["Result"]["ExecutionKind"] == "Synthetic"
             assert run(root / "pass").returncode != 0
-            assert len(requests) == 23, "Existing output rejected before network"
+            assert len(requests) == 27, "Existing output rejected before network"
             assert run(root / "sse", "--cases", "C4").returncode == 0
             control_report = json.loads((root / "sse/report.json").read_text())
             assert [r["Result"]["ScenarioId"] for r in control_report["Results"]] == ["C4-control", "C4"]
@@ -122,8 +130,8 @@ def main():
                     assert secret not in text and json.dumps(secret)[1:-1] not in text, path
                     if path.name == "report.json":
                         assert secret not in json.dumps(json.loads(text), ensure_ascii=False)
-            assert len(requests) == 26, "No retry or automatic fallback"
-            print("PASS diagnostics CLI: 23 probes, native/V8/SSE verdicts, exact bytes, safe exports, no overwrite/retry")
+            assert len(requests) == 30, "No retry or automatic fallback"
+            print("PASS diagnostics CLI: 26 probes, native/V8/SSE verdicts, exact bytes, safe exports, no overwrite/retry")
     finally:
         server.shutdown()
         server.server_close()

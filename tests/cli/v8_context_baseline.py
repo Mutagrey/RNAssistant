@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from conversation_transport import conversation_content
+from conversation_transport import conversation_content, message_body, message_receipts, tool_pairs
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "src/RNAssistant.Cli/bin/Debug/net8.0/RNAssistant.Cli.dll"
@@ -22,57 +22,29 @@ def source_bodies(request):
     """Inspect delivered source blocks, never literal strings inside call arguments."""
     bodies, receipts = [], []
     for index, message in enumerate(request["messages"]):
-        content = message.get("content") or ""
-        if not isinstance(content, str):
+        if message["role"] != "user":
             continue
-        if content.startswith("CURRENT_RESOURCE_VIEW ("):
-            header, body = content.split("\n", 1)[1].split("\n", 1)
-            bodies.append(dict(json.loads(header), text=body, message=index, location="current-view"))
-            continue
-        if content.startswith(("TOOL_RESULT:\n", "TOOL_INTERACTION (")):
-            content = content.split("\n", 1)[1]
-        try:
-            receipt = json.loads(content)
-        except ValueError:
-            continue
-        if isinstance(receipt, dict) and message.get("role") == "tool":
-            receipt = dict(receipt, tool_call_id=message["tool_call_id"])
-        if not isinstance(receipt, dict) or "tool_call_id" not in receipt:
-            continue
-        receipts.append((index, receipt))
-        data = receipt.get("data") or {}
-        if data.get("kind") == "resource-read" and data.get("rawContentIncluded") and isinstance(data.get("text"), str):
-            bodies.append(dict(data, message=index, location="tool-result"))
-    for index, receipt in receipts:
-        retained = (receipt.get("data") or {}).get("observation", {}).get("retainedAt")
-        if retained:
-            assert any(position > index and other["tool_call_id"] == retained and
-                       (other.get("data") or {}).get("rawContentIncluded")
-                       for position, other in receipts), "Dangling retainedAt in actual request"
+        body = message_body(message)
+        if body.get("type") == "resource_observation" and body.get("bodyIncluded"):
+            bodies.append(dict(body, message=index, location="current-view"))
+        for receipt in message_receipts(body):
+            data = receipt.get("data") or {}
+            receipts.append((index, receipt.get("evidence"), data))
+            if data.get("kind") == "resource-read" and data.get("rawContentIncluded") and isinstance(data.get("text"), str):
+                bodies.append(dict(data, message=index, location="tool-result"))
+    for index, _, data in receipts:
+        retained = (data.get("observation") or {}).get("retainedAt")
+        if isinstance(retained, str):
+            assert any(position >= index and evidence == retained and other.get("rawContentIncluded")
+                       for position, evidence, other in receipts), "Dangling retainedAt in actual request"
     return bodies
-
-
-def assert_native_pairs(request):
-    pending, seen = set(), set()
-    for message in request["messages"]:
-        if message["role"] == "tool":
-            reference = message.get("tool_call_id")
-            assert reference in pending, "Orphan or repeated native result"
-            pending.remove(reference)
-        else:
-            assert not pending, "Native call interrupted before its result"
-            for call in message.get("tool_calls", []):
-                assert call["id"] not in seen, "Duplicate native call ID"
-                seen.add(call["id"])
-                pending.add(call["id"])
-    assert not pending, "Missing native result"
 
 
 class ExactCapture:
     """Opt-in fixture export; no auth headers, external endpoint or alternate runtime."""
-    def __init__(self, output, case, role):
+    def __init__(self, output, case):
         output.mkdir(parents=True, exist_ok=False)
-        self.output, self.case, self.role = output, case, role
+        self.output, self.case = output, case
         self.requests, self.exchanges, self.lock = [], [], threading.Lock()
 
     def __call__(self, raw, response):
@@ -96,7 +68,7 @@ class ExactCapture:
         for exchange, request in zip(self.exchanges, self.requests):
             if exchange["purpose"] != "conversation":
                 continue
-            assert_native_pairs(request)
+            tool_pairs(request)
             bodies = source_bodies(request)
             skills = []
             for index, message in enumerate(request["messages"]):
@@ -112,7 +84,7 @@ class ExactCapture:
                     "complete": body.get("complete"), "characters": len(body["text"]),
                     "sha256": hashlib.sha256(body["text"].encode()).hexdigest()} for body in bodies],
                 "selectedSkills": skills})
-        manifest = {"kind": "synthetic-http-baseline", "case": self.case, "role": self.role,
+        manifest = {"kind": "synthetic-http-baseline", "case": self.case, "role": "user",
             "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
             "workingTreeDirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO)),
             "cliSha256": hashlib.sha256(CLI.read_bytes()).hexdigest(),
@@ -122,8 +94,8 @@ class ExactCapture:
         print(f"Captured {len(rows)} conversation requests ({self.case}): {self.output}")
 
 
-def capture(output, role, case="read-patch"):
-    recorder = ExactCapture(output, case, role)
+def capture(output, case="read-patch"):
+    recorder = ExactCapture(output, case)
     read = {"action": "execute", "reason": "Inspect synthetic source.", "message": "Read.",
             "tool_calls": [{"name": "core.read", "arguments": {"target": "sample.txt"}}]}
 
@@ -191,7 +163,7 @@ def capture(output, role, case="read-patch"):
             for turn in range(2 if case in ("read-patch", "historical-finish") else 1):
                 result = subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace),
                     "--message", "Inspect, apply the requested edits and verify." if turn == 0 else "Check the saved change.",
-                    "--tool-result-role", role, "--auto-confirm", "on", "--max-iterations", "10",
+                    "--tool-result-role", "user", "--auto-confirm", "on", "--max-iterations", "10",
                     "--max-tool-steps", "10", "--context-tokens", "32768", "--jsonl", *session], env=env, cwd=REPO,
                     text=True, capture_output=True, timeout=60)
                 (output / f"turn-{turn}.jsonl").write_text(result.stdout, encoding="utf-8")
@@ -231,7 +203,7 @@ def capture(output, role, case="read-patch"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--role", choices=("user", "developer", "tool"), default="tool")
+    parser.add_argument("--role", choices=("user",), default="user")
     parser.add_argument("--case", choices=("read-patch", "multi-patch", "failure-correction", "historical-finish", "compaction", "skills", "all"),
                         default="read-patch")
     args = parser.parse_args()
@@ -245,9 +217,9 @@ if __name__ == "__main__":
             # Reuse the existing production fixtures instead of introducing a second context runner.
             from compacted_read_guard_smoke import run_case
             from skill_packages_smoke import check
-            recorder = ExactCapture(folder, case, "tool" if case == "skills" else args.role)
+            recorder = ExactCapture(folder, case)
             with TemporaryDirectory(prefix="rna-v8-" + case + "-") as temporary:
-                result = check(Path(temporary), recorder) if case == "skills" else run_case(Path(temporary), args.role, recorder)
+                result = check(Path(temporary), recorder) if case == "skills" else run_case(Path(temporary), recorder)
             recorder.finish(result)
         else:
-            capture(folder, args.role, case)
+            capture(folder, case)

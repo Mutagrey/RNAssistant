@@ -5,6 +5,7 @@ This is an exploratory runner, not the phase-5 qualification gate: the reason
 ablation uses an explicit transport shim, and target-host checks remain open.
 """
 
+from conversation_transport import evidence_ids, message_body
 import argparse
 import copy
 import hashlib
@@ -340,7 +341,7 @@ def summarize_case(name, dll, task_name, task, output, response_mode, request_po
     usages = [item["usage"] for item in http if item["usage"]]
     responses = []
     upstream_responses = []
-    terminal_results = {}
+    terminal_results = set()
     requests_by_kind = {}
     invalid_evidence = set()
     for item in http:
@@ -357,24 +358,15 @@ def summarize_case(name, dll, task_name, task, output, response_mode, request_po
         else:
             kind = "other"
         requests_by_kind[kind] = requests_by_kind.get(kind, 0) + 1
-        delivered = {}
-        for message in messages:
-            content = message.get("content")
-            if message.get("role") not in ("user", "tool", "developer") or not isinstance(content, str):
-                continue
-            legacy = "TOOL_RESULT:\n"
-            try:
-                if content.startswith(legacy):
-                    result = json.loads(content[len(legacy):])
-                    delivered[result["tool_call_id"]] = result.get("status")
-                elif content.startswith("{"):
-                    envelope = json.loads(content)
-                    if envelope.get("type") == "tool_results":
-                        for result in envelope.get("results", []):
-                            if isinstance(result.get("evidence"), str):
-                                delivered[result["evidence"]] = result.get("status")
-            except (ValueError, KeyError, TypeError):
-                continue
+        delivered = set(evidence_ids(request))
+        if name == "v7":
+            # Only the historical comparison binary cites prefixed call IDs.
+            for message in messages:
+                content = message.get("content")
+                if isinstance(content, str) and content.startswith("TOOL_RESULT:\n"):
+                    result = message_body({"content": content.split("\n", 1)[1]})
+                    if isinstance(result.get("tool_call_id"), str):
+                        delivered.add(result["tool_call_id"])
         terminal_results.update(delivered)
         response = captured_decision(captures / ("%04d.response.body" % item["index"]))
         upstream = captures / ("%04d.upstream_response.body" % item["index"])
@@ -414,7 +406,7 @@ def summarize_case(name, dll, task_name, task, output, response_mode, request_po
                "tool_steps": terminal.get("ToolStepsUsed"), "tool_counts": terminal.get("ToolCounts"),
                "reflection_count": sum(item == "reflection" for item in (entry.get("action") for entry in responses if isinstance(entry, dict))),
                "repeated_identical_calls": len(signatures) - len(set(signatures)),
-               "uncited_terminal_ids": sorted(set(terminal_results) - set(citations)),
+               "uncited_terminal_ids": sorted(terminal_results - set(citations)),
                "invalid_evidence_ids": sorted(invalid_evidence),
                "satisfied_claim_without_external_artifact": any(claim.get("assessment") == "satisfied" for claim in claims) and not external_success,
                "message_first_envelopes": sum(next(iter(item), None) == "message" for item in responses if isinstance(item, dict)),

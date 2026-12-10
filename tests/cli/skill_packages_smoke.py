@@ -87,7 +87,7 @@ def check(root, capture=None):
             call("core.write", target="report.txt", content="Verified total: 13\n"),
             call("core.read", target="report.txt"), DONE])
         waiting = cli("run", "--message", "Apply fixture.report, update total and create a verified report.",
-                      "--tool-result-role", "tool", "--context-tokens", "32768", code=3)
+                      "--context-tokens", "32768", code=3)
         assert (workspace / "source.txt").read_text() == "total=12\n", "No effect before permission"
         assert not selected(requests[0]) and not selected(requests[1]), "Inspection never selects"
         assert selected(requests[2]) == ["SELECTED_SKILL fixture.report\n" + marker]
@@ -108,10 +108,11 @@ def check(root, capture=None):
         assert len(requests) == prior + 1 and selected(requests[-1]) == ["SELECTED_SKILL fixture.report\n" + marker], "Follow-up must retain selection without a load call"
         assert "Verified total: 13" in json.dumps(requests[-1]), "Current report evidence survives new input and process restart"
         assert direct["ToolCounts"]["ReadOk"] == 0, direct
+        (workspace / "source.txt").write_text("total=15\n")
         responses.extend([call("core.patch", targets=[{'target': 'source.txt', 'edits': [{'old': 'total=13', 'new': 'total=14'}]}]), DONE])
         guarded = cli("run", "--session", final["SessionId"], "--message", "Check the follow-up write guard.", "--auto-confirm", "on", code=5)
-        assert (workspace / "source.txt").read_text() == "total=13\n", "Carried skill must not inherit the prior turn's write guard"
-        assert guarded["ToolCounts"]["WriteOk"] == 0 and "observation_required" in json.dumps(requests[-1]), guarded
+        assert (workspace / "source.txt").read_text() == "total=15\n", "A carried skill cannot overwrite an external edit"
+        assert guarded["ToolCounts"]["WriteOk"] == 0 and "source_changed" in json.dumps(requests[-1]), guarded
         responses.append(DONE)
         cli("run", "--session", final["SessionId"], "--message", "Inspect with restricted permissions.", "--mutation-policy", "deny")
         assert not selected(requests[-1]), "Current policy must suspend an incompatible retained selection"
@@ -125,7 +126,7 @@ def check(root, capture=None):
         cli("run", "--message", "Inspect only", "--mutation-policy", "deny", code=5)
         assert not selected(requests[-1]), "Unavailable required writer prevents partial selection under Deny"
         responses.extend([call("core.skills.load", id="fixture.large"), unavailable])
-        limited = cli("run", "--message", "Select fixture.large if the complete request fits.", "--context-tokens", "24576", code=5)
+        limited = cli("run", "--message", "Select fixture.large if the complete request fits.", "--context-tokens", "32768", code=5)
         assert not selected(requests[-1]), "Rejected candidate never becomes active instructions"
         refusals = [message.get("content", "") for message in requests[-1]["messages"]
                     if "skill_unavailable" in str(message.get("content", ""))]

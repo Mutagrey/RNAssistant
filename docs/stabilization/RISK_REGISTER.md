@@ -1,5 +1,14 @@
 # Stabilization risk register
 
+## Устаревшая роль результата в CLI-тестах — 2026-12-10
+
+Владелец — CLI test harness. Шесть соседних сценариев ещё передают
+`--tool-result-role tool`, который CLI отклоняет до запуска. Требуется обновить
+ожидания v8 и проверить `patch_diagnostics_smoke.py`, `stabilization_smoke.py`,
+`interrupted_run_smoke.py`, `resource_selectors_smoke.py`, `interactive_smoke.py`
+и `skills_runtime_smoke.py`. Сравнение с историческим бинарником v7 отдельно
+проверяет ссылки старого формата.
+
 ## Бюджет строгого VBA-запроса — 2026-12-10
 
 Исправлено в 17.12.45-dev на уровне общего каталога и схемы ответа.
@@ -2875,7 +2884,10 @@ python3 -B tests/cli/read_recovery_smoke.py
 git diff --check
 ```
 
-**Open adjacent fixture / CLI tests owner:** `read_recovery_smoke.py` passes its
+**Resolved 2026-12-10.** All six v8 cases pass, including both explicit approvals,
+the large-source retry guard, exact content and request counts.
+
+**Original finding.** `read_recovery_smoke.py` passes its
 five replace/patch/copy/move/delete cases, then fails its restart case on the second
 `AwaitingConfirmation` (`files.replace`, after one verified `files.delete`). The
 script approves only once although this case requests two mutations. The identical

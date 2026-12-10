@@ -310,7 +310,7 @@ checks do not qualify the controller delivery, download or rendering in real Off
 ### Baseline and remaining qualification
 
 Baseline HEAD: `9e7eccb50fe8e7819a15ff69f3837353c6a69551` on `main`.
-`tests/cli/v8_context_baseline.py --output <new-directory> --role tool` uses the
+`tests/cli/v8_context_baseline.py --output <new-directory> --role user` uses the
 built production CLI against a scripted HTTP endpoint. It captures seven model
 requests across read → identical read → patch → read and a second user/run in a
 new process, plus the separate title request. It saves exact bytes and a hash
@@ -318,22 +318,19 @@ manifest. The 2026-10-30 capture is local at `/tmp/rna-v8-baseline-20261030`;
 this temporary directory is not durable release evidence.
 
 The expanded synthetic context baseline supports `--case read-patch|multi-patch|
-failure-correction|compaction|skills|all`. For example:
+failure-correction|historical-finish|compaction|skills|all`. For example:
 
 ```sh
 python3 -B tests/cli/v8_context_baseline.py \
-  --output /tmp/rna-context-new --case all --role tool
+  --output /tmp/rna-context-new --case all --role user
 ```
 
-Only disposable local workspaces and a loopback scripted server are used. Compaction
-and skill cases reuse `compacted_read_guard_smoke.py` and `skill_packages_smoke.py`;
-there is no second context implementation. The skill fixture uses native tool role;
-the other cases honor `--role`. Captures include every conversation, compaction and
-title HTTP body, hashes, CLI binary hash, HEAD and a dirty-tree flag. The manifest
-lists actual roles and delivered source blocks with coverage/body hashes, checks
-native pairs and retained-result destinations, and records duplicate selected-skill
-bodies separately from selected instructions. These are baseline observations, not
-a Pass for the unimplemented target contract.
+All six cases use a disposable workspace and a scripted loopback server. The
+compaction and skill cases reuse their CLI smoke fixtures. Captures include
+conversation, compaction and title HTTP bodies, hashes, CLI binary hash, HEAD and
+working tree status. The reader checks grouped v8 calls by index and validates
+retained evidence references. The manifest records delivered source coverage,
+body hashes and duplicate selected-skill bodies.
 
 2026-10-30 capture: `/tmp/rna-v8-context-regression-20261030-r2`, based on `2cb48c28`
 plus the uncommitted diagnostics changes. Five fixtures passed: 43 conversation

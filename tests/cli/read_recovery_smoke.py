@@ -1,6 +1,6 @@
 """Read prerequisites reach the kernel as typed, target-bound recovery."""
 
-from conversation_transport import conversation_content, reply_to_title
+from conversation_transport import conversation_content, message_body, tool_receipts, reply_to_title
 import json
 import os
 import subprocess
@@ -22,20 +22,13 @@ def call(name, **arguments):
 DONE = {"message": "Verified.", "finish_from_request": True}
 
 
-def results(request):
-    for message in request["messages"]:
-        content = message.get("content", "")
-        if message["role"] == "tool":
-            yield json.loads(content)
-        elif content.startswith("TOOL_RESULT:\n"):
-            yield json.loads(content.split("\n", 1)[1])
-
-
 def run_case(root, operation, restart=False):
     workspace = root / "workspace"
     workspace.mkdir(parents=True)
     target = workspace / "app.txt"
-    target.write_text("original", encoding="utf-8")
+    initial = "original" * 2100 if restart else "original"
+    expected_source = "external" if operation == "copy" else initial
+    target.write_text(initial, encoding="utf-8")
     (workspace / "other.txt").write_text("unrelated", encoding="utf-8")
     arguments = {'target': "app.txt"}
     if operation == "replace":
@@ -48,12 +41,18 @@ def run_case(root, operation, restart=False):
     admission = []
     if operation in ("copy", "move", "delete"):
         admission.append(call("core.tools.read", id=mutation["tool_calls"][0]["name"]))
+    if operation == "copy":
+        admission.append(call("core.read", target="app.txt"))
     if restart:
         admission.append(call("core.tools.read", id="resources.delete"))
     responses = admission + [mutation, call("core.read", target="other.txt")]
     if restart:
         responses.append(call("resources.delete", target="other.txt"))
-    responses += [mutation, call("core.read", target="app.txt"), mutation, DONE]
+    # A bounded refusal can already deliver the exact source. A larger source
+    # requires an explicit read, even across approval of an unrelated operation.
+    if restart:
+        responses += [mutation, call("core.read", target="app.txt")]
+    responses += [mutation, DONE]
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,6 +62,8 @@ def run_case(root, operation, restart=False):
             if reply_to_title(self, request): return
             requests.append(request)
             index = len(requests) - 1
+            if operation == "copy" and index == len(admission):
+                target.write_text(expected_source, encoding="utf-8")
             response = responses[index] if index < len(responses) else DONE
             body = json.dumps({"choices": [{"message": {"role": "assistant",
                 "content": conversation_content(requests[-1], response)}}]}).encode()
@@ -89,21 +90,24 @@ def run_case(root, operation, restart=False):
 
     try:
         run = cli("run", "--workspace", str(workspace), "--message", "Execute the checked file task.",
-                  "--tool-result-role", "tool" if operation == "move" or restart else "user",
                   "--min-writes", "2" if restart else "1", "--max-iterations", "10", "--max-tool-steps", "10")
         assert len(requests) >= 2, (run.stdout, run.stderr)
-        failure = list(results(requests[len(admission) + 1]))[-1]
+        failure = tool_receipts(requests[len(admission) + 1])[-1]
         assert failure["status"] == "error", failure
         if operation == "patch":
             assert not failure["data"]["writeStarted"], failure
             assert failure["data"]["targets"][0]["diagnostic"]["code"] == "observation_required", failure
         else:
-            assert failure["data"]["code"] == "source_observation_required", failure
+            assert failure["data"]["code"] == ("target_conflict" if operation == "copy" else "source_observation_required"), failure
         expected_recovery = {
             "failureKind": "RejectedNoEffect", "retryPolicy": "RefreshRequired",
             "target": "app.txt", "representation": "text"}
         expected_recovery["readScope"] = "whole" if operation == "replace" else "relevant_lines"
         assert failure["data"].get("recovery") == expected_recovery, failure
+        views = [body for body in map(message_body, requests[len(admission) + 1]["messages"])
+                 if body.get("type") == "resource_observation" and body.get("target") == "app.txt"]
+        if not restart:
+            assert any(body.get("complete") and body.get("text") == expected_source for body in views), views
         approvals = 0
         while run.returncode == 3 and approvals < (2 if restart else 1):
             pending = json.loads(run.stdout.splitlines()[-1])["data"]
@@ -113,7 +117,7 @@ def run_case(root, operation, restart=False):
                 assert pending["pendingPath"] == ("other.txt" if restart and approvals == 0 else "app.txt"), pending
             if operation in ("copy", "move"):
                 assert pending["pendingTargetPath"] == "destination.txt", pending
-            assert target.read_text() == "original", "No effect before approval"
+            assert target.read_text() == expected_source, "No effect before approval"
             run = cli("approve", "--workspace", str(workspace), "--session", pending["SessionId"],
                       "--pending", pending["pendingId"])
             approvals += 1
@@ -122,15 +126,15 @@ def run_case(root, operation, restart=False):
         final = json.loads(run.stdout.splitlines()[-1])["data"]
         assert final["reason"] == "model_finish" and final["acceptance"] == "passed", final
         assert final["ToolCounts"]["WriteOk"] == (2 if restart else 1), final
-        retry_index = len(admission) + (3 if restart else 2)
-        rejected = list(results(requests[retry_index + 1]))[-1]
-        assert rejected["data"]["code"] == "repeated_tool_failure", rejected
-        assert list(results(requests[-1]))[-1]["status"] == "ok", requests[-1]
+        if restart:
+            rejected = tool_receipts(requests[len(admission) + 4])[-1]
+            assert rejected["data"]["code"] == "repeated_tool_failure", rejected
+        assert tool_receipts(requests[-1])[-1]["status"] == "ok", requests[-1]
         assert "rna://" not in json.dumps(requests), "Runtime identity leaked into model context"
         if operation in ("replace", "patch"):
             assert target.read_text() == "updated"
         elif operation == "copy":
-            assert target.read_text() == "original" and (workspace / "destination.txt").read_text() == "original"
+            assert target.read_text() == expected_source and (workspace / "destination.txt").read_text() == expected_source
         elif operation == "move":
             assert not target.exists() and (workspace / "destination.txt").read_text() == "original"
         else:

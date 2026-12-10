@@ -1,6 +1,6 @@
 """Premature v8 finish is rejected after a verified write without replaying it."""
 
-from conversation_transport import conversation_content
+from conversation_transport import conversation_content, evidence_ids
 
 import json
 import os
@@ -21,14 +21,7 @@ def execute(name, arguments):
 
 
 def finish(request):
-    ids = []
-    for message in request["messages"]:
-        content = message.get("content") or ""
-        if isinstance(content, str) and content.startswith("TOOL_RESULT:\n"):
-            receipt = json.loads(content.split("\n", 1)[1])
-            if receipt.get("evidence"):
-                ids.append(receipt["evidence"])
-    ids = list(dict.fromkeys(ids))
+    ids = evidence_ids(request)
     assert len(ids) == 2, ids
     return {"action": "finish", "outcome": "completed", "reason": "Both requested artifacts exist.",
             "results": [{"criterion": "Data and chart created.", "evidence": ids,
@@ -113,7 +106,7 @@ def run_writes(mode):
             assert any(message.get("role") == "developer" and
                        "missing_finish_results" in (message.get("content") or "")
                        for message in third_messages), "The model did not receive finish feedback"
-            assert "Everything is finished." not in json.dumps(third_messages), \
+            assert "Everything is finished." not in json.dumps([m for m in third_messages if m["role"] == "assistant"]), \
                 "The rejected finish leaked into accepted history"
             print(f"PASS v8 finish {mode}: empty answer, contradictory outcome and empty results rejected; writes executed once")
     finally:

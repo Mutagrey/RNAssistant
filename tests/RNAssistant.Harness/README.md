@@ -1744,9 +1744,9 @@ to be a native call, JSON fallback to a streaming request and malformed/error SS
 cannot pass. Raw capture checks bounded exact prefixes and truthful completeness.
 These are synthetic checks, not endpoint
 qualification. `python3 -B tests/cli/model_diagnostics_smoke.py` exercises the built
-CLI's 23 probes, independent native/V8/SSE verdicts, automatic parity control,
+CLI's 26 probes, independent native/V8/SSE verdicts, automatic parity control,
 exact request/received response files, redaction and no-overwrite/no-retry behavior.
-`python3 -B tests/cli/v8_context_baseline.py --output <new-directory> --role tool`
+`python3 -B tests/cli/v8_context_baseline.py --output <new-directory> --role user`
 captures a scripted production read/read/patch/read and second-run HTTP baseline.
 `--case historical-finish` makes the second run cite delivered prior-run evidence
 without another tool call. `model refs:` checks indexed canonical admission across
@@ -2392,7 +2392,7 @@ once` covers projected body cost, zero-budget/no-CAS admission and active/archiv
 deduplication, diagnostic-only evidence, missing active payloads and frozen
 `DeliveredObservations`; `resource cutover: current source` covers writes and
 compaction. `tests/cli/compacted_read_guard_smoke.py` exercises real automatic
-compaction followed by a guarded edit for tool/user result roles;
+compaction followed by a guarded edit using the restored source;
 `omitted_read_guard_smoke.py` verifies that excluded bodies cannot authorize edits.
 `context continuity: chronological read bodies and final retention` checks P4's
 10 variants across three result roles: original user/call/result order, exact
@@ -2400,7 +2400,7 @@ scope/resource/view/coverage/body matching, full/partial/table/empty reads,
 non-body metadata, T/E/R projection and removal of budget-evicted destinations.
 `selects active and archived bodies once` also checks exact byte comparison before
 suppressing a CAS view. The `v8_context_baseline.py` read/patch, multi-patch,
-failure-correction and compaction cases inspect actual HTTP bodies and native pairs;
+failure-correction and compaction cases inspect actual HTTP bodies and grouped v8 results;
 they use a scripted local server, never a real model.
 `bridge-bootstrap.test.js` applies real init/chat projections across Office host
 switches and reset, with a separate v2 handshake and invalid-bootstrap rejection.
@@ -2685,22 +2685,22 @@ qualify real-model task completion or Office delivery.
 --model <verified-model-tag> --digest <verified-digest>` runs the separate real-LLM
 E-CONTEXT/E-RESUME fixture in a fresh temporary workspace. Start/probe the real
 local endpoint first and retain its model/profile and memory evidence; use a
-profile with at least 24K context. The runner plans with 24K/4096 and fixes the task
+profile with at least 32K context. The runner plans with 32K/4096 and fixes the task
 at 40 iterations / 48 tool steps / 600 total seconds across both invocations.
 `--cli <dll> --source-root <checkout>` pins an already verified binary and its
 matching source for comparisons; the evidence retains binaries, a source archive
 and the working-tree patch. API keys stay in `RNA_API_KEY`, not arguments.
 The runner accepts explicit `--response-mode`, `--instruction-role` and
 `--thinking`; defaults remain `json_schema`, `system`, and `off`. Its audited
-tool-result role remains `user`. For the unattended v7 fixture, pass `--auto-confirm on` to
+tool-result role remains `user`. For the unattended fixture, pass `--auto-confirm on` to
 authorize the disposable workspace writes; the default remains `off`, matching
 the CLI. This choice is captured at run start and retained across resume. These
 profile options do not change the task, source checks or 40/48/600 limits.
 This is not a replacement for fixed CSV acceptance.
 
 `python3 -B tests/cli/response_mode_smoke.py` also checks that the initial HTTP
-instructions carry the raw call envelope in both formats, all three result roles
-preserve call/result pairing, and a manual approval retains its accepted profile.
+instructions match each response format, grouped results preserve call indices,
+and manual approval retains the accepted profile.
 
 The task changes only release-note headers while retaining source bytes. An HTTP
 proxy forwards exact real requests/responses and holds one request after a
@@ -2711,8 +2711,7 @@ files, binary hashes, canonical HTTP/CAS, exact task, prefix continuity, call/re
 pairs, counters, limits, external-edit preservation and a receipt that must not be
 rewritten after restart. Invalid model summaries remain failures; the runner
 does not generate claims or modify accepted history. A run that never publishes a
-checkpoint leaves real resume untested. This live case currently uses `user`
-tool-result role; the controlled test below also covers native `tool` pairs.
+checkpoint leaves real resume untested. Both fixtures use grouped v8 results in the `user` role.
 The reserved `.rnassistant/workspace.json` is recorded before the first provider
 dispatch and must remain byte-identical. Only that unchanged runtime manifest is
 excluded from extra-file grading; unexpected files and changed metadata fail.
@@ -2733,7 +2732,7 @@ checkpoint; `readbackOrderPassed:false` prevents overall acceptance. It does not
 replace canonical continuity, final-byte or counter checks.
 
 `python3 -B tests/cli/compaction_order_smoke.py` checks this grader with synthetic
-canonical operation/CAS fixtures: ordered and native-role reads, the recorded
+canonical operation/CAS fixtures: ordered reads across one or more segments, the recorded
 external edit, late/prefetched reads, missing before evidence, unverified/unknown
 effects, unchanged/stale revisions, partial/missing bodies and broken correlation.
 It needs no build or model. These are grader unit checks, not authenticated stream,
@@ -2741,10 +2740,11 @@ production runtime or real-model qualification. Retained real logs can be graded
 read-only with `audit_readback_order(root)`; keep their original result files intact.
 
 After building the CLI, `python3 -B tests/cli/compaction_resume_smoke.py` checks
-24K context pressure through actual structured compaction, process loss, external
+32K context pressure through actual structured compaction, process loss, external
 file edits and same-run continuation. It verifies checkpoint persistence, exact
-user task, stale-claim exclusion, read-before-write guards, final read acceptance,
-original counters, no repeated effects and native pairs in `user`/`tool` profiles.
+user task, stale-claim exclusion after drift detection, read-before-write guards,
+final read acceptance, original counters and grouped v8 pairs. It also matches
+request bytes against their journal hashes across the restart.
 This uses controlled HTTP claims, not real-model compaction quality. Run
 `compaction` for shared checkpoint/publication regression and durable batch
 boundaries. It also checks actual source-bound compaction schemas, both explicit
@@ -2829,9 +2829,8 @@ After building the CLI, `python3 -B tests/cli/run_control_smoke.py` checks local
 cross-process cancel and explicit same-run continuation: exact cursors, late model
 response exclusion, unchanged limits/counters/history, retained verified writes,
 stale/settings conflicts, active lease exclusion, owner loss, consumed abandoned
-iterations and cancellation after a confirmed deletion. It uses controlled HTTP,
-not a real LLM, and checks reopened turn segments and synthetic closure of abandoned
-model steps in canonical events. Run `kernel:` for the shared boundary: stopped checkpoint accounting,
+iterations and cancellation after a confirmed deletion. It uses controlled HTTP and checks the new invocation checkpoint, the abandoned
+request and the final model outcome in the resumed process. Run `kernel:` for the shared boundary: stopped checkpoint accounting,
 no replay/unknown-effect continuation, stale append claims and retained no-progress
 limits, alongside existing cancellation and confirmation tests. Plain non-executing
 resume remains covered by `tests/cli/interrupted_run_smoke.py`. Windows/Office
@@ -2956,12 +2955,11 @@ API-key exclusion from trace metadata/payloads.
 `python3 tests/cli/omitted_read_guard_smoke.py` verifies that an exact file read
 omitted by the compiler's budget cannot authorize a repeated replacement after
 `RefreshRequired`, and preserves the original bytes.
-`python3 tests/cli/read_recovery_smoke.py` covers replace/patch/copy/move/delete:
-failure → unrelated read → rejected identical call → exact target read → one
-successful mutation, with typed recovery and no runtime identity in HTTP. Move/delete
-still require approval. A separate-process approval test proves that recovery
-survives accepted-history restoration and an unrelated verified deletion does not
-clear the target's failed call. These use scripted HTTP models, not real-model quality evidence.
+`python3 tests/cli/read_recovery_smoke.py` checks typed recovery for replacement,
+patch, copy, move and delete. A small source returned with a refusal can authorize
+the next guarded attempt. The larger replacement requires an explicit target
+read. An unrelated read and an approved deletion in a separate process leave that
+requirement active. The fixture checks both approvals, exact bytes and request counts.
 After building the CLI, `python3 -B tests/cli/stabilization_smoke.py` checks a
 five-read batch with one narration, a bounded large-file tail, refusal of whole
 replacement from partial evidence, multi-target patch → bounded read → patch.
@@ -2998,21 +2996,16 @@ retry after a verified change of the refused list's exact logical state,
 identity-free model results and no credit toward file-write acceptance. It uses
 scripted HTTP, not real-model qualification.
 `python3 -B tests/cli/plan_document_smoke.py` verifies shared Markdown Plans with
-workspace authority in native-tool and user transport: shared core.write/patch
-source headers, sequential and batched edits, refusal before any write, exact
-whitespace and versions, current/historical evidence, restart, discovery across
-chats, stale-write rejection, restore/tombstone and workspace isolation,
-prepared/published/uncertain crash states and no file-write credit. It uses scripted
-HTTP through the production CLI. For shared owner changes also run the focused
-`plan mode:`, `plan document:`, `document Plan:` and `artifact working set:` harness
-filters; these do not qualify real Office delivery or real-model Plan usage.
-`python3 tests/cli/response_mode_smoke.py` checks explicit CLI `json_schema` /
-`json_object` selection, `system` / `developer` instruction roles, all three
-`--tool-result-role` transports through compiler/actual HTTP and persisted metadata.
-It verifies exact native call IDs/arguments without orphans or a second generation
-catalog, invalid-role rejection and cross-process approval inheriting both roles;
-a conflicting role must leave
-the pending file unchanged and send no model request.
+workspace authority, sequential edits, pre-dispatch rejection of multi-target
+patches, whitespace, versions, cross-chat discovery, stale-write rejection,
+restore/delete and file-count isolation. It checks atomic publication of the
+authority and resolved attempt. The `journal Plan:` Harness cases cover interrupted
+dispatch and restart.
+
+`python3 tests/cli/response_mode_smoke.py` checks both response formats, both
+instruction roles, persisted settings and approval inheritance. It validates
+grouped user-role results against the preceding batch and checks that unsupported
+roles fail before dispatch.
 
 The small real-model continuation task is `tests/cli/counter_task.md`. Use a fresh
 workspace/session and the normal CLI with these arguments:

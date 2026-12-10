@@ -1,10 +1,9 @@
 """Check CLI wire settings and their persistence across confirmation."""
 
-from conversation_transport import conversation_content, finish
+from conversation_transport import conversation_content, finish, tool_pairs
 
 import json
 import os
-import re
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,7 +92,7 @@ def main():
                 # Depth zero removes reflection from the actual wire contract.
                 prompt = requests[-1]["messages"][0]["content"]
                 assert "conversation-response-v8" in prompt and "Choose execute" in prompt \
-                    and "Choose reflection" not in prompt and "Choose finish" in prompt \
+                    and "Choose reflection" not in prompt and "finish is a final assertion" in prompt \
                     and "Reflection is disabled for this run" in prompt \
                     and '"action":"reflection"' not in prompt and "execute/reflection" not in prompt \
                     and "conversation-response-v7" not in prompt, \
@@ -148,45 +147,11 @@ def main():
                 errors = list(Draft202012Validator(schemas[name]).iter_errors(arguments))
                 assert (not errors) == valid, (name, arguments, [e.message for e in errors])
 
-            def assert_pair(request, role, name, arguments):
-                assert "tools" not in request, "v8 stays the only generation protocol"
-                messages = request["messages"]
-                if role == "tool":
-                    pending = set()
-                    for message in messages:
-                        if message.get("tool_calls"):
-                            assert not pending, "unanswered native call"
-                            pending = {call["id"] for call in message["tool_calls"]}
-                        elif message["role"] == "tool":
-                            assert message["tool_call_id"] in pending, "orphan native result"
-                            pending.remove(message["tool_call_id"])
-                        else:
-                            assert not pending, "native results must follow their calls"
-                    assert not pending, "missing native result"
-                    result = next(i for i in range(len(messages) - 1, 0, -1)
-                                  if messages[i]["role"] == "tool")
-                    call, output = messages[result - 1], messages[result]
-                    assert set(output) == {"role", "tool_call_id", "content"}, output
-                    native = call["tool_calls"][0]
-                    assert native["id"] == output["tool_call_id"], messages
-                    assert native["function"]["name"] == name, native
-                    assert json.loads(native["function"]["arguments"]) == arguments, native
-                    receipt = json.loads(output["content"])
-                    assert re.fullmatch(r"T[1-9][0-9]*", output["tool_call_id"]), output
-                    assert "tool_call_id" not in receipt, receipt
-                else:
-                    assert any(m.get("content", "").startswith("TOOL_RESULT:\n") for m in messages), [
-                        (m["role"], m.get("content", "")[-1600:]) for m in messages[1:]]
-                    result = next(i for i in range(len(messages) - 1, 0, -1)
-                                  if messages[i].get("content", "").startswith("TOOL_RESULT:\n"))
-                    call, output = messages[result - 1], messages[result]
-                    assert call["role"] == "assistant" and output["role"] == role, messages
-                    receipt = json.loads(output["content"].split("\n", 1)[1])
-                    assert re.fullmatch(r"T[1-9][0-9]*", receipt["tool_call_id"]), receipt
-                    assert json.loads(call["content"])["tool_calls"] == [
-                        {"id": receipt["tool_call_id"], "name": name, "arguments": arguments}], call
-                assert receipt["status"] == "ok" and receipt["name"] == name, receipt
-                assert "rna://" not in output["content"], output
+            def assert_pair(request, name, arguments):
+                assert "tools" not in request
+                call, receipt = tool_pairs(request)[-1]
+                assert call == {"name": name, "arguments": arguments}, call
+                assert receipt["status"] == "ok" and "rna://" not in json.dumps(receipt), receipt
 
             (workspace / "catalog.txt").write_text("needle in source\n", encoding="utf-8")
             scripted.extend([
@@ -197,28 +162,31 @@ def main():
             run = cli("run", "--workspace", str(workspace), "--message", "Find needle in catalog.txt and read it.",
                       "--response-mode", "json_object")
             assert run.returncode == 0 and len(requests) == start + 3 and not scripted, (run.stdout, run.stderr)
-            assert_pair(requests[start + 1], "user", "core.search", {"target": "catalog.txt", "query": "needle"})
-            assert_pair(requests[start + 2], "user", "core.read", {"target": "catalog.txt"})
+            assert_pair(requests[start + 1], "core.search", {"target": "catalog.txt", "query": "needle"})
+            assert_pair(requests[start + 2], "core.read", {"target": "catalog.txt"})
             assert json.loads(run.stdout.splitlines()[-1])["data"]["ToolCounts"]["ReadOk"] == 2
 
-            for role in ("user", "developer", "tool"):
-                path = role + ".html"
-                arguments = {'target': path, 'content': "<p>Exact accepted source.</p>"}
-                scripted.extend([
-                    execute("Create.", "core.write", arguments),
-                    execute("Read back.", "core.read", {"target": path}),
-                ])
-                start = len(requests)
-                run = cli("run", "--workspace", str(workspace), "--message", "Create and read " + path,
-                          "--tool-result-role", role.upper(), "--auto-confirm", "on")
-                assert run.returncode == 0 and not scripted, (run.stdout, run.stderr)
-                assert len(requests) == start + 3, len(requests)
-                assert_pair(requests[start + 1], role, "core.write", arguments)
-                assert_pair(requests[start + 2], role, "core.read", {"target": path})
-                assert (workspace / path).read_text() == arguments["content"]
-                session = json.loads(run.stdout.splitlines()[-1])["data"]["SessionId"]
-                inspected = cli("inspect", "--workspace", str(workspace), "--session", session)
-                assert json.loads(inspected.stdout)["data"]["modelConfiguration"]["ToolResultRole"] == role
+            for role in ("developer", "tool"):
+                invalid = cli("run", "--workspace", str(workspace), "--message", "Hi", "--tool-result-role", role)
+                assert invalid.returncode == 2 and "supports only user" in invalid.stderr, invalid
+
+            path = "user.html"
+            arguments = {'target': path, 'content': "<p>Exact accepted source.</p>"}
+            scripted.extend([
+                execute("Create.", "core.write", arguments),
+                execute("Read back.", "core.read", {"target": path}),
+            ])
+            start = len(requests)
+            run = cli("run", "--workspace", str(workspace), "--message", "Create and read " + path,
+                      "--tool-result-role", "USER", "--auto-confirm", "on")
+            assert run.returncode == 0 and not scripted, (run.stdout, run.stderr)
+            assert len(requests) == start + 3, len(requests)
+            assert_pair(requests[start + 1], "core.write", arguments)
+            assert_pair(requests[start + 2], "core.read", {"target": path})
+            assert (workspace / path).read_text() == arguments["content"]
+            session = json.loads(run.stdout.splitlines()[-1])["data"]["SessionId"]
+            inspected = cli("inspect", "--workspace", str(workspace), "--session", session)
+            assert json.loads(inspected.stdout)["data"]["modelConfiguration"]["ToolResultRole"] == "user"
 
             original = "Preserve until confirmation."
             (workspace / "victim.txt").write_text(original, encoding="utf-8")
@@ -228,7 +196,7 @@ def main():
                 execute("Request guarded deletion.", "resources.delete", {'target': "victim.txt"}),
             ])
             env["RNA_INSTRUCTION_ROLE"] = "system"
-            env["RNA_TOOL_RESULT_ROLE"] = "tool"
+            env["RNA_TOOL_RESULT_ROLE"] = "user"
             start = len(requests)
             pending = cli("run", "--workspace", str(workspace), "--message", "Delete victim.txt",
                           "--response-mode", "json_object")
@@ -241,23 +209,23 @@ def main():
             env.pop("RNA_INSTRUCTION_ROLE")
             env.pop("RNA_TOOL_RESULT_ROLE")
             inspected = cli("inspect", "--workspace", str(workspace), "--session", state["SessionId"])
-            assert json.loads(inspected.stdout)["data"]["modelConfiguration"]["ToolResultRole"] == "tool"
+            assert json.loads(inspected.stdout)["data"]["modelConfiguration"]["ToolResultRole"] == "user"
             approval_args = ("approve", "--workspace", str(workspace), "--session", state["SessionId"],
                              "--pending", state["pendingId"])
             changed = cli(*approval_args, "--instruction-role", "developer")
             assert changed.returncode == 5 and "instruction role" in changed.stderr, changed
-            changed = cli(*approval_args, "--tool-result-role", "user")
-            assert changed.returncode == 5 and "tool result role" in changed.stderr, changed
+            changed = cli(*approval_args, "--tool-result-role", "tool")
+            assert changed.returncode == 2 and "supports only user" in changed.stderr, changed
             assert len(requests) == start + 3, "Profile drift must fail before model or tool dispatch"
             assert (workspace / "victim.txt").read_text() == original
             approved = cli(*approval_args)
             assert approved.returncode == 0, (approved.stdout, approved.stderr)
             assert len(requests) == start + 4 and requests[-1]["messages"][0]["role"] == "system", requests[-1]
             assert requests[-1]["response_format"]["type"] == "json_object", requests[-1]
-            assert_pair(requests[-1], "tool", "resources.delete", {'target': "victim.txt"})
+            assert_pair(requests[-1], "resources.delete", {'target': "victim.txt"})
             assert not (workspace / "victim.txt").exists()
             assert json.loads(approved.stdout.splitlines()[-1])["data"]["ToolCounts"]["WriteOk"] == 1
-            print("PASS CLI response modes, advertised JSON schemas, search/read dispatch, all tool-result roles, exact pairs and guarded approval inheritance")
+            print("PASS CLI response modes, advertised JSON schemas, search/read dispatch, v8 result role, exact pairs and guarded approval inheritance")
     finally:
         server.shutdown()
         server.server_close()

@@ -2,6 +2,7 @@
 """Bounded paired profile pilot. Synthetic workspaces only; never changes model tags/defaults.
 Build Harness once, then run with a new evidence directory. --scripted validates plumbing.
 """
+from conversation_transport import evidence_ids
 import argparse
 import hashlib
 import http.server
@@ -37,14 +38,7 @@ def scripted_response(request, scenario, index):
         result = dict(action='execute', reason='Perform the fixture step.', message='Inspect and update.',
                       tool_calls=[dict(name=name, arguments=arguments)])
     else:
-        evidence = []
-        for message in request['messages']:
-            content = message.get('content', '')
-            if isinstance(content, str) and (content.startswith('TOOL_RESULT:\n') or message['role'] == 'tool'):
-                result = json.loads(content.removeprefix('TOOL_RESULT:\n'))
-                if result.get('status') == 'ok':
-                    if result.get('evidence'):
-                        evidence.append(result['evidence'])
+        evidence = evidence_ids(request, successful_only=True)
         result = dict(action='finish', reason='Report verified fixture outcomes.', outcome='completed', message='Готово.',
                       results=[dict(criterion='Requested file change verified.', evidence=evidence, assessment='satisfied')])
     if request.get('response_format', {}).get('type') == 'json_schema':
