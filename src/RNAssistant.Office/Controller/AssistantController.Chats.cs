@@ -64,7 +64,7 @@ namespace RNAssistant.Office
             }
             var raw = request.ToQueryRequest();
             var indexedFilters = new[] { raw.Search, raw.RunId, raw.TurnId, raw.StepId, raw.ResourceUri,
-                raw.ToolCallId, raw.ArtifactId, raw.Status, raw.Visibility }.All(string.IsNullOrWhiteSpace);
+                raw.ToolCallId, raw.ArtifactId, raw.Status }.All(string.IsNullOrWhiteSpace);
             var page = indexedFilters && session.Revision > 0 ? _conversationRouter.ReadRawPage(session, raw, token) :
                 _trajectoryQuery.Query(_conversationRouter.Read(session, SessionEventReadMode.Validated, token), raw);
             return new ChatTrajectoryResponse

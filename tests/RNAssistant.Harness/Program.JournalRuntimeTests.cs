@@ -228,15 +228,24 @@ namespace RNAssistant.Harness
                             var fullReads = journal.Journal.ReadRecords - beforeFullRead;
                             if (tools)
                             {
-                                var filter = new TrajectoryQueryRequest { PageSize = 2,
-                                    EventTypes = { " " + SessionEventTypes.LlmRequest.ToUpperInvariant(), SessionEventTypes.LlmRequest } };
-                                var beforePage = journal.Journal.ReadRecords;
-                                var first = CheckRawPage(journal, ConversationMetadata.From(retained), history, filter);
-                                var pageReads = journal.Journal.ReadRecords - beforePage;
-                                AssertTrue(pageReads <= 3 + first.Records.Count, "type filtering reads only snapshot metadata and page receipts");
-                                Console.WriteLine("raw type {0} events={1} full reads={2} page rows={3} page reads={4}",
-                                    office ? "Office" : "Workspace", history.Count, fullReads, first.Records.Count,
-                                    pageReads);
+                                foreach (var filter in new[] {
+                                    new TrajectoryQueryRequest { PageSize = 2,
+                                        EventTypes = { " " + SessionEventTypes.LlmRequest.ToUpperInvariant(), SessionEventTypes.LlmRequest } },
+                                    new TrajectoryQueryRequest { PageSize = 2, Visibility = " SHADOWED ",
+                                        EventTypes = { SessionEventTypes.ChatCommitted } }
+                                })
+                                {
+                                    var beforePage = journal.Journal.ReadRecords;
+                                    var first = CheckRawPage(journal, ConversationMetadata.From(retained), history, filter);
+                                    var pageReads = journal.Journal.ReadRecords - beforePage;
+                                    AssertTrue(first.HasMore, "filtered events span multiple pages");
+                                    AssertTrue(pageReads <= 3 + first.Records.Count, "filters read only metadata and page receipts");
+                                    filter.Cursor = first.NextCursor;
+                                    CheckRawPage(journal, ConversationMetadata.From(retained), history, filter);
+                                    Console.WriteLine("raw {0} visibility={1} events={2} full reads={3} page rows={4} page reads={5}",
+                                        office ? "Office" : "Workspace", filter.Visibility ?? "all", history.Count, fullReads,
+                                        first.Records.Count, pageReads);
+                                }
                             }
                             var manifests = history
                                 .Where(item => item.Type == SessionEventDescriptors.For(SessionEventKind.ModelRequestPrepared).Type).ToArray();
@@ -265,6 +274,23 @@ namespace RNAssistant.Harness
                                 filtered.Cursor = firstPage.NextCursor;
                                 CheckRawPage(journal, address, events, filtered);
                                 CheckRawPage(journal, address, events, new TrajectoryQueryRequest { EventTypes = { "unknown' OR 1=1 --" } });
+                                // A later commit outside this one-event range supersedes the earlier targets.
+                                var superseded = new EventStreamTrajectoryQuery().Query(events, new TrajectoryQueryRequest {
+                                    Visibility = TrajectoryVisibility.Shadowed, PageSize = 1 }).Records.Single().Event.Sequence;
+                                var single = new TrajectoryQueryRequest { MinSequence = superseded, MaxSequence = superseded,
+                                    Visibility = TrajectoryVisibility.Shadowed };
+                                var prefix = events.Where(item => item.Sequence <= superseded).ToArray();
+                                AssertEqual(0, new EventStreamTrajectoryQuery().Query(prefix, single).TotalMatches,
+                                    "the selected commit was still current at the end of the range");
+                                AssertEqual(1, CheckRawPage(journal, address, events, single).TotalMatches, "later changes affect visibility");
+                                single.Visibility = TrajectoryVisibility.Current;
+                                AssertEqual(0, CheckRawPage(journal, address, events, single).TotalMatches, "range cannot revive an old commit");
+                                CheckRawPage(journal, address, events, new TrajectoryQueryRequest { Visibility = TrajectoryVisibility.Current });
+                                CheckRawPage(journal, address, events, new TrajectoryQueryRequest {
+                                    Visibility = TrajectoryVisibility.LogOnly, EventTypes = { SessionEventTypes.LlmRequest } });
+                                RuntimeThrows<ArgumentException>(() => journal.ReadRawPage(address,
+                                    new TrajectoryQueryRequest { Visibility = "invalid" }, CancellationToken.None));
+
                                 range.MinSequence = range.MaxSequence + 1;
                                 RuntimeThrows<ArgumentException>(() => journal.ReadRawPage(address, range, CancellationToken.None));
                                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))

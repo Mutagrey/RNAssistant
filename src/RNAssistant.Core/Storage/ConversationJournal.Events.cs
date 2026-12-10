@@ -397,31 +397,53 @@ namespace RNAssistant.Core.Storage
                 item.Item4 != null ? ProjectControlEvent(item.Item4, chat) : ProjectPeerEvent(item.Item2, chat);
         }
 
+        // Match EventStreamTrajectoryQuery.Project against the whole snapshot. The current
+        // target can be newer than both the requested range and the pagination cursor.
+        private const string HasCurrentTarget =
+            "EXISTS(SELECT 1 FROM chat_diagnostic_current c WHERE c.stream=$stream AND c.chat=$chat AND c.sequence=e.sequence)";
+        private const string EventVisibility =
+            "CASE WHEN e.event_type IN ('" + SessionEventTypes.SessionCreated + "','" + SessionEventTypes.SessionForked + "')" +
+            " THEN '" + TrajectoryVisibility.Current + "'" +
+            " WHEN e.event_type IN ('" + SessionEventTypes.ChatCommitted + "','" + SessionEventTypes.SessionCommit + "')" +
+            " THEN CASE WHEN " + HasCurrentTarget + " THEN '" + TrajectoryVisibility.Current + "'" +
+            " ELSE '" + TrajectoryVisibility.Shadowed + "' END" +
+            " ELSE '" + TrajectoryVisibility.LogOnly + "' END";
+
         private SqliteCommand RawEventSelection(SqliteConnection db, string chat, long after, long through,
-            IReadOnlyList<string> types)
+            TrajectoryQueryRequest filter)
         {
             var command = Command(db, ChatEventQuery);
             command.Parameters.AddWithValue("$chat", chat);
             command.Parameters.AddWithValue("$after", after);
             command.Parameters.AddWithValue("$through", through);
-            if (types != null && types.Count > 0)
+            if (filter == null) return command;
+
+            var predicates = new List<string>();
+            if (filter.EventTypes.Count > 0)
             {
-                var names = new string[types.Count];
-                for (var i = 0; i < types.Count; i++)
+                var names = new string[filter.EventTypes.Count];
+                for (var i = 0; i < names.Length; i++)
                 {
                     names[i] = "$type" + i;
-                    command.Parameters.AddWithValue(names[i], types[i]);
+                    command.Parameters.AddWithValue(names[i], filter.EventTypes[i]);
                 }
-                command.CommandText = "SELECT operation,sequence FROM (" + ChatEventQuery +
-                    ") WHERE event_type COLLATE NOCASE IN (" + string.Join(",", names) + ")";
+                predicates.Add("e.event_type COLLATE NOCASE IN (" + string.Join(",", names) + ")");
             }
+            if (filter.Visibility != null)
+            {
+                predicates.Add(EventVisibility + " COLLATE NOCASE = $visibility");
+                command.Parameters.AddWithValue("$visibility", filter.Visibility);
+            }
+            if (predicates.Count > 0)
+                command.CommandText = "SELECT e.operation,e.sequence FROM (" + ChatEventQuery + ") e WHERE " +
+                    string.Join(" AND ", predicates);
             return command;
         }
 
         private int CountChatEvents(SqliteConnection db, string chat, long after, long through,
-            IReadOnlyList<string> types = null)
+            TrajectoryQueryRequest filter = null)
         {
-            using (var command = RawEventSelection(db, chat, after, through, types))
+            using (var command = RawEventSelection(db, chat, after, through, filter))
             {
                 command.CommandText = "SELECT COUNT(*) FROM (" + command.CommandText + ")";
                 return Convert.ToInt32(command.ExecuteScalar());
@@ -440,14 +462,17 @@ namespace RNAssistant.Core.Storage
                 var page = Access((db, cursor) => {
                     RequireChatRevision(session, TextChat(db, session.Id));
                     var total = CountChatEvents(db, session.Id, 0, session.Revision);
-                    var matches = after == 0 && through == session.Revision && request.EventTypes.Count == 0
-                        ? total : CountChatEvents(db, session.Id, after, through, request.EventTypes);
+                    var unfiltered = after == 0 && through == session.Revision &&
+                        request.EventTypes.Count == 0 && request.Visibility == null;
+                    var matches = unfiltered ? total : CountChatEvents(db, session.Id, after, through, request);
                     var pageThrough = before.HasValue ? Math.Min(through, before.Value - 1) : through;
                     var operations = new List<KeyValuePair<string, bool>>();
-                    using (var command = RawEventSelection(db, session.Id, after, pageThrough, request.EventTypes))
+                    using (var command = RawEventSelection(db, session.Id, after, pageThrough, request))
                     {
-                        command.CommandText = "SELECT e.operation,EXISTS(SELECT 1 FROM chat_diagnostic_current c " +
-                            "WHERE c.stream=$stream AND c.chat=$chat AND c.sequence=e.sequence) FROM (" +
+                        // A filtered commit already passed the target check during selection.
+                        var current = request.Visibility == null ? HasCurrentTarget :
+                            "$visibility COLLATE NOCASE = '" + TrajectoryVisibility.Current + "'";
+                        command.CommandText = "SELECT e.operation," + current + " FROM (" +
                             command.CommandText + " ORDER BY sequence DESC LIMIT $limit) e ORDER BY e.sequence DESC";
                         command.Parameters.AddWithValue("$limit", limit + 1);
                         using (var reader = command.ExecuteReader()) while (reader.Read())
