@@ -301,8 +301,8 @@
             </div>
             <div class="resource-editor-head library-editor-head tool-editor-head" id="toolEditorHead">
               <div class="resource-editor-titlebox"><div class="resource-editor-title" id="toolEditorTitle">Инструмент</div><div class="resource-editor-meta" id="toolEditorMeta"></div></div>
-              <div class="resource-editor-actions library-editor-actions">
-                <button class="button primary icon-text-button library-save-button" id="saveToolsButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
+              <div class="resource-editor-actions">
+                <button class="button primary icon-text-button" id="saveToolsButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
                 <button class="button compact secondary" id="createToolFromBuiltinButton" type="button" hidden>Создать свой инструмент</button>
                 <div data-rna-action-menu="tool"></div>
               </div>
@@ -369,8 +369,8 @@
             <div class="instruction-editor-content library-editor-pane skill-editor-pane" id="skillEditorPanel">
               <div class="resource-editor-head library-editor-head">
                 <div class="resource-editor-titlebox"><div class="resource-editor-title" id="skillTitle">Навык</div><div class="resource-editor-meta" id="skillMeta"></div></div>
-                <div class="resource-editor-actions library-editor-actions">
-                  <button class="button primary icon-text-button library-save-button" id="saveSkillsButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
+                <div class="resource-editor-actions">
+                  <button class="button primary icon-text-button" id="saveSkillsButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
                   <button class="button compact secondary" id="cloneBuiltinSkillButton" type="button" hidden>Создать копию</button>
                   <div data-rna-action-menu="skill"></div>
                 </div>
@@ -398,10 +398,10 @@
             <div class="instruction-editor-content library-editor-pane prompt-editor-pane hidden" id="promptEditorPanel">
               <div class="resource-editor-head library-editor-head">
                 <div class="resource-editor-titlebox"><div class="resource-editor-title" id="promptTitle"></div><div class="resource-editor-meta" id="promptMeta"></div></div>
-                <div class="resource-editor-actions library-editor-actions">
+                <div class="resource-editor-actions">
                   <button class="icon-btn" id="copyPromptButton" type="button" title="Скопировать промпт" aria-label="Скопировать промпт"><svg data-rna-icon="copy" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
                   <button class="icon-btn" id="addPromptToChatButton" type="button" title="Добавить промпт в контекст" aria-label="Добавить промпт в контекст"><svg data-rna-icon="plus" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
-                  <button class="button primary icon-text-button library-save-button" id="savePromptButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
+                  <button class="button primary icon-text-button" id="savePromptButton" type="button" hidden><svg data-rna-icon="check" viewBox="0 0 24 24" aria-hidden="true"></svg><span>Сохранить</span></button>
                   <div data-rna-action-menu="prompt"></div>
                 </div>
               </div>
@@ -412,7 +412,7 @@
                   <button class="mode-button prompt-mode-button" type="button" data-prompt-mode="preview">Просмотр</button>
                 </div>
               </div>
-              <div class="library-editor-stage prompt-editor-stage">
+              <div class="library-editor-stage">
                 <div class="editor-preview prompt-preview markdown hidden" id="promptPreview"></div>
                 <textarea class="editor-edit-input prompt-edit-input" id="promptEditInput" rows="16" spellcheck="false"></textarea>
               </div>
@@ -467,7 +467,7 @@
               <div class="vba-view-heading"><h2>История модуля</h2><p>Состояние и резервные копии выбранного модуля.</p></div>
               <div class="vba-history-current"><strong>Текущее состояние</strong><span id="vbaHistoryCurrentText">Код ещё не загружен.</span></div>
               <div class="vba-backup-row">
-                <label class="inline-field vba-backup-field">Резервная копия<select id="vbaBackupSelect"></select></label>
+                <label class="inline-field">Резервная копия<select id="vbaBackupSelect"></select></label>
                 <button class="button secondary" id="restoreVbaButton" type="button">Восстановить</button>
               </div>
               <p class="vba-history-warning">Восстановление меняет связанный документ. Перед изменением потребуется подтверждение.</p>
@@ -635,13 +635,12 @@
               <div class="product-settings-section"><h3>Провайдер</h3></div>
               <div class="form-grid two-columns">
                 <label><span>Адрес API</span><input id="baseUrlInput" autocomplete="off" placeholder="https://host"></label>
-                <label><span>Адрес каталога моделей</span><input id="modelsConfigUrlInput" autocomplete="off" placeholder="/v1/models"><small>Путь или полный URL. Каталог загружается без API-ключа, cookies и пользовательских заголовков.</small></label>
                 <label><span>API-ключ</span><input id="apiKeyInput" type="password" autocomplete="off" placeholder="Оставьте пустым, чтобы не менять"><small id="apiKeyStatus"></small></label>
-                <details class="product-settings-advanced wide"><summary>Дополнительные параметры</summary><div>
+                <details class="product-settings-advanced wide"><summary>Каталог моделей и HTTP-заголовки</summary><div>
+                  <label><span>Адрес каталога моделей</span><input id="modelsConfigUrlInput" autocomplete="off" placeholder="/v1/models"><small>Путь или полный URL. Каталог загружается без API-ключа, cookies и пользовательских заголовков.</small></label>
                   <label><span>HTTP-заголовки</span><textarea id="headersInput" rows="4" placeholder="Header-Name: value"></textarea></label>
                 </div></details>
               </div>
-              <details class="product-settings-advanced"><summary>Разработчик</summary><div></div></details>
             </section>
 
             <section class="settings-page model-settings-page" data-settings-page="model">
@@ -657,16 +656,7 @@
                   <label><span>Модель</span><input id="modelInput" list="modelOptions" autocomplete="off" placeholder="Выберите или введите ID модели"></label>
                 </div>
                 <datalist id="modelOptions"></datalist>
-                <button class="secondary" id="loadModelsButton" type="button"><svg data-rna-icon="refresh" viewBox="0 0 24 24" aria-hidden="true"></svg>Обновить каталог</button>
-                <div class="status" id="modelStatus"></div>
                 <div class="product-model-badges" id="modelCapabilityBadges" aria-label="Возможности выбранной модели"></div>
-              </section>
-              <section class="model-settings-section product-model-catalog" aria-labelledby="modelCapabilityTitle">
-                <div class="model-capability-heading">
-                  <h3 id="modelCapabilityTitle">Каталог моделей</h3>
-                </div>
-                <input id="modelCapabilitySearch" type="search" autocomplete="off" aria-label="Найти модель в каталоге" placeholder="Найти модель…">
-                <div class="model-capability-list" id="modelCapabilityList"></div>
               </section>
               <section class="model-settings-section product-model-response" aria-labelledby="modelRequestTitle">
                 <h3 id="modelRequestTitle">Ответ</h3>
@@ -682,6 +672,15 @@
                 <label class="wide"><span>Передача параметров рассуждения</span><select id="reasoningRequestModeInput"><option value="auto">Авто — стандарт OpenAI reasoning_effort</option><option value="reasoning_effort">reasoning_effort: medium / none</option><option value="enable_thinking">enable_thinking: true / false</option><option value="chat_template_kwargs" selected>chat_template_kwargs.enable_thinking</option><option value="reasoning_enabled">reasoning.enabled: true / false</option><option value="custom_json">Кастомный JSON в теле запроса</option></select><small>Зависит от API провайдера.</small></label>
                 <label class="wide hidden" id="reasoningCustomJsonField"><span>Дополнительный JSON</span><textarea class="reasoning-json-input" id="reasoningCustomJsonInput" rows="5" spellcheck="false" placeholder='{"reasoning":{"effort":"high"}}'></textarea><small>Системные поля model, messages, tools и response_format переопределять нельзя.</small></label>
               </div></details>
+              <section class="model-settings-section product-model-catalog" aria-labelledby="modelCapabilityTitle">
+                <div class="model-capability-heading model-capability-heading-with-action">
+                  <h3 id="modelCapabilityTitle">Каталог моделей</h3>
+                  <button class="button secondary" id="loadModelsButton" type="button"><svg data-rna-icon="refresh" viewBox="0 0 24 24" aria-hidden="true"></svg>Обновить каталог</button>
+                </div>
+                <div class="status" id="modelStatus"></div>
+                <input id="modelCapabilitySearch" type="search" autocomplete="off" aria-label="Найти модель в каталоге" placeholder="Найти модель…">
+                <div class="model-capability-list" id="modelCapabilityList"></div>
+              </section>
             </section>
 
             <section class="settings-page" data-settings-page="context">
@@ -715,6 +714,25 @@
                 </div>
                 <button class="secondary" id="resetAgentSettingsButton" type="button" title="Вернуть параметры агента к встроенным значениям">Сбросить параметры</button>
               </div>
+              <section class="agent-parameter-section" aria-labelledby="agentExecutionTitle">
+                <div class="settings-subheading">
+                  <h3 id="agentExecutionTitle">Выполнение</h3>
+                </div>
+                <div class="agent-setting-toggles">
+                  <label class="checkline"><input id="autoConfirmToolActionsInput" type="checkbox" aria-describedby="autoConfirmToolActionsNote"><span>Автоподтверждение действий</span></label>
+                  <div class="setting-note" id="autoConfirmToolActionsNote">Изменения и запуск кода без отдельных подтверждений. Действует для новых запусков; режим Plan и запрет изменений имеют приоритет.</div>
+                  <label class="checkline"><input id="enableAgentJavaScriptInput" type="checkbox"><span>JavaScript-инструменты (экспериментально)</span></label>
+                  <label class="checkline"><input id="autoCompressContextInput" type="checkbox"><span>Сжимать контекст автоматически</span></label>
+                </div>
+                <div class="form-grid two-columns agent-settings-grid">
+                  <label><span>Лимит итераций запуска</span><input id="maxAgentIterationsInput" type="number" min="1"></label>
+                  <label><span>Попыток ответа (включая первую)</span><input id="maxAgentFormatRetriesInput" type="number" min="1" max="20" title="Для каждого ответа агента или сжатия контекста: 1–20 попыток исправить формат, включая первую. Сетевые повторы (до двух) и schema fallback (один) ответа агента считаются отдельно."></label>
+                  <label><span>Рефлексий подряд</span><input id="maxConsecutiveReflectionsInput" type="number" min="0" max="20" step="1" title="Принятых reflection подряд без нового результата инструмента или ввода пользователя. 0 — отключить, по умолчанию 2. Ошибки формата и сетевые повторы не считаются. После лимита модель получает просьбу перейти к действию или завершению."></label>
+                  <label><span>Максимум агентов в совместной работе (0 — отключить)</span><input id="maxCollaborationAgentsInput" type="number" min="0" max="64" step="1" title="Всего участников, включая исходный чат, созданные и привлечённые чаты. По умолчанию — 8. 1 — только исходный чат; 0 отключает межагентное общение."></label>
+                  <label><span>Одновременно выполняемых шагов (0 — без ограничения)</span><input id="maxConcurrentAgentStepsInput" type="number" min="0" max="64" step="1" title="Общий предел для чатов текущего runtime. Шаг включает запрос модели и его инструменты. Ожидание ответа, пауза и подтверждение не занимают слот. По умолчанию — 4; общий бюджет работы не ограничен."></label>
+                  <label><span>Лимит вызовов инструментов</span><input id="maxAgentToolStepsInput" type="number" min="1"></label>
+                </div>
+              </section>
               <section class="agent-parameter-section" aria-labelledby="agentInstructionsTitle">
                 <div class="settings-subheading">
                   <h3 id="agentInstructionsTitle">Инструкции</h3>
@@ -753,25 +771,6 @@
                   </div>
                 </details>
               </section>
-              <section class="agent-parameter-section" aria-labelledby="agentExecutionTitle">
-                <div class="settings-subheading">
-                  <h3 id="agentExecutionTitle">Выполнение</h3>
-                </div>
-                <div class="agent-setting-toggles">
-                  <label class="checkline"><input id="autoConfirmToolActionsInput" type="checkbox" aria-describedby="autoConfirmToolActionsNote"><span>Автоподтверждение действий</span></label>
-                  <div class="setting-note" id="autoConfirmToolActionsNote">Изменения и запуск кода без отдельных подтверждений. Действует для новых запусков; режим Plan и запрет изменений имеют приоритет.</div>
-                  <label class="checkline"><input id="enableAgentJavaScriptInput" type="checkbox"><span>JavaScript-инструменты (экспериментально)</span></label>
-                  <label class="checkline"><input id="autoCompressContextInput" type="checkbox"><span>Сжимать контекст автоматически</span></label>
-                </div>
-                <div class="form-grid two-columns agent-settings-grid">
-                  <label><span>Лимит итераций запуска</span><input id="maxAgentIterationsInput" type="number" min="1"></label>
-                  <label><span>Попыток ответа (включая первую)</span><input id="maxAgentFormatRetriesInput" type="number" min="1" max="20" title="Для каждого ответа агента или сжатия контекста: 1–20 попыток исправить формат, включая первую. Сетевые повторы (до двух) и schema fallback (один) ответа агента считаются отдельно."></label>
-                  <label><span>Рефлексий подряд</span><input id="maxConsecutiveReflectionsInput" type="number" min="0" max="20" step="1" title="Принятых reflection подряд без нового результата инструмента или ввода пользователя. 0 — отключить, по умолчанию 2. Ошибки формата и сетевые повторы не считаются. После лимита модель получает просьбу перейти к действию или завершению."></label>
-                  <label><span>Максимум агентов в совместной работе (0 — отключить)</span><input id="maxCollaborationAgentsInput" type="number" min="0" max="64" step="1" title="Всего участников, включая исходный чат, созданные и привлечённые чаты. По умолчанию — 8. 1 — только исходный чат; 0 отключает межагентное общение."></label>
-                  <label><span>Одновременно выполняемых шагов (0 — без ограничения)</span><input id="maxConcurrentAgentStepsInput" type="number" min="0" max="64" step="1" title="Общий предел для чатов текущего runtime. Шаг включает запрос модели и его инструменты. Ожидание ответа, пауза и подтверждение не занимают слот. По умолчанию — 4; общий бюджет работы не ограничен."></label>
-                  <label><span>Лимит вызовов инструментов</span><input id="maxAgentToolStepsInput" type="number" min="1"></label>
-                </div>
-              </section>
               <p class="setting-note">Проверки endpoint и форматов доступны в общей лаборатории. Сохранённые запросы сохраняют собственные параметры.</p>
               <button type="button" class="secondary" id="openModelLabFromSettings">Открыть лабораторию</button>
             </section>
@@ -779,22 +778,6 @@
             <section class="settings-page" data-settings-page="interface">
               <div class="settings-heading">
                 <h2>Интерфейс</h2>
-              </div>
-              <div class="form-grid two-columns">
-                <label><span>Размер шрифта, %</span><input id="uiFontScaleInput" type="number" min="85" max="130" step="5"></label>
-                <label><span>Ширина отдельного окна, px</span><input id="desktopWindowWidthInput" type="number" min="900" max="3840" step="1"></label>
-              </div>
-              <div class="setting-note">Ширина относится к отдельному окну, не к панели Office.</div>
-              <label class="checkline settings-full-toggle"><input id="smartChatTitlesInput" type="checkbox"><span>Умные названия чатов</span></label>
-              <label class="checkline settings-full-toggle"><input id="chatFollowUpSuggestionsInput" type="checkbox"><span>Подсказки следующего сообщения</span></label>
-              <div class="form-grid two-columns">
-                <label><span>Сообщения во время работы агента</span>
-                  <select id="runningMessageDelivery">
-                    <option value="Steer">Отправлять сразу</option>
-                    <option value="Queue">Добавлять в очередь</option>
-                  </select>
-                  <small>Меню возле отправки позволяет разово выбрать другой способ.</small>
-                </label>
               </div>
               <div class="settings-subheading">
                 <h3>Тема</h3>
@@ -827,6 +810,24 @@
                 <h3>Акцентный цвет</h3>
               </div>
               <div class="accent-choice-grid" id="uiAccentChoices" role="radiogroup" aria-label="Акцентный цвет"></div>
+              <div class="form-grid two-columns">
+                <label><span>Размер шрифта, %</span><input id="uiFontScaleInput" type="number" min="85" max="130" step="5"></label>
+                <label><span>Ширина отдельного окна, px</span><input id="desktopWindowWidthInput" type="number" min="900" max="3840" step="1"><small>Только для отдельного окна ассистента.</small></label>
+              </div>
+              <div class="settings-subheading">
+                <h3>Чат</h3>
+              </div>
+              <label class="checkline settings-full-toggle"><input id="smartChatTitlesInput" type="checkbox"><span>Умные названия чатов</span></label>
+              <label class="checkline settings-full-toggle"><input id="chatFollowUpSuggestionsInput" type="checkbox"><span>Подсказки следующего сообщения</span></label>
+              <div class="form-grid two-columns">
+                <label><span>Сообщения во время работы агента</span>
+                  <select id="runningMessageDelivery">
+                    <option value="Steer">Отправлять сразу</option>
+                    <option value="Queue">Добавлять в очередь</option>
+                  </select>
+                  <small>Меню возле отправки позволяет разово выбрать другой способ.</small>
+                </label>
+              </div>
             </section>
 
             <section class="settings-page" data-settings-page="protection">

@@ -17,6 +17,11 @@ const { chromium } = require("playwright");
     assert.equal(await page.locator("#settingsNavTree .navigation-tree-icon svg").count(), 6, "demo navigation uses icons for every section");
     assert.equal(await page.locator("#settingsNavTree .navigation-tree-item:visible").count(), 6);
     assert.equal(await page.locator("#appVersion").count(), 0, "version no longer takes space in the service page");
+    assert.equal(await page.locator("#apiKeyInput").isVisible(), true);
+    assert.equal(await page.locator("#modelsConfigUrlInput").isVisible(), false);
+    await page.getByText("Каталог моделей и HTTP-заголовки", { exact: true }).click();
+    assert.equal(await page.locator("#modelsConfigUrlInput").isVisible(), true);
+    assert.equal(await page.locator("#headersInput").isVisible(), true);
     await page.evaluate(() => { state.appVersion = "16.1.0-dev+g2a2f69c38d90"; });
 
     await page.locator("#settingsNavSearchToggle").click();
@@ -28,6 +33,8 @@ const { chromium } = require("playwright");
     assert.ok(await page.locator('.settings-page[data-settings-page="model"]').isVisible());
     assert.equal(await page.locator("#modelSelect").count(), 0, "model selection has one visible field");
     assert.equal(await page.locator(".product-model-disclosure").count(), 1, "generation details remain collapsible");
+    assert.ok(await page.evaluate(() => document.getElementById("modelRequestTitle").getBoundingClientRect().top <
+      document.getElementById("modelCapabilityTitle").getBoundingClientRect().top), "response settings appear before the full catalog");
     await page.evaluate(() => {
       state.modelCatalog = { models: [{ value: "model-a", title: "Модель A", maxTokens: 512, supportsImages: true,
         maxContextTokens: 1000000, maxOutputTokens: 32000, supportsReasoning: true, supportsAudio: false },

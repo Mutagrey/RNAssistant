@@ -4,8 +4,7 @@
 .diagnostics-scope { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .diagnostics-scope-bar > button:not(.diagnostics-scope) { flex: none; }
 #tab-diagnostics > .diagnostics-tab-panel.active { flex: 1; min-height: 0; }
-#tab-diagnostics .rna-editor-tabs { flex-wrap: wrap; flex: none; }
-#tab-diagnostics > .rna-editor-tabs { width: 100%; margin: 0; padding: 0; }
+#tab-diagnostics > .rna-editor-tabs { padding-inline: 0; }
 #tab-diagnostics .rna-editor-tabs button { white-space: normal; }
 .diagnostic-summary { display: grid; gap: var(--space-3); max-width: 1000px; }
 .diagnostic-summary h3, .diagnostic-summary p { margin: 0; overflow-wrap: anywhere; }

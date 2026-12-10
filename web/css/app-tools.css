@@ -357,6 +357,10 @@
   overflow: hidden;
 }
 
+.tool-editor.library-editor-pane {
+  container: tool-editor / inline-size;
+}
+
 .skill-editor-pane {
   grid-template-rows: auto auto auto auto minmax(0, 1fr);
 }
@@ -386,36 +390,6 @@
   flex: 0 0 auto;
 }
 
-.library-editor-head {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  align-items: center;
-  min-height: 34px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--section-line);
-  background: var(--bg);
-}
-
-.library-editor-head .resource-editor-titlebox {
-  flex: 1 1 auto;
-}
-
-.library-editor-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 5px;
-}
-
-.library-editor-actions > * {
-  flex: 0 0 auto;
-}
-
-.library-save-button {
-  min-height: 30px;
-  padding: 0 10px;
-}
-
 .tool-installation-panel > summary { width: fit-content; padding: 6px 8px; color: var(--muted); cursor: pointer; font-size: 12px; }
 .tool-installation-panel > summary:hover { color: var(--text); }
 .tool-installation-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
@@ -437,11 +411,7 @@
   white-space: nowrap;
 }
 
-.library-editor-scroll {
-  min-height: 0;
-  overflow: auto;
-  padding-right: 2px;
-}
+.library-editor-scroll { min-height: 0; overflow: auto; }
 
 .library-editor-stage {
   display: grid;
@@ -468,10 +438,11 @@
   min-height: 0;
 }
 
-@media (max-width: 760px) {
-  .schema-property-row { grid-template-columns: minmax(80px,1fr) 88px 24px 30px; }
-  .schema-property-row input:nth-of-type(3), .schema-property-row input:nth-of-type(4) { grid-column: 1 / -1; }
-  .tool-editor-page.form-grid, .tool-editor-page .form-grid { grid-template-columns: 1fr; }
+@container tool-editor (max-width: 540px) {
+  .schema-property-row { grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) 30px; }
+  .schema-property-row input:nth-of-type(3) { grid-column: 1 / -1; }
+  .schema-property-row input:nth-of-type(4) { grid-column: 1 / -2; }
+  .tool-editor-page.form-grid, .tool-editor-page .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Dynamic fields share one control surface in both themes. */

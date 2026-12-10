@@ -55,13 +55,34 @@
 .shell #libraryEditorView .instruction-editor,
 .shell #libraryEditorView #toolEditorPanel,
 .shell #vbaEditorView { min-width: 0; padding: 0; border: 0; border-radius: 0; background: var(--surface); }
+.shell :is(#libraryEditorView, #vbaEditorView) { container: resource-editor / inline-size; }
 .shell #libraryEditorView { height: 100%; min-width: 0; min-height: 0; display: grid; }
 .shell #libraryEditorView > .tool-editor, .shell #vbaEditorView { height: 100%; }
 .shell #libraryEditorView .instruction-editor-content { padding: 0; }
-.shell #libraryEditorView .library-editor-head,
-.shell #vbaEditorView-head { min-height: var(--page-header-height); margin: 0; padding: 5px var(--page-inset); border-bottom: 1px solid var(--line); background: var(--surface); }
-.shell #libraryEditorView .library-editor-head .resource-editor-titlebox,
-.shell #vbaEditorView-head .resource-editor-titlebox { display: flex; flex-direction: column-reverse; justify-content: center; }
+:is(.library-editor-head, .vba-editor-head) {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--page-header-height);
+  padding: var(--space-1) var(--page-inset);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+:is(.library-editor-head, .vba-editor-head) .resource-editor-titlebox {
+  display: flex;
+  flex: 1 1 96px;
+  flex-direction: column-reverse;
+}
+:is(.library-editor-head, .vba-editor-head) .resource-editor-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
 .shell #libraryEditorView .resource-editor-title,
 .shell #vbaEditorView .resource-editor-title { color: var(--ink); font-size: 15px; font-weight: 600; }
 .shell #libraryEditorView .resource-editor-meta,
@@ -72,9 +93,8 @@
 .shell #libraryEditorView .library-editor-mode-row .mode-button.active { border-bottom-color: var(--accent); color: var(--ink); }
 .shell #libraryEditorView .library-editor-pane { grid-template-rows: minmax(var(--page-header-height), auto) auto minmax(0, 1fr); gap: 0; }
 .shell #libraryEditorView .prompt-editor-pane { grid-template-rows: minmax(var(--page-header-height), auto) auto minmax(0, 1fr) auto; gap: 0; }
-.shell #libraryEditorView .prompt-editor-stage { padding: 0; }
-.shell #libraryEditorView #toolForm { padding-top: 16px; }
-.shell #libraryEditorView #toolForm { padding-bottom: 24px; }
+.shell #libraryEditorView :is(#toolForm, .skill-files-view),
+.shell #vbaEditorView :is(.vba-diff-view, .vba-run-view, .vba-info-view) { padding: var(--space-4) var(--page-inset) var(--space-5); }
 .shell #libraryEditorView #toolForm .tool-editor-page { align-content: start; gap: 16px; max-width: 880px; }
 .shell #libraryEditorView #toolForm .tool-editor-page[data-tool-page-view="implementation"] { max-width: none; }
 .shell #libraryEditorView #toolForm .tool-editor-page[data-tool-page-view="test"] { max-width: 760px; }
@@ -91,36 +111,34 @@
 .shell #libraryEditorView #toolForm #toolReadmeEditor label { display: grid; gap: 8px; }
 .shell #libraryEditorView #toolForm #toolReadmeEditor textarea,
 .shell #libraryEditorView #toolForm #toolReadmeEditor .CodeMirror { width: 100% !important; min-height: 400px !important; }
-.shell #libraryEditorView .skill-instruction-view #skillForm { gap: 12px 16px; max-width: 880px; padding-bottom: 18px; }
+.shell #libraryEditorView #skillForm,
+.shell #libraryEditorView .library-editor-stage > .editor-preview { max-width: calc(880px + 2 * var(--page-inset)); padding: var(--space-4) var(--page-inset); }
+.shell #libraryEditorView #skillForm { gap: var(--space-3) var(--space-4); overflow: auto; }
 .shell #libraryEditorView .skill-instruction-view #skillDescriptionInput { min-height: 90px; }
-.shell #libraryEditorView .prompt-editor-stage .editor-preview { max-width: 880px; margin: 0 auto; padding: 20px 0; }
-.shell #vbaEditorView .vba-diff-view,
-.shell #vbaEditorView .vba-run-view,
-.shell #vbaEditorView .vba-info-view { padding: 18px 0 24px; }
+.shell #libraryEditorView .library-editor-stage > .editor-preview { margin: 0 auto; }
 .shell #vbaEditorView .vba-diff-view { display: block; }
 .shell #vbaEditorView .vba-diff { max-height: calc(100% - 88px); margin-top: 16px; }
-.shell #vbaEditorView .vba-section-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.shell #vbaEditorView .vba-section-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.shell #vbaEditorView .vba-tab-actions { margin-inline-start: auto; }
 .shell #vbaEditorView .vba-view-heading h2 { margin: 0 0 4px; color: var(--ink); font-size: 16px; font-weight: 600; }
 .shell #vbaEditorView .vba-view-heading p { margin: 0; color: var(--ink-muted); font-size: 12px; }
 .shell #vbaEditorView .vba-run-view,
 .shell #vbaEditorView .vba-info-view { gap: 18px; }
-.shell #vbaEditorView .vba-runbar,
-.shell #vbaEditorView .vba-backup-row { gap: 10px; align-items: end; }
 .shell #vbaEditorView .vba-history-current { max-width: 760px; padding: 14px 16px; border-radius: var(--radius-sm); }
 .shell #vbaEditorView .vba-history-warning { max-width: 760px; margin: 0; }
 .shell #libraryEditorView #toolDescriptionInput { min-height: 130px; }
 .shell #libraryEditorView .tool-form-flags .checkline { color: var(--ink); font-weight: 400; }
-.shell #libraryEditorView .skill-instruction-view { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 0; min-height: 0; padding-top: 0; }
-.shell #libraryEditorView .skill-instruction-view:has(#skillResourceHeading[hidden]) { grid-template-rows: auto minmax(0, 1fr) 25px; }
-.shell #libraryEditorView .skill-instruction-view > .library-editor-mode-row { justify-content: flex-end; min-height: 31px; margin: 0; padding: 0; border: 0; }
+.shell #libraryEditorView .skill-instruction-view { display: flex; flex-direction: column; min-height: 0; }
+.shell #libraryEditorView .skill-instruction-view > :is(.library-editor-mode-row, .product-editor-status) { flex: none; }
+.shell #libraryEditorView .skill-instruction-view > .library-editor-mode-row { justify-content: flex-end; padding-block: var(--space-1); }
 .shell #libraryEditorView .skill-instruction-view .library-editor-section-label { margin-right: auto; }
 .shell #libraryEditorView #skillResourceHeading[hidden],
 .shell #libraryEditorView #skillReturnToEditorButton[hidden] { display: none !important; }
-.shell #libraryEditorView .skill-editor-stage { min-height: 0; }
-.shell #libraryEditorView .skill-files-view { min-height: 0; overflow: auto; padding: 18px 0; }
-.shell #libraryEditorView .skill-files-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.shell #libraryEditorView .skill-files-heading h2 { margin: 0; font-size: 17px; }
-.shell #libraryEditorView .skill-files-heading button { min-height: 30px; padding: 4px 10px; }
+.shell #libraryEditorView .skill-editor-stage { flex: 1 0 min(120px, 40%); }
+.shell #libraryEditorView .skill-files-view { min-height: 0; overflow: auto; }
+.shell #libraryEditorView .skill-files-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+.shell #libraryEditorView .skill-files-heading h2 { margin: 0; font-size: var(--text-lg); }
+.shell #libraryEditorView .skill-files-heading button { min-height: 30px; margin-inline-start: auto; padding: var(--space-1) 10px; }
 .shell #libraryEditorView .skill-file-row { display: flex; align-items: center; gap: 10px; min-height: 58px; border-bottom: 1px solid var(--line); }
 .shell #libraryEditorView .skill-file-info { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
 .shell #libraryEditorView .skill-file-info svg { width: 16px; height: 16px; fill: none; stroke: var(--ink-muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -145,6 +163,9 @@
 .shell #tab-vba .tool-list-status { margin: 6px 10px 0; }
 .shell #vbaEditorView.is-empty { background: var(--surface); }
 .shell #vbaEditorView #vbaEmptyState { border: 0; border-radius: 0; background: transparent; }
+@container resource-editor (max-width: 420px) {
+  .shell #libraryEditorView .skill-instruction-view #skillDescriptionInput { min-height: 64px; }
+}
 
 .shell #tab-workspace .data-templates { --dt-surface: var(--surface); --dt-surface-muted: var(--surface-subtle); --dt-border: var(--line); --dt-control-radius: 8px; }
 .shell #tab-workspace .dt-primary { background: var(--accent); color: var(--accent-ink); }
@@ -157,8 +178,6 @@
   .shell .chatbar { padding-left: var(--page-inset); }
   .shell .chat-main .composer { width: calc(100% - 16px); margin-bottom: 8px; }
   .shell .chat-main .messages { padding-inline: 12px; }
-  .shell #libraryEditorView .library-editor-head,
-  .shell #vbaEditorView-head { padding-left: 48px; }
 }
 @media (min-width: 621px) and (max-width: 760px) {
   .shell .model-settings-page .model-request-fields.form-grid.two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -201,10 +220,8 @@ body.resizing-pane .shell #tab-chat .chat-workspace { transition: none !importan
 .shell #settingsView .product-model-primary { padding-top: 10px; border-top: 0; }
 .shell #settingsView .product-model-primary h3,
 .shell #settingsView .product-model-response h3 { margin: 0 0 12px; color: var(--ink); font-size: 16px; }
-.shell #settingsView .product-model-primary > p { margin: 0 0 16px; color: var(--ink-muted); font-size: 12px; }
-.shell #settingsView .product-model-primary #loadModelsButton { margin-top: 12px; }
-.shell #settingsView .product-model-primary #loadModelsButton svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.shell #settingsView .product-model-catalog { padding-top: 18px; border-top-color: var(--line); }
+.shell #settingsView .product-model-catalog { padding-top: var(--space-1); border-top: 0; }
+.shell #settingsView .product-model-catalog .model-capability-heading-with-action { align-items: center; }
 .shell #settingsView .product-model-response { padding-top: 18px; border-top-color: var(--line); }
 .shell #settingsView .product-setting-toggle { justify-content: space-between; min-height: 42px; margin-top: 2px; }
 .shell #settingsView .product-setting-toggle > span { font-size: 13px; }

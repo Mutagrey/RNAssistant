@@ -377,8 +377,7 @@ html[data-theme="dark"] .attachment-model-priority-badges span {
 html[data-theme="dark"] .tool-list-item,
 html[data-theme="dark"] .resource-tree-group-title,
 html[data-theme="dark"] .resource-tree-group-children,
-html[data-theme="dark"] .resource-tree-subgroup > .resource-tree-group-title,
-html[data-theme="dark"] .vba-editor-head {
+html[data-theme="dark"] .resource-tree-subgroup > .resource-tree-group-title {
   border-color: var(--line);
 }
 

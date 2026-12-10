@@ -39,12 +39,6 @@ li.CodeMirror-hint-active {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-.vba-editor-head {
-  align-items: center;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-
 .vba-editor.is-empty .resource-editor-actions,
 .vba-editor.is-empty .vba-mode-toggle,
 .vba-editor.is-empty .vba-view {
@@ -225,21 +219,20 @@ li.CodeMirror-hint-active {
 .vba-backup-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
+  gap: var(--space-2);
+  align-items: end;
 }
 
-.vba-runbar .inline-field {
-  min-width: min(260px, 100%);
-}
-
-.vba-backup-field {
-  min-width: min(260px, 100%);
+:is(.vba-runbar, .vba-backup-row) .inline-field {
+  display: grid;
+  flex: 0 1 260px;
+  min-width: 0;
+  width: auto;
   margin: 0;
 }
 
-.vba-backup-field select {
-  width: 170px;
+:is(.vba-runbar, .vba-backup-row) .inline-field :is(input, select) {
+  width: 100%;
   min-width: 0;
 }
 

@@ -877,6 +877,8 @@ Library/VBA размещены в том же Dockview как по одному 
 domain/dirty/write owners сохранены; несколько независимых Library/VBA объектов этим
 не объявляются реализованными. VBA использует общий NavigationPane. `onlyWhenVisible`
 сохраняет editor DOM при переносе, не создавая scaled overlay при CSS zoom.
+Отступы заголовка и рабочих областей принадлежат CSS редактора. EditorTabs
+занимает ширину своего контейнера. Shell задаёт положение Dockview-группы.
 
 ## Межагентные сообщения — In Review, 2026-11-03
 

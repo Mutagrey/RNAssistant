@@ -95,16 +95,6 @@
   #toolEditorPanel {
     overflow: hidden;
   }
-
-  .library-editor-head {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .library-editor-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
 }
 
 @media (max-width: 480px) {
@@ -240,21 +230,6 @@
   .resource-editor-actions {
     align-items: stretch;
     justify-content: flex-start;
-  }
-
-  .library-editor-head {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .library-editor-head .resource-editor-titlebox {
-    width: 100%;
-  }
-
-  .library-editor-actions {
-    width: 100%;
-    align-items: center;
-    justify-content: flex-end;
   }
 
   .skill-reference-row {
