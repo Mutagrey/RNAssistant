@@ -239,6 +239,7 @@ namespace RNAssistant.Core.Services
                 }
 
             // Correctness before collapse, deduplication, relevance, hydration or budget.
+            var priorReads = new List<(ContextAtom Atom, ChatMessage Source)>();
             foreach (var atom in atoms)
             {
                 token.ThrowIfCancellationRequested();
@@ -254,7 +255,7 @@ namespace RNAssistant.Core.Services
                 {
                     RecordExclusion(exclusions, atom, ContextExclusionKind.UnavailableEvidence);
                     Mark(atom, "This historical read has no canonical observation metadata; read the resource again.",
-                        "resource_evidence_unavailable");
+                        EvidenceState.Unavailable);
                     receipt.ExcludedUnavailable++;
                     continue;
                 }
@@ -270,10 +271,10 @@ namespace RNAssistant.Core.Services
                 {
                     if (atom.Kind == "selected-skill")
                         throw new InvalidOperationException("Selected skill publication is not current in the frozen request.");
-                    var exclusion = invalid.Any(item => item.State == EvidenceState.Unavailable)
-                        ? ContextExclusionKind.UnavailableEvidence :
-                        invalid.Any(item => item.State == EvidenceState.Unknown)
-                            ? ContextExclusionKind.UnknownEvidence : ContextExclusionKind.SupersededEvidence;
+                    var state = invalid.Any(item => item.State == EvidenceState.Unavailable) ? EvidenceState.Unavailable :
+                        invalid.Any(item => item.State == EvidenceState.Unknown) ? EvidenceState.Unknown : EvidenceState.Superseded;
+                    var exclusion = EvidenceExclusion(state);
+                    var reason = string.Join("; ", invalid.Select(item => item.State + ": " + item.Reason));
                     if (atom.ArchivedBody)
                     {
                         RecordExclusion(exclusions, atom, exclusion);
@@ -286,9 +287,7 @@ namespace RNAssistant.Core.Services
                         // Keep the diagnostic payload until after hydration and
                         // sanitization. Folding it here would lose CAS-backed errors.
                         atom.HistoricalFailure = new ResourceObservationNotice {
-                            State = invalid.Any(item => item.State == EvidenceState.Unavailable) ? EvidenceState.Unavailable :
-                                invalid.Any(item => item.State == EvidenceState.Unknown) ? EvidenceState.Unknown : EvidenceState.Superseded,
-                            Reason = string.Join("; ", invalid.Select(item => item.State + ": " + item.Reason)),
+                            State = state, Reason = reason,
                             NextAction = "This diagnostic describes an earlier source snapshot. Re-evaluate its conclusions against current sources; do not reapply completed changes." };
                         continue;
                     }
@@ -301,11 +300,15 @@ namespace RNAssistant.Core.Services
                         atom.ClearMessages();
                         continue;
                     }
-                    Mark(atom, string.Join("; ", invalid.Select(item =>
-                        item.State + ": " + item.Reason)),
-                        invalid.All(item => item.State == EvidenceState.Superseded)
-                            ? "resource_evidence_stale"
-                            : "resource_evidence_unavailable");
+                    // Losing currentness revokes authority immediately. An exact read
+                    // in the active conversation can still supply input if space remains.
+                    var source = atom.Messages.Last();
+                    var evidence = invalid[0].Evidence;
+                    if (states.Length == 1 && state != EvidenceState.Unavailable && atom.KeepPair &&
+                        source.ToolName == "core.read" && evidence.View != "media" &&
+                        authority.Resources.Get(evidence.ScopeId)?.GetHead(evidence.Resource.Identity) != null)
+                        priorReads.Add((atom, Clone(source)));
+                    Mark(atom, reason, state);
                     continue;
                 }
                 foreach (var message in atom.Messages)
@@ -649,6 +652,8 @@ namespace RNAssistant.Core.Services
             ReconcileRetainedBodies(atoms);
 
             var messages = atoms.SelectMany(item => item.PromptMessages).ToList();
+            if (priorReads.Count > 0)
+                IncludeHistoricalReads(priorReads, messages, receipt, settings, budget, bodyBytes, token);
             receipt.Messages = DescribeMessages(atoms, required, (facts ?? new ChatMessage[0])
                 .Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() : workingSet.Operations.Concat(workingSet.Bodies)
                     .SelectMany(item => new[] { item.Call, item.Source })), exclusions, receipt);
@@ -819,6 +824,67 @@ namespace RNAssistant.Core.Services
             foreach (var atom in atoms.Where(atom => atom.ArchivedOperation && atom.Messages.Count > 0 &&
                 retainedArchivedMessages.Contains(atom.Messages[0].Id)))
             { atom.ClearMessages(); atom.BodyParts.Clear(); }
+        }
+
+        // Optional history is fitted last. It cannot evict current evidence, supply
+        // a write guard, or cause a live read. Prefer the most recent distinct reads.
+        private void IncludeHistoricalReads(List<(ContextAtom Atom, ChatMessage Source)> reads,
+            List<ChatMessage> messages, ContextReceipt receipt, AppSettings settings, int budget, long remainingBytes,
+            CancellationToken token)
+        {
+            var cost = ModelContextBudget.MeasureMessages(messages, settings);
+            var included = new HashSet<JToken>(JToken.EqualityComparer);
+            for (var index = reads.Count - 1; index >= 0 && included.Count < 32; index--)
+            {
+                token.ThrowIfCancellationRequested();
+                if (cost.Estimate(settings) >= budget) break;
+                var atom = reads[index].Atom;
+                var source = reads[index].Source;
+                var result = atom.Messages.LastOrDefault();
+                if (result?.Id != source.Id || !atom.BodyOmitted ||
+                    !ToolResultHistoryReader.TryRead(result, out var notice, out _) ||
+                    !(notice.Data is JObject data) || !(data["observation"] is JObject observation)) continue;
+                var bytes = MaterializationBytes(source);
+                if (bytes > remainingBytes) continue;
+                remainingBytes -= bytes;
+                if (source.ResultPayload != null)
+                {
+                    try
+                    {
+                        source.Content = ToolResultPersistence.ReadContent(source, _payloads, token);
+                        receipt.HydratedPayloads++;
+                        receipt.HydratedBytes += source.ResultPayload.ByteLength;
+                    }
+                    catch (Exception ex) when (ex is System.IO.IOException || ex is System.IO.InvalidDataException ||
+                        ex is System.Security.Cryptography.CryptographicException)
+                    {
+                        receipt.ExcludedUnavailable++;
+                        continue;
+                    }
+                }
+                var projected = _projection.Project(source);
+                if (!ToolResultHistoryReader.TryRead(projected, out var read, out _) ||
+                    read.Result.Status != ToolResultStatus.Ok) continue;
+                // A structured view can contain a table or tree without raw source text.
+                var snapshot = ModelResultProjection.SelectFields(read.Data, "text", "table", "tree");
+                if (!snapshot.HasValues) continue;
+                snapshot.Merge(ModelResultProjection.SelectFields(read.Data, "representation", "coverage", "complete", "sourceComplete"));
+                var evidence = atom.Evidence[0];
+                var key = JObject.FromObject(new { evidence.ScopeId, evidence.Resource, evidence.View, evidence.Coverage, snapshot });
+                if (included.Contains(key)) continue;
+                observation["previousSnapshot"] = snapshot;
+                observation["nextAction"] = "Historical input only. Use for the original values. Current state and edits require current evidence.";
+                var candidate = Clone(result);
+                candidate.Content = ToolResultWire.WriteParsed(notice.ToolCallId, notice.Name, notice.Result, data);
+                var updated = cost;
+                updated.Replace(ModelContextBudget.MeasureMessages(new[] { result }, settings),
+                    ModelContextBudget.MeasureMessages(new[] { candidate }, settings));
+                if (updated.Estimate(settings) > budget) continue;
+                result.Content = candidate.Content;
+                atom.Kind = "historical-read";
+                included.Add(key);
+                cost = updated;
+            }
         }
 
         private ChatMessage PrepareBrowserMedia(List<ChatMessage> facts, ContextWorkingSet workingSet, string runId, AppSettings settings)
@@ -1331,6 +1397,7 @@ namespace RNAssistant.Core.Services
                     atom.Kind == "resource-change" || atom.Kind == "context-unavailable" ||
                     atom.Kind == "observation-notice" || atom.Kind == "repeated-read");
                 var omittedBody = atom.BodyOmitted && !preservedCall;
+                var historical = atom.Kind == "historical-read" && message == atom.Messages.Last();
                 var evidence = (omittedBody ? source?.ResourceEvidence ?? atom.Evidence : message.ResourceEvidence ?? new List<ResourceEvidence>())
                     .Where(e => e != null).ToArray();
                 List<ContextMessagePresentation> bodyParts;
@@ -1355,12 +1422,14 @@ namespace RNAssistant.Core.Services
                     ToolCallId = message.CompletedOperation?.ToolCallId ?? message.ToolCallId,
                     EvidenceReference = message.AcceptedCallOrigin == null ? message.EvidenceReference : null,
                     EvidenceLinks = EvidenceLinks(evidence, item =>
+                        historical ? (bool?)true :
                         omittedBody || retainedBody != null ? (bool?)false : atom.Kind == "selected-skill" || visibleRead ? (bool?)true :
                         message.SyntheticResourceObservation && atom.HydratedPayloadMessageIds.Contains(message.Id) &&
                         message.ResultPayload != null &&
                         item.Payload != null && item.Payload.Sha256 == message.ResultPayload.Sha256 &&
                         item.Payload.ByteLength == message.ResultPayload.ByteLength ? (bool?)true : null),
-                    Reason = message == atom.Narration ? "Сохранён комментарий ассистента; результат операции и его доказательства представлены отдельно." :
+                    Reason = historical ? "Передан исторический снимок. Для изменения нужны актуальные данные." :
+                        message == atom.Narration ? "Сохранён комментарий ассистента; результат операции и его доказательства представлены отдельно." :
                         summary ? "Сохранена сводка наблюдения/операции; исходное сообщение преобразовано." :
                         presentation == ContextPresentationKind.Full ? "Содержимое сообщения сохранено полностью." :
                         "Нет сведений о полноте исходного содержимого после преобразования." };
@@ -1580,7 +1649,7 @@ namespace RNAssistant.Core.Services
         private void MarkUnavailable(ContextAtom atom, string reason)
         {
             if (atom.ContextRole != ContextNoteRole.Unspecified) MarkContextUnavailable(atom, reason);
-            else Mark(atom, reason, "resource_evidence_unavailable");
+            else Mark(atom, reason, EvidenceState.Unavailable);
         }
 
         private static void MarkContextUnavailable(ContextAtom atom, string reason)
@@ -1592,12 +1661,16 @@ namespace RNAssistant.Core.Services
                 title = atom.ContextTitle, reason, next_action = "Ask the user to add the required typed context again." });
         }
 
-        private void Mark(ContextAtom atom, string reason,
-            string code = "resource_evidence_stale")
+        private static ContextExclusionKind EvidenceExclusion(EvidenceState state)
+        {
+            return state == EvidenceState.Superseded ? ContextExclusionKind.SupersededEvidence :
+                state == EvidenceState.Unknown ? ContextExclusionKind.UnknownEvidence : ContextExclusionKind.UnavailableEvidence;
+        }
+
+        private void Mark(ContextAtom atom, string reason, EvidenceState state)
         {
             atom.Kind = "resource-change";
-            atom.BodyExclusion = code == "resource_evidence_stale" ? ContextExclusionKind.SupersededEvidence :
-                ContextExclusionKind.UnavailableEvidence;
+            atom.BodyExclusion = EvidenceExclusion(state);
             var message = atom.Messages.Last();
             message.Attachments.Clear();
             message.ResultPayload = null; message.ResultBody = null;
@@ -1615,8 +1688,7 @@ namespace RNAssistant.Core.Services
                 var semanticData = wire.Data as JObject;
                 RecordHistoricalOutcome(atom, projected, wire,
                     new ResourceObservationNotice { Target = (string)semanticData?["target"],
-                        State = code == "resource_evidence_stale" ? EvidenceState.Superseded : EvidenceState.Unavailable, Reason = reason,
-                        OmittedReason = code == "resource_evidence_stale" ? "superseded" : "unavailable",
+                        State = state, Reason = reason, OmittedReason = state.ToString().ToLowerInvariant(),
                         NextAction = "Use an included current observation when available; otherwise read the needed known target. Rediscover only when its identity is unavailable." });
             }
             else message.Content = "RESOURCE_CHANGE: " + reason + " Re-read only if needed.";

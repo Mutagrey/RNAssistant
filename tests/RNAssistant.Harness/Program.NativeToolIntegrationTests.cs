@@ -178,13 +178,24 @@ namespace RNAssistant.Harness
         {
             foreach (var autoConfirm in new[] { true, false }) WithNativeToolFixture(fixture => {
                 fixture.Settings.AutoConfirmToolActions = autoConfirm;
+                fixture.Adapter.SetExcelCellForTest("Data", "A1", "original-input");
+                ChatMessage[] finalRequest = null;
                 var result = RunNativeToolScript(fixture, new[] {
+                    NativeCall("core.read", new JObject { ["target"] = "Excel range: Data!A1",
+                        ["representation"] = autoConfirm ? "text" : "table" }),
                     LoadToolSchemaResponse("excel.sheet.add"),
                     NativeCall("excel.sheet.add", new JObject { ["name"] = "NativeReport" }),
                     LoadToolSchemaResponse("excel.range.write"),
                     NativeCall("excel.range.write", new JObject { ["kind"] = "value", ["sheet"] = "NativeReport", ["address"] = "A1", ["value"] = 42 })
                 }, () => ScriptedVerifiedFinish(fixture.Session, "Both writes have exact results.", "Created and written.",
-                    "Create the report sheet and write A1.", "excel.sheet.add", "excel.range.write"));
+                    "Create the report sheet and write A1.", "excel.sheet.add", "excel.range.write"), (remaining, messages) => {
+                        if (remaining == 0) finalRequest = messages.ToArray();
+                    });
+                AssertTrue(finalRequest != null, "the final request was inspected");
+                var read = finalRequest.Single(message => message.EvidenceReference?.Alias == "E1");
+                AssertContains(read.Content, "previousSnapshot", "prior range is labelled");
+                AssertContains(read.Content, "original-input", "the earlier report input survives a workbook edit");
+                AssertEqual(0, read.ResourceEvidence.Count, "the historical body grants no current read");
                 AssertEqual(1, fixture.Adapter.ExcelSheetRequests.Count(item => item.ToolId == "excel.sheet.add"), "one sheet dispatch");
                 AssertEqual(1, fixture.Adapter.ExcelBackendCalls.Count(item => item == FakeOfficeAdapter.ExcelWriteApplyOperation), "one range dispatch");
                 AssertEqual("42", fixture.Adapter.CellValue("NativeReport", "A1"), "typed Excel read-back agrees with live value");

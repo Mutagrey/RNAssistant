@@ -39,7 +39,11 @@ def main():
                            "tool_calls": [{"name": "core.read", "arguments": {"target": name}}
                                           for name in ("seed.txt", "second.txt")],
                            "message": "Read the existing sources."}
-            if len(requests) == 4:
+            if len(requests) in (4, 5):
+                content = {"action": "execute", "reason": "Try to overwrite using the previous read.",
+                           "tool_calls": [{"name": "core.write", "arguments": {
+                               "target": "seed.txt", "content": "UNSAFE_REPLACEMENT"}}]}
+            if len(requests) == 6:
                 content = {"action": "execute", "reason": "Refresh the edited source.",
                            "tool_calls": [{"name": "core.read", "arguments": {"target": "seed.txt"}}]}
             response = json.dumps({"choices": [{"message": {"role": "assistant", "content":
@@ -113,23 +117,47 @@ def main():
                 assert marker in json.dumps(requests[-1]), "Completed batch read lost after restart: " + marker
             assert not (workspace / "index.html").exists(), "the interrupted tool was replayed"
 
-            # Revalidation must preserve unchanged sources and suppress stale bytes.
-            (workspace / "seed.txt").write_text("EXTERNALLY_CHANGED_SOURCE\n")
+            # The original is still knowledge. It must never authorize a replacement.
+            # A small conflict can supply the complete new source and legitimately
+            # authorize the next edit. Force the new revision outside the budget.
+            changed = "EXTERNALLY_CHANGED_SOURCE\n" + "界" * 48000
+            (workspace / "seed.txt").write_text(changed)
 
             invalid = cli("run", "--workspace", str(workspace), "--session", session_id,
                           "--message", "Check budget", "--max-iterations", "0")
             assert invalid.returncode == 2 and len(requests) == 3, invalid
+            denied = cli("run", "--workspace", str(workspace), "--session", session_id,
+                         "--message", "Replace seed.txt using the earlier read.", "--auto-confirm", "on",
+                         "--context-tokens", "32768", "--max-iterations", "1", "--max-tool-steps", "1")
+            assert denied.returncode == 5 and len(requests) == 4, denied
+            assert (workspace / "seed.txt").read_text() == changed
+            # The live guard detects the external edit. The next request sees only
+            # the historical version, even with automatic confirmation enabled.
+            retry = cli("run", "--workspace", str(workspace), "--session", session_id,
+                        "--message", "Try again using only the previous read.", "--auto-confirm", "on",
+                        "--context-tokens", "32768", "--max-iterations", "1", "--max-tool-steps", "1")
+            assert retry.returncode == 5 and len(requests) == 5, retry
+            assert "target_conflict" in json.dumps(requests[-1]) and "previousSnapshot" in json.dumps(requests[-1])
+            assert "界" * 48000 not in json.dumps(requests[-1], ensure_ascii=False)
+            assert (workspace / "seed.txt").read_text() == changed
+            (workspace / "seed.txt").write_text("EXTERNALLY_CHANGED_SOURCE\n")
             limited = cli("run", "--workspace", str(workspace), "--session", session_id,
                           "--message", "Check budget", "--max-iterations", "1",
                           "--max-tool-steps", "1")
             assert limited.returncode == 5, (limited.stdout, limited.stderr)
             assert json.loads(limited.stdout.splitlines()[-1])["data"]["reason"] == "iteration_limit"
-            assert len(requests) == 4, "one model request within the explicit iteration limit"
+            assert len(requests) == 6, "one model request within the explicit iteration limit"
+            assert "source_observation_required" in json.dumps(requests[-1])
             refreshed = cli("run", "--workspace", str(workspace), "--session", session_id,
                             "--message", "Report the current sources.")
-            assert refreshed.returncode == 0 and len(requests) == 5, (refreshed.stdout, refreshed.stderr)
+            assert refreshed.returncode == 0 and len(requests) == 7, (refreshed.stdout, refreshed.stderr)
             assert "EXTERNALLY_CHANGED_SOURCE" in json.dumps(requests[-1])
-            assert "FIRST_COMPLETED_READ_SENTINEL" not in json.dumps(requests[-1]), "Stale source bytes survived revalidation"
+            prior = [r["data"] for call, r in tool_pairs(requests[-1]) if call["name"] == "core.read" and
+                     "FIRST_COMPLETED_READ_SENTINEL" in json.dumps(r)]
+            assert len(prior) == 1 and not prior[0]["rawContentIncluded"] and "text" not in prior[0]
+            notice = prior[0]["observation"]
+            assert notice["state"] == "Superseded" and not notice["bodyIncluded"]
+            assert notice["previousSnapshot"]["text"] == "FIRST_COMPLETED_READ_SENTINEL\n"
             assert "SECOND_COMPLETED_READ_SENTINEL" in json.dumps(requests[-1]), "Unchanged source was lost with the stale sibling"
             print("PASS interrupted CLI: completed batch reads survive restart, idempotent resume without replay, explicit input and run limit")
     finally:

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.ModelProtocol;
@@ -66,9 +67,12 @@ namespace RNAssistant.Core.Services
         }
 
         public static string ReadContent(ChatMessage message, ChatBlobStore payloads)
+        { return ReadContent(message, payloads, CancellationToken.None); }
+
+        internal static string ReadContent(ChatMessage message, ChatBlobStore payloads, CancellationToken token)
         {
             if (message?.ResultPayload == null) return message?.Content;
-            var content = payloads?.ReadText(message.ResultPayload.ToBlobReference());
+            var content = payloads?.ReadText(message.ResultPayload.ToBlobReference(), token);
             if (content == null) throw new InvalidDataException("Exact tool result body is missing.");
             return Expand(message, content);
         }

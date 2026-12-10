@@ -219,6 +219,28 @@ can still change files between checks. Writes verify their own source again.
 Reading an old revision does not refresh or republish the head; its currentness
 still comes from frozen authority.
 
+<a id="historical-input"></a>
+
+**Historical input (2026-12-10).** The shared compiler keeps knowledge of an
+earlier read separate from authority over the current revision. A retained
+successful `core.read` pair in the active conversation, including a previous
+turn, can carry `observation.previousSnapshot`. This requires a single exact
+observation, a visible authority scope and an existing head with a projection
+of `Superseded` or `Unknown`. The snapshot contains the original model-visible
+text, table or tree and its available coverage metadata. The model can compare
+versions or calculate from those values. Runtime checks currency, coverage,
+policy, binding and live mutation guards independently.
+
+The compiler fits distinct snapshots newest first in the remaining byte and
+message budgets, up to 32. It uses the retained inline result or its exact CAS
+body. Missing bytes, removed resources, inaccessible scopes, media and frames
+outside the active window remain omitted. Normal compaction and eviction apply.
+The compiler receipt marks an included snapshot as `historical-read` and records
+both physical inclusion and the currentness exclusion. The ordinary current
+body stays absent and the snapshot supplies zero entries to `DeliveredObservations`.
+A separate complete current observation,
+including one returned with a conflict, can independently satisfy a read guard.
+
 Workspace retained observations (2026-11-10): a new run may deliver the exact
 retained source again without a live recapture. `CaptureContextAuthority` no longer
 rehashes every file mentioned in conversation history. Published currentness is

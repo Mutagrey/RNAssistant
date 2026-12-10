@@ -2219,7 +2219,8 @@ namespace RNAssistant.Harness
                 {
                     var callContext = new RNAssistant.Core.ModelProtocol.ModelProtocolCallContext(new string[0]);
                     var before = model.CreateRequest("before-write", callContext);
-                    AssertTrue(string.Join("\n", before.AcceptedMessages.Select(item => item.Content)).Contains(marker), "current read reaches the first request");
+                    var original = before.AcceptedMessages.Single(item => item.Content?.Contains(marker) == true);
+                    AssertTrue(ToolResultHistoryReader.TryRead(original, out var first, out _), "current read reaches the first request");
                     var generation = reader.ResourceAuthority.Store.Capture(evidence.ScopeId).Generation;
                     if (scenario == "unknown") adapter.BeforeExcelBackendCall = operation => {
                         if (operation == FakeOfficeAdapter.ExcelWriteApplyOperation)
@@ -2238,10 +2239,14 @@ namespace RNAssistant.Harness
                     var head = frozen.Get(evidence.ScopeId).GetHead(evidence.Resource.Identity);
                     AssertEqual(scenario == "no-op" ? EvidenceState.Current : EvidenceState.Unknown,
                         new EvidenceStateReducer().Reduce(evidence, frozen).State, scenario + " reaches chat A through shared authority");
-                    AssertEqual(scenario == "no-op", string.Join("\n", after.AcceptedMessages.Select(item => item.Content)).Contains(marker),
-                        scenario + " controls old body residency in the next actual model request");
+                    var retainedMessage = after.AcceptedMessages.Single(item => item.Content?.Contains(marker) == true);
+                    AssertTrue(ToolResultHistoryReader.TryRead(retainedMessage, out var next, out _), "retained read remains typed");
+                    AssertEqual(scenario == "no-op", after.ContextSnapshot.DeliveredObservations.Any(item => item.EvidenceId == evidence.EvidenceId),
+                        scenario + " controls whether the next request carries current evidence");
                     if (scenario == "no-op")
                     {
+                        AssertEqual((string)first.Data["text"], (string)next.Data["text"], "no-op preserves the current body");
+                        AssertTrue(next.Data["observation"]?["previousSnapshot"] == null, "current input needs no historical copy");
                         AssertEqual(evidence.Resource.Revision, head.Revision.Revision, "no-op preserves the exact head");
                         AssertEqual(generation, frozen.Get(evidence.ScopeId).Generation, "undispatched no-op does not advance authority");
                     }
@@ -2251,7 +2256,12 @@ namespace RNAssistant.Harness
                         var commit = frozen.Get(evidence.ScopeId).Commits.Single(item => item.CommitId == write.AuthorityCommitId);
                         AssertEqual(scenario == "unknown" ? ResourceEffectOutcome.UnknownAfterDispatch : ResourceEffectOutcome.VerifiedChanged,
                             commit.Effect.Outcome, "verified change and lost read-back remain distinct durable effects");
-                        AssertEqual(1, after.ContextSnapshot.Receipt.ExcludedUnknown, "compiler excludes uncertain read before hydration");
+                        var observation = next.Data["observation"];
+                        AssertEqual("Unknown", (string)observation["state"], "the model sees the unresolved head");
+                        AssertEqual((string)first.Data["text"], (string)observation["previousSnapshot"]["text"], "exact prior input survives");
+                        AssertTrue(next.Data["text"] == null && !(bool)next.Data["rawContentIncluded"] && !(bool)observation["bodyIncluded"],
+                            "historical input stays outside current read fields");
+                        AssertEqual(1, after.ContextSnapshot.Receipt.ExcludedUnknown, "compiler excludes uncertain current evidence");
                     }
                     AssertEqual(EvidenceState.Current, new EvidenceStateReducer().Reduce(evidence, before.ContextSnapshot.Authority.Resources).State,
                         "a later write cannot mutate the prior frozen request");
@@ -2269,7 +2279,7 @@ namespace RNAssistant.Harness
                         new AcceptedToolCallOrigin("next-step-" + scenario, "next-attempt-" + scenario, 0)) });
                     AssertEqual(scenario == "no-op",
                         chatA.Messages.Last().ResourceEvidence.Any(item => item.EvidenceId == evidence.EvidenceId),
-                        "only source actually visible in the next model request authorizes its accepted call");
+                        "only a delivered current observation authorizes the accepted call");
                 }
             });
         }

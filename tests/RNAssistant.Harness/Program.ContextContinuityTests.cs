@@ -333,6 +333,51 @@ namespace RNAssistant.Harness
             return wire.Result.DataJson ?? "null";
         }
 
+        private static void ContextContinuityHistoricalInput()
+        {
+            WithTempPaths(paths =>
+            {
+                var scope = new ResourceAuthorityScopeId("workspace", "report");
+                var old = new ResourceRef("rna://file/report/input", "r1");
+                var blobs = new ChatBlobStore(paths);
+                var text = "ORIGINAL_" + new string('x', 2400);
+                var read = ContinuityResult("prior", "core.read", ToolResult.Ok("Read.", new JObject {
+                    ["target"] = "input.txt", ["text"] = text, ["representation"] = "text", ["complete"] = true
+                }.ToString()));
+                read.ResourceEvidence.Add(new ResourceEvidence("old", scope, old, "text", ResourceCoverage.Whole(),
+                    true, 1, PayloadRef.FromBlob(blobs.StoreText(text, "text/plain"))));
+                ExternalizeContinuityResult(read, blobs);
+                var facts = new[] { ContinuityCall(read), read,
+                    new ChatMessage { Role = "user", RunId = "next", Content = "Compare with the original." } };
+                var compiler = new ModelContextCompiler(blobs);
+                ModelContextSnapshot Compile(ResourceHeadState head, int budget) =>
+                    compiler.Compile(new ModelAuthoritySnapshot(new ResourceAuthoritySnapshotSet(new[] {
+                        new ResourceAuthoritySnapshot(scope, 2, null, 0, new[] { head }) }),
+                        "pack", new SkillCatalogSnapshot(null), null, 1), new ChatMessage[0], facts, null,
+                        new ToolCatalogEntry[0], new AppSettings { ToolResultRole = ToolResultRoles.Tool }, budget);
+                var changed = ResourceHeadState.Known(new ResourceRef(old.Uri, "r2"), 2);
+                var history = Compile(changed, 12000);
+                var message = history.Messages.Single(item => item.Id == read.Id);
+                AssertTrue(ToolResultHistoryReader.TryRead(message, out var wire, out _), "historical result remains typed");
+                AssertEqual("Superseded", (string)wire.Data["observation"]["state"], "currentness follows the head");
+                AssertEqual(text, (string)wire.Data["observation"]["previousSnapshot"]["text"], "exact original CAS input");
+                AssertTrue(!(bool)wire.Data["rawContentIncluded"] && wire.Data["text"] == null, "outside current read fields");
+                AssertEqual(0, history.DeliveredObservations.Count, "no write authority");
+                var presentation = history.Receipt.Messages.Single(item => item.SourceMessageId == read.Id);
+                AssertEqual("historical-read", presentation.Kind, "the receipt distinguishes historical delivery");
+                AssertTrue(presentation.EvidenceLinks.Single().BodyIncludedInMessage == true, "the historical bytes are visible");
+                AssertEqual(ContextExclusionKind.SupersededEvidence, presentation.ExclusionKind.Value, "current evidence excluded");
+                AssertTrue(!FlattenSimple(Compile(changed, history.Receipt.EstimatedTokens - 1).Messages).Contains(text),
+                    "history yields to the request budget");
+                AssertTrue(!FlattenSimple(Compile(ResourceHeadState.Removed(old.Identity, 2), 12000).Messages).Contains(text),
+                    "unavailable resources stay omitted");
+                System.IO.File.Delete(blobs.PathFor(read.ResultPayload.Sha256));
+                var missing = Compile(changed, 12000);
+                AssertTrue(!FlattenSimple(missing.Messages).Contains(text) && missing.Receipt.ExcludedUnavailable > 0,
+                    "missing exact history is observable and never substituted");
+            });
+        }
+
         private static void ContextContinuityTracksFailedObservation()
         {
             WithTempPaths(paths =>

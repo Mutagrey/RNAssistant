@@ -94,6 +94,9 @@ evidence и ADR — только когда нужны причина, точн�
 - Model-facing reads используют только `core.find/read/search` и semantic target;
   revision-pinned `rna://`/durable `ResourceRef` остаются runtime-only evidence. Chat events — append-only source of truth;
   immutable bodies — CAS; projections не становятся вторым durable store.
+- Различай знание о прошлом и основание для действия. При смене актуальности
+  сохраняй доступный исходный снимок как исторический в пределах контекста.
+  Для изменения runtime отдельно проверяет актуальность, покрытие и право записи.
 - ToolRuntime исполняет exact descriptor/policy/binding. `ok` не доказывает effect;
   possible effect без read-back — `unknown` и автоматически не повторяется.
 - Run закреплён за exact document session. Guard/preparation/dispatch/read-back

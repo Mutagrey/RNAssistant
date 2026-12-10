@@ -639,6 +639,7 @@ namespace RNAssistant.Harness
                 Test("context continuity: narration survives compaction and restart", ContextContinuityNarrationSurvivesCompaction),
                 Test("context continuity: preserves facts and diagnostics", ContextContinuityPreservesFacts),
                 Test("context continuity: source-bound failure becomes historical", ContextContinuityTracksFailedObservation),
+                Test("context continuity: historical input survives without write authority", ContextContinuityHistoricalInput),
                 Test("context continuity: mutation receipts preserve target and outcome", ContextContinuityKeepsMutationReceipts),
                 Test("context continuity: archived diagnostics preserve exact payloads", ContextContinuityHydratesArchivedDiagnostics),
                 Test("context continuity: archived operations preserve accepted targets", ContextContinuityKeepsArchivedTargets),

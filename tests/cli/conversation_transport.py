@@ -102,7 +102,8 @@ def tool_receipts(request, historical=False):
         if item.get("role") != "user" or not isinstance(content, str):
             continue
         body = message_body(item)
-        if not historical and not body and not content.startswith(("# RUNTIME_CONTEXT", "SELECTED_SKILL", "CONTEXT_REQUIREMENTS:")):
+        if not historical and not body and not content.startswith(("# RUNTIME_CONTEXT", "SELECTED_SKILL",
+                                                                   "CONTEXT_REQUIREMENTS:", "RESOURCE_OBSERVATION:\n")):
             receipts.clear()
         receipts.extend(message_receipts(body))
     return receipts
