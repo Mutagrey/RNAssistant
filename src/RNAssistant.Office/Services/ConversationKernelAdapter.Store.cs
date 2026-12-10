@@ -238,6 +238,7 @@ namespace RNAssistant.Office.Services
         {
             var command = Command(record.Context.Call, record.Context.StepId, record.Context.IsConfirmed);
             var result = TerminalMaterialization(record);
+            ChatMessage preparedMedia = null;
             if (result != null)
             {
                 try
@@ -251,6 +252,7 @@ namespace RNAssistant.Office.Services
                             command, result, _runCancellation).ConfigureAwait(false);
                         result = prepared.Result;
                         _modelSession.AppendToolResult(command, prepared);
+                        preparedMedia = prepared.Media;
                     }
                 }
                 catch (Exception ex)
@@ -275,7 +277,7 @@ namespace RNAssistant.Office.Services
                     }
                 }
             }
-            var uiResult = ToolRunResultFactory.Create(record, result);
+            var uiResult = ToolRunResultFactory.Create(record, result, preparedMedia);
             var activity = FindActivity(record.Context.Call.Id);
             CompleteActivity(activity, command, uiResult, record);
             _projectedResults.Add(AgentTranscript.DescribeResult(command, uiResult));

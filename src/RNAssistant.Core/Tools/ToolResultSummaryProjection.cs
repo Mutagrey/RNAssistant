@@ -8,7 +8,7 @@ namespace RNAssistant.Core.Tools
     // Shared display summaries for owned result shapes; never effect inference.
     public static class ToolResultSummaryProjection
     {
-        public static RNAssistant.Core.Models.ToolResultSummary Summarize(string toolId, string dataJson)
+        public static ToolResultSummary Summarize(string toolId, string dataJson, ChatMessage preparedMedia = null)
         {
             if (string.IsNullOrWhiteSpace(dataJson)) return null;
             if (toolId != "core.find" && toolId != "core.read" && toolId != "core.search" &&
@@ -17,7 +17,7 @@ namespace RNAssistant.Core.Tools
             {
                 var data = JObject.Parse(dataJson);
                 if (toolId == "core.find") return SummarizeFind(data);
-                if (toolId == "core.read") return SummarizeRead(data);
+                if (toolId == "core.read") return SummarizeRead(data, preparedMedia);
                 if (toolId == "core.search" && data["matches"] is JArray matches)
                 {
                     var complete = data.Value<bool?>("complete") == true ||
@@ -81,7 +81,7 @@ namespace RNAssistant.Core.Tools
             };
         }
 
-        private static ToolResultSummary SummarizeRead(JObject data)
+        private static ToolResultSummary SummarizeRead(JObject data, ChatMessage preparedMedia)
         {
             if (data?["kind"]?.Type != JTokenType.String ||
                 (string)data["kind"] != "resource-read" ||
@@ -97,8 +97,7 @@ namespace RNAssistant.Core.Tools
                 Representation = representation,
                 ReturnedCharacters = characters,
                 ReturnedRows = rows?.Count,
-                HydratedForNextModelStep = data["hydratedForNextModelStep"]?.Type == JTokenType.Boolean &&
-                    data.Value<bool>("hydratedForNextModelStep"),
+                HydratedForNextModelStep = preparedMedia?.Attachments?.Count > 0,
                 Complete = data.Value<bool>("complete")
             };
         }

@@ -50,6 +50,7 @@ namespace RNAssistant.Harness
                         Activity = new ChatActivity { ToolId = terminal.ToolName, ToolCallId = terminal.ToolCallId } } } };
                     var before = JsonConvert.SerializeObject(session);
                     var result = new ToolResultPresentationService(null, payloads).Read(session, "run", "read");
+                    AssertEqual(before, JsonConvert.SerializeObject(session), "presentation leaves canonical results and evidence unchanged");
                     var block = result.Blocks.OfType<ToolTextBlockDto>().Single();
                     if (data == page) {
                         AssertEqual(1, block.Source.PageIndex.Value, "PDF page remains typed and zero-based until display");
@@ -61,11 +62,15 @@ namespace RNAssistant.Harness
                         AssertEqual(4L, block.Source.Coverage.End.Value, "range caption describes delivered pages, not requested pages");
                     } else {
                         AssertTrue(block.Source.Reference == null && block.Source.Excerpt == null, "media receipt does not manufacture a body citation");
-                        AssertContains(block.Text, "Фактическую отправку", "preparation is not model delivery");
-                        AssertTrue(ToolResultSummaryProjection.Summarize("core.read", result.RawJson).HydratedForNextModelStep,
-                            "shared workspace summary preserves resource-owned media preparation");
+                        AssertContains(block.Text, "подтверждение подготовки", "raw diagnostics alone cannot prove preparation");
+                        var summary = ToolResultSummaryProjection.Summarize("core.read", result.RawJson);
+                        AssertTrue(!summary.HydratedForNextModelStep, "media preparation requires actual attachments");
+                        summary.HydratedForNextModelStep = true;
+                        session.Messages.Last().Activity.ResultSummary = summary;
+                        var prepared = new ToolResultPresentationService(null, payloads).Read(session, "run", "read");
+                        AssertContains(prepared.Blocks.OfType<ToolTextBlockDto>().Single().Text, "Фактическую отправку",
+                            "prepared attachments are distinct from model delivery");
                     }
-                    AssertEqual(before, JsonConvert.SerializeObject(session), "presentation leaves canonical results and evidence unchanged");
                 }
                 foreach (var status in new[] { RNAssistant.Core.Tools.Contracts.ToolResultStatus.Error, RNAssistant.Core.Tools.Contracts.ToolResultStatus.Unknown }) {
                     var data = JsonConvert.SerializeObject(new ResourceReadProjection { Target = "sound.wav", Representation = "media",
@@ -75,6 +80,7 @@ namespace RNAssistant.Harness
                     terminal.RunId = "run";
                     var session = new ChatSession { Messages = new List<ChatMessage> { terminal, new ChatMessage { RunId = "run",
                         Activity = new ChatActivity { ToolId = terminal.ToolName, ToolCallId = terminal.ToolCallId } } } };
+                    session.Messages.Last().Activity.ResultSummary = new ToolResultSummary { HydratedForNextModelStep = true };
                     var block = (ToolTextBlockDto)new ToolResultPresentationService(null).Read(session, "run", "failed").Blocks.Single();
                     AssertContains(block.Text, "подтверждение подготовки", "failed/unknown media cannot claim prepared delivery");
                 }

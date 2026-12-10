@@ -2856,6 +2856,9 @@ namespace RNAssistant.Harness
                     .All(message => message.ExcludeFromModelContext), "consumed media stays out of later steps");
                 var store = new ChatStore(FixturePaths.Value);
                 var reopened = store.Load(session.Id);
+                var readActivity = reopened.Messages.Single(message => message.Activity?.ToolId == "core.read").Activity;
+                AssertTrue(readActivity.ResultSummary?.HydratedForNextModelStep == true,
+                    "the saved read confirms preparation after one-shot media release");
                 var media = reopened.Messages.Single(message =>
                     (message.Content ?? string.Empty).StartsWith("RESOURCE_MEDIA_INPUT", StringComparison.Ordinal));
                 AssertTrue(media.ExcludeFromModelContext && media.Attachments.Count == 0,

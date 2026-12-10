@@ -131,8 +131,11 @@ namespace RNAssistant.Harness
                     mediaContext.StartedUtc, "Read", result: mediaResult);
                 var mediaPrepared = new ToolResultMaterialization(mediaResult, new[] { new ChatAttachment {
                     Kind = "image", FileName = "pixel.png", ContentType = "image/png" } });
+                AssertTrue(!ToolRunResultFactory.Create(mediaRecord, mediaPrepared).ResultSummary.HydratedForNextModelStep,
+                    "pending attachments do not confirm preparation before routing");
                 media = AgentTranscript.CreateToolActivity(new ToolInvocation { ToolId = "core.read",
-                    ToolCallId = "media" }, ToolRunResultFactory.Create(mediaRecord, mediaPrepared), "tool");
+                    ToolCallId = "media" }, ToolRunResultFactory.Create(mediaRecord, mediaPrepared,
+                        ResourceMediaMessages.Create(mediaPrepared)), "tool");
                 AssertTrue(media.ResultSummary.HydratedForNextModelStep,
                     "actual request-local attachment is retained separately from effects");
                 AssertTrue(media.ExecutionEvidence == null, "summary does not invent effect evidence");

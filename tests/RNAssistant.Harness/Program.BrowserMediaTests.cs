@@ -154,6 +154,9 @@ namespace RNAssistant.Harness
                             ((string)item["content"]).Contains("\"loaded\":false")) && second.Contains("resource_media_unavailable") && !second.Contains("data:image/"),
                             "non-vision media returns explicit unavailable instead of loaded success");
                         var saved = conversations.Load(chatId);
+                        var read = saved.Messages.Single(message => message.Activity?.ToolId == "core.read").Activity;
+                        AssertEqual(vision, read.ResultSummary?.HydratedForNextModelStep == true,
+                            "replayed activity reports only media prepared for the configured model");
                         AssertEqual(vision, saved.Messages.Where(message => message.Role == "assistant").Any(message =>
                             message.ResourceEvidence.Any(evidence => evidence.View == "media")), "only the response to delivered image pixels receives media evidence");
                         AssertTrue(!saved.Messages.Last(message => message.Role == "assistant").ResourceEvidence.Any(evidence => evidence.View == "media"),

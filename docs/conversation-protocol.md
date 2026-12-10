@@ -2612,9 +2612,11 @@ never claim verified success; `InvocationCompleted` proves only a normal return.
 Failed no-ops remain failures. The UI uses the typed
 summary for returned element/row counts, text/source/structure and explicit
 incompleteness; it does not parse Resource/Capability business JSON. Metadata says
-the body was not loaded; media says it is prepared for the next model request only
-when the resource owner reports hydration. This is not proof of delivery or model
-perception. A PDF
+the body was not loaded. Office and Workspace mark media as prepared only after
+a successful read adds a message with routed attachments to the next request
+context. The activity and its detail card use that saved summary. A provider
+flag in raw diagnostics alone is insufficient. Actual delivery is recorded
+separately in the request trace. A PDF
 text read and a media read therefore have different captions. Empty collections
 never claim global absence. Reserved resource/capability fields are interpreted only
 for their owning gateways; arbitrary custom JSON cannot claim media hydration or

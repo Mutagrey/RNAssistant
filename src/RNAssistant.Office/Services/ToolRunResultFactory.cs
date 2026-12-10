@@ -1,5 +1,7 @@
+using RNAssistant.Core.Models;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Tools;
+using RNAssistant.Core.Tools.Contracts;
 using RNAssistant.Office.Contracts;
 
 namespace RNAssistant.Office.Services
@@ -7,7 +9,7 @@ namespace RNAssistant.Office.Services
     internal static class ToolRunResultFactory
     {
         internal static ToolRunResult Create(ToolExecutionRecord record,
-            ToolResultMaterialization materialized = null)
+            ToolResultMaterialization materialized = null, ChatMessage preparedMedia = null)
         {
             if (record == null) return ToolRunResult.Error(
                 "Tool runtime returned no execution record.", null,
@@ -58,13 +60,12 @@ namespace RNAssistant.Office.Services
             result.ToolStepsConsumed = record.ToolStepsConsumed;
             result.Recovery = record.Recovery;
             if (record.Outcome == ToolExecutionOutcome.Ok && !record.AwaitingUser && record.Result != null)
-                result.ResultSummary = ToolResultSummaryProjection.Summarize(record.Context.Call.Name, record.Result.DataJson);
+                result.ResultSummary = ToolResultSummaryProjection.Summarize(record.Context.Call.Name, record.Result.DataJson,
+                    terminal.Status == ToolResultStatus.Ok ? preparedMedia : null);
             if (terminal != null) result.ModelResourceRefs = terminal.Resources;
             if (materialized != null)
             {
                 result.ModelAttachments = materialized.ModelAttachments;
-                if (result.ResultSummary != null)
-                    result.ResultSummary.HydratedForNextModelStep = materialized.ModelAttachments.Count > 0;
                 result.ModelResultResourceRef = materialized.ResultResource;
                 result.ModelResultResourceKind =
                     materialized.ResultResourceKind;

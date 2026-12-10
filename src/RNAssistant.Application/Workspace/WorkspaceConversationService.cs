@@ -1608,6 +1608,9 @@ namespace RNAssistant.Runtime
                     _session.Messages.Add(ToolResultPersistence.Create(record.Context.Call.Id, record.Context.Call.Name,
                         record.Context.StepId, materialized, _payloads, fact.Summary.RunId));
                     if (media != null) { _session.Messages.Add(media); ChatMessageAttachmentService.LinkMedia(_session, media); }
+                    if (record.Outcome == ToolExecutionOutcome.Ok)
+                        activity.Activity.ResultSummary = ToolResultSummaryProjection.Summarize(record.Context.Call.Name, record.Result?.DataJson,
+                            materialized.Result.Status == ToolResultStatus.Ok ? media : null);
                 }
                 if (fact.Kind == AgentRunEventKind.SummaryChanged || fact.Summary.Lifecycle == RunLifecycle.Cancelled)
                 {
@@ -1732,8 +1735,7 @@ namespace RNAssistant.Runtime
                     ToolResultSummaryProjection.ReadErrorMetadata(record.Result?.DataJson, out code, out retryable);
                     view.ErrorCode = code;
                     view.Retryable = retryable;
-                    view.ResultSummary = record.Outcome == ToolExecutionOutcome.Ok
-                        ? ToolResultSummaryProjection.Summarize(context.Call.Name, record.Result?.DataJson) : null;
+                    view.ResultSummary = null;
                     activity.ExecutionProgress = ToolExecutionProgress.Capture(record);
                 }
                 return activity;

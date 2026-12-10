@@ -88,7 +88,8 @@ namespace RNAssistant.Office.Services
                         result.RawJson = wire.Result.DataJson?.Length <= MaxSource ? wire.Result.DataJson : null;
                         if (questions) AppendActivityContent(result, wire.Result.DataJson, true, activity.ToolId);
                         else AppendContent(result.Blocks, wire.Result.DataJson, activity.ToolId,
-                            wire.Result.Status == RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok ? terminal : null);
+                            wire.Result.Status == RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok ? terminal : null,
+                            activity.ResultSummary?.HydratedForNextModelStep == true);
                     }
                     else Unavailable(result.Blocks);
                 }
@@ -133,7 +134,8 @@ namespace RNAssistant.Office.Services
             Text = "Сохранённое содержимое результата недоступно. Статус выполненного действия не изменён." }); }
 
         // Recognize existing content shapes through a typed input projection. No before/after heuristic.
-        internal static void AppendContent(List<ToolResultBlockDto> blocks, string source, string toolId = null, ChatMessage terminal = null)
+        internal static void AppendContent(List<ToolResultBlockDto> blocks, string source, string toolId = null,
+            ChatMessage terminal = null, bool mediaPrepared = false)
         {
             if (string.IsNullOrWhiteSpace(source)) return;
             if (source.Length > MaxSource) { Notice(blocks); return; }
@@ -252,7 +254,7 @@ namespace RNAssistant.Office.Services
                     // A media receipt is not the binary body or evidence of HTTP delivery.
                     var receipt = Source(data.Target, null, readData.Representation, readData.SourceCoverage ?? readData.Coverage);
                     blocks.Add(new ToolTextBlockDto { Title = "Медиа", Source = receipt,
-                        Text = terminal != null && readData.HydratedForNextModelStep
+                        Text = terminal != null && mediaPrepared
                             ? "Медиа подготовлено для следующего запроса модели. Фактическую отправку показывает диагностика запроса."
                             : "Сохранены сведения о медиа; подтверждение подготовки для следующего запроса модели отсутствует.",
                         Note = "Бинарное содержимое не включено в эту карточку. Просмотр доступен в ресурсах чата." });
@@ -382,7 +384,6 @@ namespace RNAssistant.Office.Services
             public int? PageIndex { get; set; }
             public int? StartPage { get; set; }
             public int? NextPageIndex { get; set; }
-            public bool HydratedForNextModelStep { get; set; }
         }
         private sealed class CapabilityReadPreviewSource : PreviewSource
         {
