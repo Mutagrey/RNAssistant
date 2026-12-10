@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
-using RNAssistant.Core.Models;
-using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Core.Tools
 {
@@ -16,13 +14,23 @@ namespace RNAssistant.Core.Tools
         {
             if (registration == null) throw new ArgumentNullException(nameof(registration));
             if (handler == null) throw new ArgumentNullException(nameof(handler));
-            JObject schema;
-            string error;
-            // Reuse the canonical schema validator without coupling runtime
-            // registration to catalog persistence or package behavior.
             if (!ToolSchemaSupport.TryParse(new ToolCatalogEntry
-                { Id = registration.Descriptor.Id, ArgumentSchemaJson = registration.Descriptor.ParametersJson }, out schema, out error))
+                { Id = registration.Descriptor.Id, ArgumentSchemaJson = registration.Descriptor.ParametersJson }, out var schema, out var error))
                 throw new ArgumentException("Invalid registered tool schema: " + error, nameof(registration));
+            RegisterValidated(registration, handler, schema);
+        }
+
+        internal bool TryRegisterCatalogEntry(ToolCatalogEntry entry, IToolHandler handler)
+        {
+            if (handler == null || !ToolSchemaSupport.TryParse(entry, out var schema, out _)) return false;
+            var descriptor = new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson,
+                entry.Exposure, entry.ContractVersion);
+            RegisterValidated(ToolPackSnapshot.Capture(descriptor, entry.Policy, entry.Binding), handler, schema);
+            return true;
+        }
+
+        private void RegisterValidated(ToolRegistration registration, IToolHandler handler, JObject schema)
+        {
             if (!Supports(registration.Policy.ExecutionClass, handler))
                 throw new ArgumentException(
                     "Handler does not implement the required " +

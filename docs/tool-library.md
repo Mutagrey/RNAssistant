@@ -350,12 +350,15 @@ The composition-owned profile is not a model argument or a permission override.
 Chat and unavailable/read-only filesystem tools retain their mode/catalog filters.
 An invalid contribution schema is excluded before runtime registration, so one stale
 or malformed dynamic tool cannot prevent other Workspace tools from registering.
-The registry remains strict; the rejected tool is never exposed or callable.
+The registry validates each selected schema once and retains the parsed schema for dispatch.
+Direct registration still rejects invalid schemas with an error.
 
 A completed schema result stages membership only after terminal persistence. At the
 next request, the existing skill compiler and ModelRequestPreparation test the full
 candidate (instructions, history, schema, repair/continuation reserves). The journal
-append precedes publication. Successful reads of already callable tools create no
+append precedes publication. Workspace reuses the same message window across this
+admission-only append and refreshes authority at the new revision. Compaction and
+subsequent requests restore their own windows. Successful reads of already callable tools create no
 extension; Skill-only tools still require a selected compatible package. A refused
 candidate does not partially publish or gain authority from retained schema history.
 Reopening validates each admitted tool's exact descriptor/policy/binding pins.

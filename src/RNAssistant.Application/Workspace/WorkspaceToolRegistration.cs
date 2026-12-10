@@ -36,14 +36,10 @@ namespace RNAssistant.Runtime
 
         internal void Add(ToolCatalogEntry entry, IToolHandler handler)
         {
-            if (entry == null || handler == null || !ToolSchemaSupport.TryParse(entry, out _, out _)) return;
             entry = _mode.SelectTools(new[] { entry }).SingleOrDefault();
             if (entry == null) return;
             if (entry.Id == "web.verify") entry.Exposure = ToolExposure.Skill;
-            var descriptor = new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson,
-                entry.Exposure, entry.ContractVersion);
-            Registry.Register(ToolPackSnapshot.Capture(descriptor, entry.Policy, entry.Binding), handler);
-            _entries.Add(entry);
+            if (Registry.TryRegisterCatalogEntry(entry, handler)) _entries.Add(entry);
         }
 
         internal void AddContributions(IEnumerable<WorkspaceToolContribution> tools, bool preferExisting = false)

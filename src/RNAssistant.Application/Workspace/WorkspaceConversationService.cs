@@ -1163,7 +1163,8 @@ namespace RNAssistant.Runtime
             public async Task<AgentModelResult> SendAsync(AgentModelRequest request, CancellationToken cancellationToken)
             {
                 var contextTimer = System.Diagnostics.Stopwatch.StartNew();
-                var authority = CaptureModelAuthority(cancellationToken, out var window);
+                var window = RestoreModelWindow(cancellationToken);
+                var authority = CaptureModelAuthority(window, cancellationToken);
                 var authorityMs = contextTimer.ElapsedMilliseconds;
                 EnsureCallableSet();
                 var admission = _callable.PreparePending((tools, state) => CanAdmitTools(authority, request, tools, state, window, cancellationToken));
@@ -1172,7 +1173,8 @@ namespace RNAssistant.Runtime
                     _admissions.Append(admission, request.StepId);
                     _callable.Publish(admission);
                     _packState = admission.StateMessage;
-                    authority = CaptureModelAuthority(cancellationToken, out window);
+                    // Admission advances the session revision without changing the message window.
+                    authority = CaptureModelAuthority(window, cancellationToken);
                 }
                 _skillSurface = SkillTaskService.Compile(_session, _skills, _toolPack, _catalog, _callable.Tools, request.StepId, _settings);
                 var preparation = PrepareRequest(_skillSurface);
@@ -1200,7 +1202,8 @@ namespace RNAssistant.Runtime
                     _conversations.Commit(_session, new ConversationCommit(_session.Messages.Skip(firstMessage)));
                     _progress?.Invoke(new WorkspaceRunEvent("compacted", _session.LastRun.KernelState.Summary,
                         null, ConversationEventFeed.Cursor(_session)));
-                    authority = CaptureModelAuthority(cancellationToken, out window);
+                    window = RestoreModelWindow(cancellationToken);
+                    authority = CaptureModelAuthority(window, cancellationToken);
                     try { snapshot = CompileCurrent(authority, preparation, request, window: window, token: cancellationToken); }
                     catch (PromptBudgetExceededException remaining)
                     { return AgentModelResult.Failed(ModelProtocolFailureKind.PromptBudgetExceeded, remaining.Message); }
@@ -1313,14 +1316,18 @@ namespace RNAssistant.Runtime
                 internal ContextWorkingSet Restored;
             }
 
-            private ModelAuthoritySnapshot CaptureModelAuthority(CancellationToken cancellationToken, out ModelWindow window)
+            private ModelWindow RestoreModelWindow(CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                window = new ModelWindow {
+                return new ModelWindow {
                     Facts = ContextCompactionRuntime.BuildActiveWindow(_session).ToList(),
                     Restored = _contextStore.RestoreWorkingSet(_session, 64,
                         Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings)), cancellationToken)
                 };
+            }
+
+            private ModelAuthoritySnapshot CaptureModelAuthority(ModelWindow window, CancellationToken cancellationToken)
+            {
                 var frozen = CaptureContextAuthority(window, cancellationToken);
                 _skills = VisibleSkills(_skillPublications.Capture(frozen.Get(SkillPublicationService.ScopeId)));
                 return new ModelAuthoritySnapshot(frozen, TextPatternEngine.Sha256(JsonConvert.SerializeObject(_catalog)),
