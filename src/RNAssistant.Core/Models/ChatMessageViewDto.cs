@@ -63,6 +63,7 @@ namespace RNAssistant.Core.Models
             view.Attachments = message.Attachments == null || message.Attachments.Count == 0
                 ? null : message.Attachments.Select(ChatAttachmentViewDto.From).ToList();
             view.Activity = ChatActivityViewProjector.From(message.Activity);
+            view.ReflectionDecision = message.Activity?.StepDecision;
             view.ReasoningContent = message.ReasoningContent;
             view.ReasoningTokens = message.ReasoningTokens;
             view.ReasoningTruncated = message.ReasoningTruncated;

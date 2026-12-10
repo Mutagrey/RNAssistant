@@ -17,7 +17,7 @@ const { chromium } = require('playwright');
     await page.goto(address + 'preview/web/?scenario=ready');
     await page.addScriptTag({path:path.join(__dirname,'workspace-transcript-fixture.js')});
     await page.waitForFunction(() => state.activeChatId === 'preview-chat' && !state.initializePromise);
-    const checks = await page.evaluate(() => {
+    const checks = await page.evaluate(async () => {
       const list = document.createElement('section'); document.body.appendChild(list);
       const first = { Id: 'reflection', RunId: 'run', Role: 'assistant', Content: '', ReflectionDecision: 'Read the procedure.', ReasoningContent: 'Accepted reasoning.' };
       const chat = { sessionId: 'progress-test', project: { workspaceId: 'workspace' }, messages: [first], state: { status: 'running', runId: 'run' } };
@@ -187,16 +187,26 @@ const { chromium } = require('playwright');
           Lifecycle: 'completed', ExecutionHealth: 'clean' } });
       runReflection.state = { status: 'completed', runId: 'reflection-run' };
       renderWorkspaceFixture(runReflectionList, runReflection);
-      const retainedReflection = !!runReflectionList.querySelector('.agent-reflection-step') &&
-        runReflectionList.textContent.includes('Нужно точное чтение.');
+      const reflectionOverview = runReflectionList.querySelector('.agent-run-overview');
+      const foldedReflection = reflectionOverview && !reflectionOverview.open && !runReflectionList.querySelector('.agent-reflection-step');
+      if (foldedReflection) {
+        const opened = new Promise(resolve => reflectionOverview.addEventListener('toggle', resolve, { once: true }));
+        reflectionOverview.querySelector('summary').click();
+        await opened;
+      }
+      const retainedStep = reflectionOverview?.querySelector('.agent-reflection-step');
+      const retainedReflection = !!foldedReflection && !!retainedStep && retainedStep.textContent.includes('Нужно точное чтение.') &&
+        retainedStep.textContent.includes('Проверю источник.');
       runReflectionList.remove();
       const officeActivity = { Kind: 'step', RunId: 'office-run', StepId: 'office-step',
-        StepMessage: 'Сначала прочитаю **модуль**.', Title: 'Промежуточное решение', Status: 'completed' };
+        StepMessage: 'Сначала прочитаю **модуль**.', StepDecision: 'Нужно проверить исходник.',
+        Title: 'Промежуточное решение', Status: 'completed' };
       const officeReflection = renderAgentRunArticle({ live: true, items: [{ index: 0,
         message: { Id: 'office-reflection', RunId: 'office-run', Role: 'assistant', Activity: officeActivity },
         activity: officeActivity }] });
       const officeReflectionMarked = !!officeReflection.querySelector('.agent-reflection-icon') &&
-        officeReflection.querySelector('.agent-reflection-body strong')?.textContent === 'модуль';
+        officeReflection.querySelector('.agent-reflection-body strong')?.textContent === 'модуль' &&
+        officeReflection.textContent.includes('Нужно проверить исходник.');
       const cleanFinish = Array.from(reflectionList.querySelectorAll('article.message'))
         .find(article => article.textContent.includes('Готово.'));
       const cleanClaims = !!cleanFinish && !cleanFinish.querySelector('.message-outcome') &&

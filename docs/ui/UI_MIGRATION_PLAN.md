@@ -492,6 +492,8 @@ converter и Workspace cache/DTO удалены. conversation-model-progress п�
 
 В Chromium и MockDemo проверены вложенность, сохранение фокуса и края ленты.
 Узкое окно 420 px проверено при 125%, в том числе в тёмной теме.
+Через MockDemo с Fake Office проверены reflection с `decision` и `message`,
+reflection с одним `decision`, сворачивание после итога и повторное открытие чата.
 Визуальное ревью Windows/WebView2 открыто.
 
 

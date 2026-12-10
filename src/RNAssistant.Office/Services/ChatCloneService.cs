@@ -502,6 +502,7 @@ namespace RNAssistant.Office.Services
                 StepId = activity.StepId,
                 StepMessage = activity.StepMessage,
                 StepReason = activity.StepReason,
+                StepDecision = activity.StepDecision,
                 Kind = activity.Kind,
                 Title = activity.Title,
                 Display = activity.Display,

@@ -355,6 +355,8 @@ namespace RNAssistant.Core.Models
         public string StepMessage { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string StepReason { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string StepDecision { get; set; }
         public string Kind { get; set; }
         public string Title { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]

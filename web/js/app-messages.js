@@ -349,7 +349,7 @@ function appendMessageFooter(node, message, index, activity, options) {
   actions.className = "message-actions";
   actions.appendChild(smallIconButton("Копировать сообщение", "copy", function () {
     copyChatMessage(message.ReflectionDecision
-      ? agentReflectionText(message.ReflectionDecision, messageContent(message))
+      ? agentReflectionText(message.ReflectionDecision, agentReflectionComment(message))
       : activity ? activityText(activity) : messageContent(message));
     log("Сообщение скопировано.");
   }));
@@ -569,7 +569,7 @@ function appendMessageRunOutcome(node, message, runView) {
 
 function appendAcceptedResponseDetails(node, message, runView) {
   if (message.ReflectionDecision) {
-    appendAgentReflectionStep(node, message.ReflectionDecision, messageContent(message));
+    appendAgentReflectionStep(node, message.ReflectionDecision, agentReflectionComment(message));
   }
   var results = runView && runView.modelResults.length ? runView.modelResults.map(function (item) {
     return { Summary: item.summary, Assessment: item.assessment, Evidence: item.evidence };

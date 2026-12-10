@@ -255,6 +255,10 @@ function agentReflectionText(decision, commentary) {
     ? decision + "\n\n" + commentary : decision || commentary;
 }
 
+function agentReflectionComment(message) {
+  return activityStepMessage(messageActivity(message)) || messageContent(message);
+}
+
 function appendAgentReflectionStep(parent, decision, commentary) {
   var text = agentReflectionText(decision, commentary);
   if (!text) return;
@@ -277,9 +281,10 @@ function appendAgentReflectionStep(parent, decision, commentary) {
 
 function appendAgentStepMessage(parent, text, marker) {
   text = String(text || "").trim();
-  if (marker && (activityTitle(marker.activity) === "Промежуточное решение" ||
-      marker.message && marker.message.ReflectionDecision)) {
-    appendAgentReflectionStep(parent, marker.message && marker.message.ReflectionDecision || text, text);
+  var decision = marker && (activityValue(marker.message, "ReflectionDecision", "reflectionDecision", "") ||
+    activityValue(marker.activity, "StepDecision", "stepDecision", ""));
+  if (marker && (decision || activityTitle(marker.activity) === "Промежуточное решение")) {
+    appendAgentReflectionStep(parent, decision, text);
     return;
   }
   if (!text) return;

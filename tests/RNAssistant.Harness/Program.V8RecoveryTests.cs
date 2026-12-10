@@ -28,8 +28,8 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
-        private static string RecoveryReflection()
-        { return ModelProtocolWire.WriteAcceptedDecision("reflection", "Choose a safe approach.", "", "Read before changing."); }
+        private static string RecoveryReflection(string message = "")
+        { return ModelProtocolWire.WriteAcceptedDecision("reflection", "Choose a safe approach.", message, "Read before changing."); }
         private static string RecoveryFinish()
         { return ModelProtocolWire.WriteAcceptedDecision("finish", "Answer the question.", "Ready.", results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed); }
 
@@ -97,7 +97,8 @@ namespace RNAssistant.Harness
                 AssertEqual(depth, settings.MaxConsecutiveReflections, "saved settings retain zero/nondefault depth after reopen");
                 AssertEqual(responseMode, settings.AgentResponseMode, "saved settings retain the selected response mode");
                 var script = new Queue<string>();
-                for (var index = 0; index < depth; index++) script.Enqueue(RecoveryReflection());
+                const string commentary = "I will inspect the source first.";
+                for (var index = 0; index < depth; index++) script.Enqueue(RecoveryReflection(index == 0 ? commentary : ""));
                 if (depth > 0)
                 {
                     script.Enqueue("{\"action\":\"reflection\",\"decision\":\"rejected_format_sentinel\",\"message\":\"\"}");
@@ -137,6 +138,14 @@ namespace RNAssistant.Harness
                 AssertEqual(depth, visible.Length, "visible reflection history survives bridge projection");
                 AssertTrue(visible.All(message => message.ReasoningContent == "Saved reasoning." && message.ReasoningTokens == 7),
                     "accepted reflection reasoning survives reopen");
+                for (var index = 0; index < depth; index++)
+                {
+                    var text = index == 0 ? commentary : "";
+                    AssertEqual("Read before changing.", activities[index].StepDecision, "live Office delivers the decision");
+                    AssertEqual(text, activities[index].StepMessage ?? "", "live Office delivers commentary separately");
+                    AssertEqual(activities[index].StepDecision, visible[index].ReflectionDecision, "Office reopen delivers the same decision");
+                    AssertEqual(text, visible[index].Activity.StepMessage ?? "", "Office reopen delivers the same commentary");
+                }
                 var rejected = reopened.Messages.Where(message =>
                     (message.Content ?? "").Contains("rejected_format_sentinel")).ToArray();
                 AssertEqual(depth == 0 ? 0 : 2, rejected.Length, "both rejected proposals survive reopen");
@@ -466,6 +475,7 @@ namespace RNAssistant.Harness
             AssertEqual("run", view.RunId, "message belongs to exact run");
             AssertEqual("Saved reasoning.", view.ReasoningContent, "workspace retains accepted reasoning");
             AssertEqual("Read before changing.", view.ReflectionDecision, "reflection survives projection");
+            AssertEqual("", view.Activity.StepMessage ?? "", "decision does not replace optional commentary");
             AssertEqual("Choose a safe approach.", view.Activity.StepReason, "workspace exposes the accepted reason in the shared feed");
             AssertEqual(RunViewLifecycles.Failed, view.RunViewState?.Lifecycle,
                 "workspace projection retains the per-message outcome for history paging");

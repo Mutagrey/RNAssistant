@@ -294,14 +294,20 @@ for (const lifecycle of ["completed", "cancelled"]) {
 }
 assert.equal(JSON.stringify(preparation), originalPreparation, "presentation never changes the stored step identities or comments");
 const reflection = { Kind: "step", RunId: "r", StepId: "reflection-1", StepMessage: "Проверю результат ещё раз.",
-  Title: "Промежуточное решение", Status: "completed" };
-const reflectedArticle = ctx.renderAgentRunArticle({ items: [{ activity: reflection, message: message(reflection, 0), index: 0 }],
+  StepReason: "Нужно сверить итог.", Title: "Промежуточное решение", Status: "completed" };
+const reflectionDecision = "Сверю результат с исходными данными.";
+const reflectionText = reflectionDecision + "\n\n" + reflection.StepMessage;
+const streamedReflection = { ...reflection, StepDecision: reflectionDecision };
+const liveReflection = ctx.renderAgentRunArticle({ live: true, items: [{ activity: streamedReflection, index: -1 }] });
+assert.deepEqual(visibleStepMessages(liveReflection), [reflectionText], "Office progress presents both accepted fields");
+const reflectedMessage = { ...message(reflection, 0), Content: "", ReflectionDecision: reflectionDecision };
+const reflectedArticle = ctx.renderAgentRunArticle({ items: [{ activity: reflection, message: reflectedMessage, index: 0 }],
   finalMessage: { message: { Id: "reflected-final", Role: "assistant", RunId: "r", Content: "Ответ готов." }, index: 1 } });
 const reflectedOverview = reflectedArticle.querySelector(".agent-run-overview");
 assert.deepEqual(visibleStepMessages(reflectedArticle), [], "reflection folds even when there were no tools");
 reflectedOverview.open = true; reflectedOverview.listeners.toggle();
-assert.deepEqual(visibleStepMessages(reflectedArticle), ["Проверю результат ещё раз."],
-  "accepted reflection remains available in the history");
+assert.deepEqual(visibleStepMessages(reflectedArticle), [reflectionText],
+  "accepted decision and commentary remain together in the reopened overview");
 const reflections = ["Проверю исходные данные.", "Проверю исходные данные."].map(function (text, index) {
   const activity = { Kind: "step", RunId: "r", StepMessage: text,
     Title: "Промежуточное решение", Status: "completed" };

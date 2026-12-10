@@ -109,8 +109,6 @@ namespace RNAssistant.Office.Services
                         var decision = acceptedMessages[0];
                         if (fact.Response.Action == ConversationResponse.ReflectionAction)
                         {
-                            var visibleDecision = string.IsNullOrWhiteSpace(fact.Response.Message)
-                                ? fact.Response.Decision : fact.Response.Message;
                             activity = new ChatMessage
                             {
                                 Role = "assistant", Content = string.Empty,
@@ -120,8 +118,8 @@ namespace RNAssistant.Office.Services
                                 ReasoningTruncated = decision.ReasoningTruncated,
                                 Activity = new ChatActivity
                                 {
-                                    Kind = "step", StepId = fact.StepId, StepMessage = visibleDecision,
-                                    StepReason = fact.Response.Reason,
+                                    Kind = "step", StepId = fact.StepId, StepMessage = fact.Response.Message,
+                                    StepReason = fact.Response.Reason, StepDecision = fact.Response.Decision,
                                     Title = "Промежуточное решение", Status = "completed"
                                 }
                             };

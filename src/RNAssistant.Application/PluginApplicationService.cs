@@ -757,7 +757,7 @@ namespace RNAssistant.Application
                 {
                     Kind = "step", RunId = message.RunId, StepId = message.AcceptedCallOrigin?.StepId,
                     StepReason = reason,
-                    StepMessage = !string.IsNullOrWhiteSpace(text) ? text : decision,
+                    StepMessage = text,
                     Title = action == ConversationResponse.ReflectionAction
                         ? "Промежуточное решение" : "Выполняю действие",
                     Status = "completed"
