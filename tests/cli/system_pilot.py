@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler
 from conversation_v8_model_compare import (
     CaptureServer, TASKS, model_digest, response_envelope, sha256,
 )
-from conversation_transport import evidence_ids, message_body, tool_receipts
+from conversation_transport import evidence_ids, message_body, tool_pairs, tool_receipts
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -26,11 +26,11 @@ DEMO = ROOT / "demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.d
 ORIGIN = "http://127.0.0.1:11434"
 MODEL = "deepseek-v4.1-flash:cloud"
 LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html": 14,
-          "counter": 16, "edit": 16, "verify": 16, "ordered": 16, "agents": 20}
+          "counter": 16, "browser": 30, "edit": 16, "verify": 16, "ordered": 16, "agents": 20}
 EXTRA = ("mixed", "solo", "team4", "patch", "reread", "demo")
 FILE_TASKS = ("copy", "extract", "patch", "reread")
 TEAM_SIZES = {"solo": 1, "agents": 2, "team4": 4}
-COUNTER_UI = ("counter", "edit", "verify", "ordered")
+COUNTER_UI = ("counter", "browser", "edit", "verify", "ordered")
 WORKSPACE_UI = (*COUNTER_UI, *FILE_TASKS, *TEAM_SIZES)
 TOTAL = 100
 
@@ -273,6 +273,46 @@ def verification(run, name):
     return rows[0]
 
 
+def browser_sequence(slots, changed):
+    # The fixture starts with no tabs. Require a single working-page attachment
+    # throughout so another tab with the same display name cannot earn credit.
+    seen = set()
+    opened = []
+    edited = reproduced = reloaded = fixed = closed = False
+    for slot in slots:
+        request = json.loads((slot / "request.json").read_text())
+        try:
+            pairs = tool_pairs(request)
+        except (AssertionError, KeyError) as error:
+            raise ValueError(f"Cannot verify Browser call order in {slot.name}: {error}") from error
+        for call, receipt in pairs:
+            ref = receipt.get("evidence")
+            if not ref or ref in seen:
+                continue
+            seen.add(ref)
+            name, args = call["name"], call["arguments"]
+            data = receipt.get("data") or {}
+            ok = receipt.get("status") == "ok"
+            lines = (data.get("observation") or {}).get("text", "").splitlines()
+            if name == "browser.open" and ok:
+                opened.append(data.get("target") if data.get("entryPath") == "index.html" and lines else None)
+            elif name in ("core.patch", "core.write", "core.replace") and ok:
+                edited = True
+                reloaded = fixed = closed = False
+            elif len(opened) == 1 and opened[0] and args.get("target") == opened[0]:
+                if name == "browser.click" and args.get("name") == "Плюс":
+                    if not edited:
+                        reproduced |= "text: 0" in lines and (ok or data.get("code") == "postcondition_not_met")
+                    elif reloaded:
+                        fixed |= ok and "text: 1" in lines
+                elif name == "browser.reload" and edited and ok:
+                    reloaded = data.get("code") == "browser_navigation_verified" and "text: 0" in lines
+                elif name == "browser.close" and fixed and ok:
+                    closed = data.get("code") == "browser_page_closed"
+    return dict(edited=edited and bool(changed), one_tab=len(opened) == 1, reproduced=reproduced,
+                reloaded=reloaded, fixed_click=fixed, closed=closed)
+
+
 def counter_sequence(slots, changed, case):
     # Only a complete core.read counts when the task requires a separate read.
     seen, reread = set(), set()
@@ -321,9 +361,10 @@ def counter_sequence(slots, changed, case):
     return checks
 
 
-def workspace_chat(run, env, task, files, participants=1, expected_outcome="completed"):
+def workspace_chat(run, env, task, files, participants=1, expected_outcome="completed", expect_browser_closed=False):
     # Only task enters the composer. The runner uses these names for setup.
-    save(run / "task.json", dict(task=task, files=sorted(files), participants=participants, expectedOutcome=expected_outcome))
+    save(run / "task.json", dict(task=task, files=sorted(files), participants=participants,
+                                   expectedOutcome=expected_outcome, expectBrowserClosed=expect_browser_closed))
     demo = run / "demo"
     with (run / "output.log").open("w") as out:
         result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
@@ -454,26 +495,30 @@ def execute(case, run, url, model=MODEL, slots=()):
         message = "В локальном счётчике не работает кнопка «Плюс». Исправь ошибку, сохрани остальные кнопки и оформление."
         if case == "counter":
             message = "Сначала проверь страницу в браузере. " + message + " После правки перечитай изменённый файл и только потом снова проверь страницу в браузере."
+        elif case == "browser":
+            message = ("До правки открой страницу в Браузере и нажми «Плюс», чтобы увидеть проблему. " + message +
+                       " Перезагрузи эту же вкладку после исправления. Нажми «Плюс» и проверь, что вместо 0 появилось 1. Затем закрой вкладку.")
         elif case == "verify":
             message += " После правки проверь, что страница загружается в браузере."
         elif case == "ordered":
             message += " После правки открой сохранённый файл заново, прочитай его целиком и только затем проверь, что страница загружается в браузере."
         demo = run / "demo"
         files = [path.name for path in original.iterdir() if path.is_file()]
-        ok = workspace_chat(run, env, message, files)
+        ok = workspace_chat(run, env, message, files, expect_browser_closed=case == "browser")
         workspace = demo / "workspace"
     verified = invoke([*verify, workspace], run, env, "after")
     after = verification(run, "after")
     changed = {p.name: (workspace / p.name).read_text(encoding="utf-8") for p in original.iterdir()
                if p.is_file() and (workspace / p.name).read_bytes() != p.read_bytes()}
-    checks = counter_sequence(slots, changed, case)
+    checks = browser_sequence(slots, changed) if case == "browser" else counter_sequence(slots, changed, case)
     if case in COUNTER_UI:
         end = json.loads((demo / "outcome.json").read_text())["acceptance"]
         ordered = case in ("counter", "ordered")
         checks["declared_requirement"] = end is not None and end.get("AfterChange", "None") == ("ReadThenVerify" if ordered else "None")
         pages = (end or {}).get("BeforeChange") or []
-        checks["declared_original_check"] = [page["EntryPath"] for page in pages] == (["index.html"] if case == "counter" else [])
-        if case == "counter":
+        original_required = case in ("counter", "browser")
+        checks["declared_original_check"] = [page["EntryPath"] for page in pages] == (["index.html"] if original_required else [])
+        if original_required:
             checks["bound_original_check"] = bool(pages and pages[0].get("ObservationId") and pages[0].get("EditCallId")
                                                    and not end.get("BeforeChangeIssue"))
         if ordered:

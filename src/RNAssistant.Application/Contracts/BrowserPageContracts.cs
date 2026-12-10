@@ -77,6 +77,7 @@ namespace RNAssistant.Application.Contracts
 
     public sealed class BrowserPageStateDto
     {
+        [JsonProperty("closeTab", DefaultValueHandling = DefaultValueHandling.Ignore)] public bool CloseTab { get; set; }
         [JsonProperty("nativeInputBlocked", DefaultValueHandling = DefaultValueHandling.Ignore)] public bool NativeInputBlocked { get; set; }
         [JsonProperty("visibleAttachment", NullValueHandling = NullValueHandling.Ignore)] public bool? VisibleAttachment { get; set; }
         [JsonProperty("browserTabId")] public string BrowserTabId { get; set; }

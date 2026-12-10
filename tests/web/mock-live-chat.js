@@ -31,7 +31,7 @@ async function enableTeam(page, participants) {
 }
 
 async function runWorkspace(page, panel, root, fixture, submit, finish) {
-  const { task, files, participants = 1, expectedOutcome = 'completed' } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
+  const { task, files, participants = 1, expectedOutcome = 'completed', expectBrowserClosed } = JSON.parse(fs.readFileSync(path.join(fixture, 'task.json'), 'utf8'));
   const workspace = path.join(root, 'workspace');
   for (const name of files)
     fs.copyFileSync(path.join(fixture, 'workspace', name), path.join(workspace, name));
@@ -55,6 +55,8 @@ async function runWorkspace(page, panel, root, fixture, submit, finish) {
   assert.equal(result.reason, 'model_finish');
   assert.equal(result.outcome, expectedOutcome);
   assert(result.answer, 'Missing final answer in the project chat');
+  const browserTabs = page.locator('[data-tab-panel-id^="browser:"]');
+  if (expectBrowserClosed) await browserTabs.waitFor({ state: 'detached', timeout: 5000 });
   await page.reload();
   await page.waitForFunction(expected => {
     const chat = window.RNAssistantProjectChats?.snapshot();
@@ -63,6 +65,10 @@ async function runWorkspace(page, panel, root, fixture, submit, finish) {
       chat.messages.some(item => item.Role === 'assistant' && item.Content === expected.answer);
   }, result);
   await panel.locator('[data-chat-node=messages]').getByText(task, { exact: true }).waitFor();
+  if (expectBrowserClosed) {
+    assert.equal(await browserTabs.count(), 0, 'Closed Browser tab restored');
+    console.log('PASS Browser tab removed before reload and absent after restore');
+  }
   console.log('PASS Workspace chat through MockDemo and reload');
 }
 

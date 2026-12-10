@@ -8,7 +8,7 @@ from cli_scenario import CLI, REPO, Scenario
 from conversation_transport import runtime_metadata
 
 
-def call(name, **arguments):
+def call(name, /, **arguments):
     return {"message": "Perform the checked file step.", "action": "execute", "reason": "Perform the checked step.",
             "tool_calls": [{"name": name, "arguments": arguments}]}
 

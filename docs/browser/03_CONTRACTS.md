@@ -145,8 +145,17 @@ names, capture limits, stale observations and targets outside the viewport.
 A completed click with a current post-action observation and an unmet or
 unspecified `expect` yields `ObservedAfterInput`. An unmet condition reports
 `postcondition_not_met` and returns the observation for the next action in the
-same run. After possible dispatch, a missing acknowledgement or current read-back
+same run. Runtime records `PostconditionNotMet` with the exact page identity.
+A verified change to that page, including a successful reload, allows the
+model to propose the same input again. Runtime never replays that input.
+After possible dispatch, a missing acknowledgement or current read-back
 yields `Unknown` and blocks further input on that tab.
+
+For agent `browser.close`, the receipt verifies session removal. Runtime sends
+`Closed` with `closeTab` for the addressed view. The view checks session,
+generation and revision, then closes through Dockview after any pending annotation
+save. Source invalidation retains its existing closed-page presentation.
+The Workspace Chromium fixture checks tab removal before and after layout restore.
 
 ModelContextCompiler matches exact durable media provenance to images in the detached
 request before attaching evidence. Raw refs stay outside the model request. Workspace

@@ -196,6 +196,7 @@ namespace RNAssistant.Application
                         case BrowserCommandKind.Reload: Navigate(page, page.History[page.Position].Owner, page.History[page.Position].Locator, false); break;
                         case BrowserCommandKind.Close:
                             page.State.Status = BrowserPageStatus.Closed; page.State.Attached = false;
+                            page.State.CloseTab = request.BeforeAgentDispatch != null;
                             if (page.State.Target?.Kind == BrowserTargetKind.InlineHtml)
                                 page.State.Message = "Интерактивный HTML закрыт. Скрипты остановлены.";
                             _pages.Remove(request.BrowserTabId); ReleasePage(page); break;

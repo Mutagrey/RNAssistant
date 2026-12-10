@@ -77,7 +77,11 @@
         await (target.source === "office" ? RNAssistantChatDrafts.flushOffice(target.sessionId) : RNAssistantChatDrafts.flushWorkspace(target));
         if (replacing) await discard(target, attachmentId(replacing)).catch(function () { notify("Новая аннотация сохранена; прежний снимок не удалён."); });
         updated(); return attachment;
-      } finally { busy = false; if (attachment && !attached) await discard(target, attachmentId(attachment)).catch(function () {}); }
+      } finally {
+        if (attachment && !attached) await discard(target, attachmentId(attachment)).catch(function () {});
+        busy = false;
+        if (options.onIdle) options.onIdle();
+      }
     }
     annotations = RNAssistantVisualAnnotations.create({ frame: options.viewport, inspector: inspector, stage: stage, context: {
       mount: options.root, browser: options.root, button: button, statusNode: status, source: source,

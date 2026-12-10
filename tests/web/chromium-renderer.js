@@ -24,8 +24,10 @@ async function run() {
     const context = await browser.newContext({ serviceWorkers: 'block', offline: true });
     const page = await context.newPage();
     context.on('page', popup => { if (popup !== page) popup.close().catch(() => {}); });
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
+    // A page exception is a diagnostic. The same automation as WebView2
+    // determines the input effect and checks the requested postcondition.
+    let pageError, resourceError;
+    page.on('pageerror', e => { pageError = e.message.slice(0, 1024); });
     const cdp = await context.newCDPSession(page);
     let world, point;
     async function evaluate(expression) {
@@ -45,7 +47,7 @@ async function run() {
           await context.route('**/*', route => {
             const url = route.request().url();
             if (route.request().method() !== 'GET' || !Object.hasOwn(input.members, url)) {
-              errors.push('Unexpected resource ' + url);
+              resourceError = 'Unexpected resource ' + url;
               return route.abort();
             }
             const member = input.members[url];
@@ -78,10 +80,12 @@ async function run() {
     for await (const line of readline.createInterface({ input: process.stdin })) {
       try {
         const value = await command(JSON.parse(line));
-        if (errors.length) throw new Error(errors.join('\n'));
-        process.stdout.write(JSON.stringify({ value }) + '\n');
+        if (resourceError) throw new Error(resourceError);
+        process.stdout.write(JSON.stringify({ value, pageError }) + '\n');
       } catch (error) {
-        process.stdout.write(JSON.stringify({ error: error.message }) + '\n');
+        process.stdout.write(JSON.stringify({ error: error.message, pageError }) + '\n');
+      } finally {
+        pageError = undefined;
       }
     }
   } finally {

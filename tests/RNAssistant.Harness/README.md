@@ -38,7 +38,9 @@ python3 tests/cli/compaction_resume_smoke.py
    повторное открытие и клик через тестовый Chromium renderer. Он использует
    тот же UI-сценарий, что и живая серия ниже. Соберите MockDemo, Harness и CLI,
    настройте Playwright и Chromium. Фикстура переносит CSV из макета Excel
-   в общий Workspace.
+   в общий Workspace. `before_change_smoke.py` проверяет также ошибку кнопки,
+   блокировку повтора, обновление той же страницы, новый клик и закрытие вкладки
+   до и после восстановления раскладки.
 
 ```bash
 dotnet "$harness" --excel-report-workflow-scripted "$run_dir/excel"
@@ -66,6 +68,7 @@ node tests/web/plugin-browser.test.js
 ```bash
 python3 tests/cli/system_pilot_smoke.py
 python3 tests/cli/system_pilot.py "$run_dir/pilot" edit verify ordered counter patch reread copy extract
+python3 tests/cli/system_pilot.py "$run_dir/pilot" browser
 python3 tests/cli/system_pilot.py "$run_dir/pilot" protocol demo excel
 python3 tests/cli/system_pilot.py "$run_dir/teams-live" solo agents team4 --limit 32
 python3 tests/cli/system_pilot.py "$run_dir/pilot" --report
@@ -88,6 +91,9 @@ RNA_MODEL=deepseek-v4.1-flash:cloud RNA_BASE_URL=http://127.0.0.1:11435/v1 dotne
 Chromium до первого запроса. Вкладка Browser показывает кадры отдельной
 страницы с зарегистрированными файлами проекта. Размер страницы задаёт
 первое окно. Доступны чтение, одиночный клик по имени, ручные клики и прокрутка.
+В сценарии `browser` агент получает обычное задание через чат. Стенд сверяет
+оба клика, правку, `browser.reload` и `browser.close` по журналу, проверяет
+закрытие в Dockview и отдельно прогоняет девять проверок сохранённой страницы.
 Для проверки используйте `node tests/web/mock-workspace-browser.test.js`.
 Локальный ответчик позволяет проверить доставку в два окна, перезагрузку,
 повторную регистрацию, нажатие, отмену и отказ связи без обращения к модели.

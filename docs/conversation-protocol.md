@@ -470,7 +470,10 @@ other effects; a requested effect needs an exact read-back observation. No extra
 claim-scope field is added to the wire.
 Browser managed writes can report `ObservedAfterInput` after completed input,
 cleanup and a fresh exact observation. An unmet postcondition preserves the
-observation on an error terminal. A confirmed dialog stop resolves the inspection
+observation on an error terminal. `PostconditionNotMet/Replan` keeps the exact
+page identity private. A verified change or restore with an exact impact on
+that page allows a fresh model proposal. Catalog changes and edits to source
+files alone leave the previous input blocked. A confirmed dialog stop resolves the inspection
 with the original replay guard still active.
 An admitted `finish/partial` after tool calls gets one bounded reconsideration while
 run budgets remain. Manual verification and a single outstanding criterion after
@@ -1684,8 +1687,8 @@ triggers automatic replay or establishes a physical mutation outcome.
 
 A confirmed tool result always returns to the Agent loop, including `ok:false`, so
 the model can explain failure, correct arguments or choose another tool. Runtime
-failures carry a typed class (`RejectedNoEffect`, `ConflictNoEffect`, `BusyNoEffect`
-or `ToolDefect`) and retry policy (`None`, `Replan`, `RefreshRequired`, `RetryLater`
+failures carry a typed class (`RejectedNoEffect`, `ConflictNoEffect`, `BusyNoEffect`,
+`ToolDefect`, `UnconfirmedEffect`, `InspectionUnavailable` or `PostconditionNotMet`) and retry policy (`None`, `Replan`, `RefreshRequired`, `RetryLater`
 or `ChangeRequired`). Identical failed calls stay blocked until their declared
 recovery is satisfied; repeated ignored recovery is bounded by the existing
 kernel progress guard. For typed `BusyNoEffect/RetryLater` the agent tool runtime

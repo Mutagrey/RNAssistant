@@ -50,11 +50,13 @@ namespace RNAssistant.MockDemo
                 ChatId = _projects.CreateProjectChat(new ProjectChatRequest {
                     WorkspaceId = WorkspaceId, Title = "Проверка HTML"
                 }).SessionId;
-                Renderer = new ChromiumReportRenderer(_bridge.OpenBrowserContent);
+                Renderer = new ChromiumReportRenderer(_bridge.OpenBrowserContent,
+                    error => Console.Error.WriteLine("Chromium page error " + JsonConvert.SerializeObject(error)));
             }
             _browser = new LocalBrowserPageRuntime(request => _bridge.ResolveBrowserLocator(request),
                 value => PostMessage(JsonConvert.SerializeObject(new BrowserPageStateMessage { Payload = value })),
                 owner => _bridge.BrowserTargets(owner, ""), request => PostMessage(JsonConvert.SerializeObject(request)), Renderer);
+            if (Renderer != null) Renderer.Navigate = _browser.ExecuteAsync;
             _bridge.Browser = _browser;
         }
 

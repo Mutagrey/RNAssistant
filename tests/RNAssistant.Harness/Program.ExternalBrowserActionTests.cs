@@ -146,6 +146,19 @@ namespace RNAssistant.Harness
                 var continued = execute(ExternalBrowserToolHandler.Fill, args, missed.ResourceEvidence);
                 AssertEqual(ToolExecutionOutcome.Ok, continued.Outcome, continued.Message);
                 AssertTrue(!source.Blocked, "an observed mismatch allows new input using the resulting page observation");
+                var retry = missed.Context.Call;
+                var mismatchProgress = JsonConvert.DeserializeObject<ToolExecutionProgress>(
+                    JsonConvert.SerializeObject(ToolExecutionProgress.Capture(missed)));
+                AssertEqual(ToolFailureKind.PostconditionNotMet, mismatchProgress.Recovery.FailureKind, "observed failure survives replay");
+                var mismatchTracker = new AgentProgressTracker();
+                mismatchTracker.Observe(retry, mismatchProgress, missed.Message, missed.ResourceEvidence, missed.ResourceEffect);
+                var changedCatalog = new ToolPolicySnapshot(retry.Name, "different-catalog", true);
+                AssertTrue(!mismatchTracker.CanDispatch(retry, out _, out _, out _, changedCatalog),
+                    "a catalog change cannot satisfy an observed page mismatch");
+                mismatchTracker.Observe(continued.Context.Call, ToolExecutionProgress.Capture(continued), continued.Message,
+                    continued.ResourceEvidence, continued.ResourceEffect);
+                AssertTrue(mismatchTracker.CanDispatch(retry, out _, out _, out _),
+                    "a verified change of the same page permits a new model-proposed input");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,
                     new { target = args.target, locator = "https://example.com/" }, continued.ResourceEvidence).Outcome, "network address is rejected before native preparation");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Navigate,

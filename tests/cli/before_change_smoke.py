@@ -20,7 +20,8 @@ def run(root, case):
         files = {"index.html": '<script src="app.js"></script>', "app.js": 'throw Error("original defect")',
                  "other.html": "<title>Other</title>"}
         if case == "interactive":
-            files["app.js"] = 'document.title = "Original"'
+            fixture = Path(__file__).parent / "fixtures/counter-repair"
+            files = {path.name: path.read_text() for path in fixture.iterdir() if path.is_file()}
         for name, text in files.items():
             (model.workspace / name).write_text(text)
         load = call("core.skills.load", id="skills.workspace.web.verify.repair")
@@ -31,13 +32,18 @@ def run(root, case):
             model.responses.extend([dict(load, after_change="read_then_verify"),
                                     read, call("web.verify", entryPath="other.html", before_change="index.html"), edit, verify, edit, read, verify, DONE])
         elif case == "interactive":
+            page = "Browser page: workspace"
+            click = call("browser.click", target=page, name="Плюс", expect={"kind": "text", "value": "1"})
+            edit = call("core.patch", targets=[{"target": "app.js", "edits": [{"old": "count += increment", "new": "count += 1"}]}])
             model.responses.extend([dict(load, before_change="index.html"), read,
                                     call("core.tools.read", id="html.project.register"),
-                                    call("html.project.register", entryPath="index.html", members=["index.html", "app.js"]),
+                                    call("html.project.register", entryPath="index.html", members=sorted(files)),
                                     call("core.find", type="browser", query="index.html"),
                                     call("core.tools.read", id="browser.open"),
                                     call("browser.open", target="Browser source: workspace · working · index.html"),
-                                    edit, verify, DONE])
+                                    call("core.tools.read", id="browser.click"), click, edit, click,
+                                    call("core.tools.read", id="browser.reload"), call("browser.reload", target=page), click,
+                                    call("core.tools.read", id="browser.close"), call("browser.close", target=page), DONE])
         else:
             partial = dict(DONE, assessment="partially_satisfied", message="The original page check was missed.")
             model.responses.extend([load, read, edit, dict(verify, before_change="index.html"), DONE, partial, partial])
@@ -46,9 +52,12 @@ def run(root, case):
                    RNA_RESPONSE_MODE="json_object", RNA_INSTRUCTION_ROLE="developer", RNA_CONTEXT_TOKENS="32768")
         env.pop("RNA_API_KEY", None)
         task = "Check the original page in the browser first. Fix app.js and check the page again."
+        if case == "interactive":
+            task = "Try the plus button in Browser, repair the counter, reload the same tab, verify the click and close the tab."
         if case == "diagnosis":
             task += " Reread the saved file before the final check."
-        ok = workspace_chat(root, env, task, files, expected_outcome="partial" if case == "late" else "completed")
+        ok = workspace_chat(root, env, task, files, expected_outcome="partial" if case == "late" else "completed",
+                            expect_browser_closed=case == "interactive")
         assert ok, ((root / "output.log").read_text()[-600:], model.errors)
         end = json.loads((root / "demo/outcome.json").read_text())["acceptance"]
         requests = model.requests
@@ -76,6 +85,14 @@ def run(root, case):
             else:
                 opened = tool_receipts(requests[7], historical=True)[-1]
                 assert opened["data"]["entryPath"] == "index.html" and check["evidence"] == opened["evidence"]
+                actions = [(r["name"], r["status"], (r.get("data") or {}).get("code"))
+                           for r in tool_receipts(requests[-1], historical=True)
+                           if r.get("name") in ("browser.click", "browser.reload", "browser.close")]
+                assert actions == [("browser.click", "error", "postcondition_not_met"),
+                                   ("browser.click", "error", "repeated_tool_failure"),
+                                   ("browser.reload", "ok", "browser_navigation_verified"),
+                                   ("browser.click", "ok", "browser_verified"),
+                                   ("browser.close", "ok", "browser_page_closed")], actions
         print("PASS Workspace original page", case)
 
 

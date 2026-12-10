@@ -33,12 +33,16 @@ namespace RNAssistant.Harness
         private readonly Func<BrowserTargetDescriptor, CancellationToken, BrowserContentSession> _open;
         private readonly ConcurrentDictionary<string, Page> _pages = new ConcurrentDictionary<string, Page>();
         private readonly SemaphoreSlim _updates = new SemaphoreSlim(1);
+        private readonly Action<string> _reportPageError;
         private bool _disposed;
+        internal Func<BrowserCommandPayload, CancellationToken, Task<BrowserPageStateDto>> Navigate { get; set; }
         public event Action<BrowserPageStateDto> Changed { add { } remove { } }
 
-        internal ChromiumReportRenderer(Func<BrowserTargetDescriptor, CancellationToken, BrowserContentSession> open)
+        internal ChromiumReportRenderer(Func<BrowserTargetDescriptor, CancellationToken, BrowserContentSession> open,
+            Action<string> reportPageError)
         {
             _open = open;
+            _reportPageError = reportPageError;
         }
 
         private static Process StartWorker()
@@ -76,14 +80,22 @@ namespace RNAssistant.Harness
             internal readonly SemaphoreSlim Gate = new SemaphoreSlim(1);
             internal BrowserObservation Read;
             internal string Prepared;
+            internal BrowserCommandKind? PreparedCommand;
+            internal DateTime PreparedAt;
+            internal long ControlRevision;
+            internal bool Blocked;
+            private readonly Action<string> _reportPageError;
             internal bool Visible;
             internal bool Manual;
             internal int Width, Height;
             private Process _worker;
 
-            internal Page(BrowserPageStateDto state, BrowserContentSession content)
+            internal Page(BrowserPageStateDto state, BrowserContentSession content, Action<string> reportPageError)
             {
                 Content = content;
+                _reportPageError = reportPageError;
+                Manual = state.ManualControl;
+                ControlRevision = state.ControlRevision;
                 state.Target.ContentRevision = content.Target.ContentRevision;
                 Handle = new BrowserPageHandle(state.OwnerScope.ChatId, state.SessionId, state.DocumentGeneration,
                     state.Title, false, state.BrowserTabId, state.OwnerScope, state.Target.ContentRevision, state.Target.SavedVersionId);
@@ -140,11 +152,34 @@ namespace RNAssistant.Harness
                     }
                 }
                 var reply = JObject.Parse(line);
+                if (reply["pageError"] != null) _reportPageError((string)reply["pageError"]);
                 if (reply["error"] != null) throw new InvalidOperationException((string)reply["error"]);
                 return reply["value"];
             }
 
-            internal void Invalidate() { Read = null; Prepared = null; }
+            internal void Invalidate() { Read = null; Prepared = null; PreparedCommand = null; }
+
+            internal void RequireControl()
+            {
+                if (Blocked || Manual || !Visible)
+                    throw new InvalidOperationException("Browser input requires a visible, unblocked page under agent control.");
+            }
+
+            internal void RequirePreparation(string id, bool navigation)
+            {
+                RequireControl();
+                if (string.IsNullOrEmpty(id) || id != Prepared || navigation != PreparedCommand.HasValue ||
+                    DateTime.UtcNow - PreparedAt > TimeSpan.FromSeconds(10))
+                    throw new InvalidOperationException("Stale preparation.");
+            }
+
+            internal async Task Resize(int width, int height, CancellationToken token)
+            {
+                Invalidate();
+                await Send(new { method = "resize", width, height }, token);
+                Width = width;
+                Height = height;
+            }
 
             private void StopWorker()
             {
@@ -182,11 +217,13 @@ namespace RNAssistant.Harness
             {
                 if (_disposed) throw new ObjectDisposedException(nameof(ChromiumReportRenderer));
                 string tab = state.BrowserTabId;
+                Page previous = null;
                 Page page;
                 if (_pages.TryGetValue(tab, out page) && (state.Status == BrowserPageStatus.Closed ||
                     page.Handle.SessionId != state.SessionId || page.Handle.DocumentGeneration != state.DocumentGeneration ||
                     !page.Handle.OwnerScope.Matches(state.OwnerScope)))
                 {
+                    if (page.Handle.SessionId == state.SessionId) previous = page;
                     await CloseAsync(tab);
                     page = null;
                 }
@@ -196,8 +233,17 @@ namespace RNAssistant.Harness
                     if (state.Status != BrowserPageStatus.Starting && state.Status != BrowserPageStatus.Ready) return state;
                     if (state.Target.Kind != BrowserTargetKind.WorkspaceHtmlProject)
                         throw new NotSupportedException("Этот стенд открывает HTML-проекты Workspace.");
-                    page = new Page(state, _open(state.Target, token));
-                    try { await page.OpenAsync(token); }
+                    page = new Page(state, _open(state.Target, token), _reportPageError);
+                    try
+                    {
+                        await page.OpenAsync(token);
+                        // Reload keeps the Dock attachment but replaces the document and worker.
+                        if (previous != null)
+                        {
+                            page.Visible = previous.Visible;
+                            if (previous.Width > 0) await page.Resize(previous.Width, previous.Height, token);
+                        }
+                    }
                     catch { page.Dispose(); throw; }
                     _pages[tab] = page;
                 }
@@ -212,6 +258,7 @@ namespace RNAssistant.Harness
                     }
                     if (command.Bounds != null)
                     {
+                        if (page.Visible != command.Bounds.Unobstructed) page.Invalidate();
                         page.Visible = command.Bounds.Unobstructed;
                         // All observing windows share one document. Pin its layout at first
                         // attachment so resizing a second window cannot stale an agent read.
@@ -219,12 +266,10 @@ namespace RNAssistant.Harness
                         {
                             var width = Math.Clamp((int)command.Bounds.Width, 1, 4096);
                             var height = Math.Clamp((int)command.Bounds.Height, 1, 2160);
-                            page.Invalidate();
-                            await page.Send(new { method = "resize", width, height }, token);
-                            page.Width = width;
-                            page.Height = height;
+                            await page.Resize(width, height, token);
                         }
                     }
+                    page.ControlRevision = state.ControlRevision;
                     state.Target.ContentRevision = page.Handle.ContentRevision;
                     state.ManualControl = page.Manual;
                     command.NativeAttachmentVisible = page.Visible;
@@ -302,8 +347,8 @@ namespace RNAssistant.Harness
             return new BrowserInspection {
                 Observation = page.Read,
                 Info = new BrowserReadInfo {
-                    Region = region ?? "Viewport", PageState = "ready", SemanticInputAvailable = !page.Manual,
-                    ImageUnavailable = "The test host exposes semantic inspection and clicks."
+                    Region = region ?? "Viewport", PageState = "ready", SemanticInputAvailable = page.Visible && !page.Manual && !page.Blocked,
+                    ImageUnavailable = "The test host supports semantic inspection, clicks, reload and close."
                 }
             };
         }
@@ -319,15 +364,24 @@ namespace RNAssistant.Harness
             return WithPage(target, token, async page =>
             {
                 page.Prepared = null;
-                if (request.Action != "click")
-                    throw new NotSupportedException("The test renderer does not implement " + request.Action + ". Only semantic clicks are available.");
-                if (request.Button != "left" || request.Count != 1 || request.Modifiers?.Length > 0 || request.Point != null)
-                    throw new NotSupportedException("The test renderer supports one unmodified left click on a named element.");
-                if (page.Manual || page.Read == null ||
-                    revision != ExternalBrowserResourceProvider.Revision(target, page.Read))
-                    throw new InvalidOperationException("A click requires agent control and a current observation.");
-                await page.Send(new { method = "prepare", observation = page.Read.ObservationId, id, request }, token);
+                page.PreparedCommand = null;
+                page.RequireControl();
+                if (page.Read == null || revision != ExternalBrowserResourceProvider.Revision(target, page.Read))
+                    throw new InvalidOperationException("Read the current Browser page before acting.");
+                switch (request.Action)
+                {
+                    case "reload": page.PreparedCommand = BrowserCommandKind.Reload; break;
+                    case "close": page.PreparedCommand = BrowserCommandKind.Close; break;
+                    case "click":
+                        if (request.Button != "left" || request.Count != 1 || request.Modifiers?.Length > 0 || request.Point != null)
+                            throw new NotSupportedException("The test renderer supports one unmodified left click on a named element.");
+                        await page.Send(new { method = "prepare", observation = page.Read.ObservationId, id, request }, token);
+                        break;
+                    default:
+                        throw new NotSupportedException("The test renderer supports click, reload and close.");
+                }
                 page.Prepared = id;
+                page.PreparedAt = DateTime.UtcNow;
                 return true;
             });
         }
@@ -335,10 +389,10 @@ namespace RNAssistant.Harness
         public Task<BrowserActionResult> ActAsync(BrowserPageHandle target, string id, Action beforeDispatch,
             CancellationToken token, bool navigation = false)
         {
+            if (navigation) return NavigateAsync(target, id, beforeDispatch, token);
             return WithPage(target, token, async page =>
             {
-                if (navigation || page.Manual || string.IsNullOrEmpty(id) || id != page.Prepared)
-                    throw new InvalidOperationException("Stale preparation.");
+                page.RequirePreparation(id, false);
                 page.Invalidate();
                 await page.Send(new { method = "admit", id }, token);
                 token.ThrowIfCancellationRequested();
@@ -349,11 +403,75 @@ namespace RNAssistant.Harness
             });
         }
 
+        private void AdmitNavigation(Page page, string id, Action dispatch, CancellationToken token)
+        {
+            if (!page.Gate.Wait(3000, token)) throw new InvalidOperationException("Browser input is busy.");
+            try
+            {
+                if (Find(page.Handle.BrowserTabId) != page) throw new InvalidOperationException("Stale Browser page.");
+                page.RequirePreparation(id, true);
+                page.Content.Validate();
+                token.ThrowIfCancellationRequested();
+                dispatch();
+                page.Blocked = true;
+                page.Invalidate();
+            }
+            finally { page.Gate.Release(); }
+        }
+
+        private async Task<BrowserActionResult> NavigateAsync(BrowserPageHandle target, string id, Action dispatch, CancellationToken token)
+        {
+            // Runtime serializes the command and calls UpdateAsync to retire the old
+            // worker. Release its gate before entering runtime, then admit exactly once
+            // at the runtime's dispatch boundary after any queued UI commands.
+            var command = await WithPage(target, token, page =>
+            {
+                page.RequirePreparation(id, true);
+                return Task.FromResult(new BrowserCommandPayload {
+                    Action = page.PreparedCommand.Value, BrowserTabId = target.BrowserTabId,
+                    SessionId = target.SessionId, OwnerScope = target.OwnerScope,
+                    Generation = target.DocumentGeneration, ControlRevision = page.ControlRevision,
+                    BeforeAgentDispatch = () => AdmitNavigation(page, id, dispatch, token)
+                });
+            });
+            var result = await Navigate(command, token);
+            if (result.SessionId != target.SessionId || result.BrowserTabId != target.BrowserTabId)
+                throw new InvalidOperationException("Browser session changed during navigation.");
+            if (command.Action == BrowserCommandKind.Close)
+            {
+                if (result.Status != BrowserPageStatus.Closed || TargetsFor(target.ChatId).Any(target.Matches))
+                    throw new InvalidOperationException("Browser close could not be verified.");
+                return new BrowserActionResult { Effect = BrowserActionEffect.VerifiedChange, Code = "browser_page_closed", Closed = true };
+            }
+            var current = Find(target.BrowserTabId).Handle;
+            if (!result.Attached || result.Status != BrowserPageStatus.Ready || current.SessionId != target.SessionId ||
+                !current.OwnerScope.Matches(target.OwnerScope) || current.DocumentGeneration != result.DocumentGeneration ||
+                current.DocumentGeneration <= target.DocumentGeneration)
+                throw new InvalidOperationException("Reload did not produce a fresh page in the same Browser session.");
+            try
+            {
+                return new BrowserActionResult {
+                    Effect = BrowserActionEffect.VerifiedChange, Code = "browser_navigation_verified",
+                    NavigationTarget = current, Inspection = await InspectAsync(current, null, false, token)
+                };
+            }
+            catch
+            {
+                BlockActions(current);
+                throw;
+            }
+        }
+
         public void BlockActions(BrowserPageHandle target)
         {
-            var page = Find(target.BrowserTabId);
+            if (target == null || !_pages.TryGetValue(target.BrowserTabId, out var page)) return;
             page.Gate.Wait();
-            try { if (page.Handle.Matches(target)) page.Invalidate(); }
+            try
+            {
+                if (!page.Handle.Matches(target)) return;
+                page.Blocked = true;
+                page.Invalidate();
+            }
             finally { page.Gate.Release(); }
         }
 

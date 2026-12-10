@@ -16,7 +16,8 @@ namespace RNAssistant.Core.Tools
         BusyNoEffect,
         ToolDefect,
         UnconfirmedEffect,
-        InspectionUnavailable
+        InspectionUnavailable,
+        PostconditionNotMet
     }
 
     [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
@@ -83,6 +84,9 @@ namespace RNAssistant.Core.Tools
                 readScope != ToolRecoveryReadScope.None &&
                 (resourceIdentity == null || string.IsNullOrWhiteSpace(semanticTarget)))
                 throw new ArgumentException("A recovery read requires an exact state and semantic target.");
+            if (failureKind == ToolFailureKind.PostconditionNotMet &&
+                (retryPolicy != ToolRetryPolicy.Replan || resourceIdentity == null))
+                throw new ArgumentException("An observed mismatch requires replanning against the exact affected resource.");
             if (failureKind == ToolFailureKind.ConflictNoEffect &&
                 (resourceIdentity == null || string.IsNullOrWhiteSpace(view) ||
                  string.IsNullOrWhiteSpace(semanticTarget)))
@@ -187,7 +191,8 @@ namespace RNAssistant.Core.Tools
             if (RetryPolicy == ToolRetryPolicy.Replan)
                 return ResourceIdentity != null && effect != null &&
                     (effect.Outcome == ResourceEffectOutcome.VerifiedChanged || effect.Outcome == ResourceEffectOutcome.Restored) &&
-                    effect.Impacts.Any(impact => impact.Identity.Equals(ResourceIdentity));
+                    effect.Impacts.Any(impact => impact.Identity.Equals(ResourceIdentity) &&
+                        (FailureKind != ToolFailureKind.PostconditionNotMet || impact.Relation == ResourceImpactRelation.Exact));
             if (RetryPolicy != ToolRetryPolicy.RefreshRequired || ResourceIdentity == null) return false;
             return (observations ?? new ResourceEvidence[0]).Any(IsSatisfiedBy) ||
                 effect != null && (effect.Outcome == ResourceEffectOutcome.VerifiedChanged ||

@@ -126,6 +126,15 @@ const {withPreviewPage} = require('./preview-session');
     assert.equal(await page.getByRole('menu',{name:'Связать страницу с чатом'}).count(),0,'late chat choices cannot bind a different page generation');
     assert.ok(await page.evaluate(()=>localStorage.getItem('rnassistant.ui.dock.s1.v1').includes('"chatBound":false')),'restored unbound pages do not regain old agent access');
 
+    await page.evaluate(() => {
+      const page = localProbe.pages.get('tab-one');
+      const closed = { ...page, status: 'Closed', closeTab: true, revision: page.revision + 1 };
+      RNAssistantBrowser.apply({ ...closed, sessionId: 'expired' });
+      RNAssistantBrowser.apply({ ...closed, documentGeneration: page.documentGeneration - 1 });
+      RNAssistantBrowser.apply({ ...closed, revision: page.revision - 1 });
+    });
+    assert.ok(await page.evaluate(() => RNAssistantDockWorkspace.getView('browser:tab-one')?.route().sessionId),
+      'late close cannot detach the current page');
     await page.evaluate(()=>RNAssistantDockWorkspace.close('browser:tab-one'));
     await page.waitForFunction(()=>localProbe.calls.some(c=>c.action==='Close'));
     assert.deepEqual(errors,[]);

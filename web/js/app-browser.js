@@ -169,6 +169,7 @@
     shell.setProviderToolbar(surface.bar);
     shell.setCommonActions(surface.actions);
     var annotationHost = RNAssistantBrowserAnnotations.create({ root: root, viewport: viewport, surface: surface, send: send, command: command,
+      onIdle: closeRequestedTab,
       isCurrent: function () { return active && !disposed; }, isPreview: function () { return selectedMode === "preview"; }, layout: layoutNative,
       preview: function () { if (selectedMode !== "preview") selectMode("preview"); },
       chooseChat: function (anchor, onBound) { changeDiscussion(anchor, onBound).catch(fail); },
@@ -630,9 +631,14 @@
         throw error;
       } finally { if (loadingSource === read) { loadingSource = null; renderLoading(); } }
     }
+    function closeRequestedTab() {
+      if (!disposed && current && current.status === "Closed" && current.closeTab)
+        RNAssistantDockWorkspace.close(key(target));
+    }
     function apply(value) {
       if (disposed || !value || value.browserTabId !== target.browserTabId || session && value.sessionId !== session ||
-          current && value.revision < current.revision) return;
+          current && current.sessionId === session &&
+          (value.revision < current.revision || value.documentGeneration < current.documentGeneration)) return;
       if (!session) return; // Open response establishes ownership before events are admitted.
       var placementInvalidated = value.layoutRevision > (current && current.layoutRevision || 0);
       if (!current || (current.target && current.target.documentId) !== (value.target && value.target.documentId)) {
@@ -647,7 +653,10 @@
         var inline = target.inline && inlineHtmlPreviews.get(target.browserTabId);
         if (inline && !restarting) inline.html = null;
         loading.hidden = true; loading.textContent = "";
-        stopReads(); fail(value.message || "Страница закрыта вместе с исходным контекстом."); return; }
+        stopReads();
+        if (value.closeTab) closeRequestedTab();
+        else fail(value.message || "Страница закрыта вместе с исходным контекстом.");
+        return; }
       if (targetGeneration !== value.documentGeneration) { stopReads(); sourcePage = null; RNAssistantViewerRegistry.unmount(source); source.replaceChildren();
         clearHomeSuggestions();
         resetFileList();
@@ -684,7 +693,7 @@
       return value;
     }
     async function open() {
-      if (session || opening || disposed || !active || target.managedOpen || target.inline && current && current.status === "Closed") return opening;
+      if (session || opening || disposed || !active || target.managedOpen || current && current.status === "Closed" && (target.inline || current.closeTab)) return opening;
       opening = (async function () {
         if (!state.bridgeToken && state.initializePromise) await state.initializePromise;
         if (disposed || !active) return;

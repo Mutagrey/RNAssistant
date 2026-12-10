@@ -289,19 +289,27 @@ namespace RNAssistant.Office.Tools
             var resources = read?.ResourceRefs;
             RuntimeResult result;
             ToolEffectEvidence effect;
+            ToolRecoveryContract recovery = null;
+            var page = new ResourceIdentity(ResourceUri.Create("browser", target.ChatId, target.SessionId));
             switch (native.Effect)
             {
                 case BrowserActionEffect.VerifiedChange:
                 case BrowserActionEffect.VerifiedNoChange:
                     effect = native.Effect == BrowserActionEffect.VerifiedChange ? ToolEffectEvidence.VerifiedChange : ToolEffectEvidence.VerifiedNoChange;
-                    result = RuntimeResult.Ok(read == null ? "The browser action passed its read-back check. Inspect the page before another action." :
+                    result = RuntimeResult.Ok(native.Closed ? "The Browser page session was closed." :
+                        read == null ? "The browser action passed its read-back check. Inspect the page before another action." :
                         "The browser action passed its read-back check. The observation describes the current page.", data, resources);
                     break;
                 case BrowserActionEffect.ObservedAfterInput when read != null:
                     effect = ToolEffectEvidence.ObservedAfterInput;
-                    result = native.Code == "postcondition_not_met"
-                        ? RuntimeResult.Error("Browser input completed. The requested condition did not match; use the observation to reassess before any further input.", data, resources)
-                        : RuntimeResult.Ok("Browser input completed and the resulting page state was observed.", data, resources);
+                    if (native.Code == "postcondition_not_met")
+                    {
+                        recovery = new ToolRecoveryContract(ToolFailureKind.PostconditionNotMet, ToolRetryPolicy.Replan,
+                            page, semanticTarget: target.Target);
+                        result = RuntimeResult.Error("Browser input completed. The requested condition did not match. " +
+                            "Use the observation to reassess. The same input can be requested again after a verified page change.", data, resources);
+                    }
+                    else result = RuntimeResult.Ok("Browser input completed and the resulting page state was observed.", data, resources);
                     break;
                 case BrowserActionEffect.Rejected:
                     effect = ToolEffectEvidence.None;
@@ -315,8 +323,7 @@ namespace RNAssistant.Office.Tools
                     break;
             }
             var evidence = ObservationEvidence(read, callId);
-            var readBack = native.Closed ? new[] { new ResourceMutationReadBack(
-                new ResourceIdentity(ResourceUri.Create("browser", target.ChatId, target.SessionId)), false) } :
+            var readBack = native.Closed ? new[] { new ResourceMutationReadBack(page, false) } :
                 effect == ToolEffectEvidence.Unknown ? new ResourceMutationReadBack[0] : LiveReadBack(read);
             if (native.Operation != null && _provider != null)
             {
@@ -326,7 +333,7 @@ namespace RNAssistant.Office.Tools
                     readBack = readBack.Concat(new[] { new ResourceMutationReadBack(operation.Resource.Identity, true,
                         operation.View, operation.ContentSha256, operation.Payload, operation.Coverage, revision: operation.Resource) });
             }
-            return new ToolHandlerResult(result, effect, resourceEvidence: evidence, resourceReadBack: readBack);
+            return new ToolHandlerResult(result, effect, resourceEvidence: evidence, resourceReadBack: readBack, recovery: recovery);
         }
 
         private static ResourceReadProjection ProjectInspection(ResourceReadSelection selection, BrowserPageHandle target)

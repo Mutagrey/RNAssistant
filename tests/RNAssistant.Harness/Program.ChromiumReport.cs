@@ -20,10 +20,13 @@ namespace RNAssistant.Harness
                 File.Copy(file, Path.Combine(workspace.RootPath, "index.html"));
                 workspaces.SetHtmlProjectDefinition(workspace, null, new HtmlProjectDefinition {
                     EntryPath = "index.html", Members = new[] { "index.html" } });
-                using (var projects = new PluginApplicationService(paths))
-                using (var runtime = new LocalBrowserPageRuntime(request => projects.ResolveBrowserLocator(request),
-                    null, renderer: new ChromiumReportRenderer(projects.OpenBrowserContent)))
+                string pageError = null;
+                var projects = new PluginApplicationService(paths);
+                var renderer = new ChromiumReportRenderer(projects.OpenBrowserContent, error => pageError = error);
+                using (projects)
+                using (var runtime = new LocalBrowserPageRuntime(projects.ResolveBrowserLocator, null, renderer: renderer))
                 {
+                    renderer.Navigate = runtime.ExecuteAsync;
                     var owner = new BrowserOwnerScope { Kind = BrowserOwnerKind.User, ScopeId = "local" };
                     var token = CancellationToken.None;
                     var page = runtime.ExecuteAsync(new BrowserCommandPayload { Action = BrowserCommandKind.Open,
@@ -45,6 +48,7 @@ namespace RNAssistant.Harness
                     AssertEqual(BrowserActionEffect.VerifiedChange, result.Effect, result.Code);
                     RuntimeThrows<InvalidOperationException>(() => runtime.ActAsync(handle, "show", () => dispatches++, token).GetAwaiter().GetResult());
                     AssertEqual(1, dispatches, "a prepared click is single-use");
+                    AssertTrue(pageError == null, pageError);
                     runtime.ExecuteAsync(new BrowserCommandPayload { Action = BrowserCommandKind.Close,
                         BrowserTabId = page.BrowserTabId, SessionId = page.SessionId }, token).GetAwaiter().GetResult();
                     RuntimeThrows<InvalidOperationException>(() => runtime.ReadAsync(handle, token).GetAwaiter().GetResult());

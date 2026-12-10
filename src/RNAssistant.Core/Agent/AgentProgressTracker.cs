@@ -110,7 +110,10 @@ namespace RNAssistant.Core.Agent
                 return true;
             }
             var admission = policy?.AdmissionRevision ?? policy?.Revision;
+            // A new tool catalog can repair an admission refusal. An observed
+            // mismatch needs a verified change of the target itself.
             if (previous.Recovery?.RetryPolicy == ToolRetryPolicy.Replan &&
+                previous.Recovery.FailureKind != ToolFailureKind.PostconditionNotMet &&
                 previous.AdmissionRevision != null && admission != null && previous.AdmissionRevision != admission)
             {
                 _failures.Remove(key);
