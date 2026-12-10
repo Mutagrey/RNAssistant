@@ -30,12 +30,24 @@ namespace RNAssistant.Harness
             }));
             var legacyTool = tool.Clone();
             legacyTool.ArgumentSchemaJson = legacy.ToString(Formatting.None);
+            AssertTrue(ToolSchemaSupport.CompactArguments(legacyTool) == null,
+                "oversized alternatives stay on explicit discovery instead of dropping branches");
             var prompt = ToolSchemaSupport.ForPrompt(schema);
             AssertTrue(JToken.DeepEquals(schema, prompt), "prompt retains the common closed object and requirement fragments");
             AssertTrue(prompt.ToString(Formatting.None).Length < ToolSchemaSupport.ForPrompt(legacy).ToString(Formatting.None).Length / 3,
                 "repeated field definitions are removed from the prompt schema");
             var context = new ModelProtocolCallContext(new string[0]);
             var parser = new ConversationResponseParser();
+            var write = OfficeToolCatalog.ForHost("Excel").Single(item => item.Id == "excel.range.write");
+            var mixed = ModelProtocolWire.WriteAcceptedCall("Write a scalar.", "",
+                new ConversationToolCall { Name = write.Id, Arguments = JObject.Parse(
+                    "{kind:'value',sheet:'Data',address:'A1',value:42,formula:'=42'}") });
+            AssertTrue(!parser.Parse(mixed, new[] { write }, new[] { write }, context).Success,
+                "combining fields from separate write branches is rejected before dispatch");
+            AssertTrue(!ToolSchemaSupport.ValidateArguments(JObject.Parse("{autoFit:'all'}"), schema, false, out error),
+                "invalid option rejected");
+            AssertContains(error, "$.autoFit", "repair names the supplied option");
+            AssertContains(error, "columns", "repair includes legal enum values");
             var strict = ToolSchemaSupport.ForStructuredOutput(schema);
             AssertTrue(JToken.DeepEquals(ToolSchemaSupport.ForStructuredOutput(legacy), strict),
                 "strict output keeps exactly the previous constraints and nullable fields");
@@ -103,14 +115,32 @@ namespace RNAssistant.Harness
                 "; strict unchanged " + strict.ToString(Formatting.None).Length + "; revision " + CapabilityCatalogService.Revision(tool));
 
             var inherited = (JObject)schema.DeepClone(); inherited["required"] = new JArray("address");
+            var grouped = (JObject)inherited.DeepClone();
+            grouped["anyOf"] = JArray.Parse("[{required:['bold','italic']},{required:['autoFit']}]");
+            var groupedTool = tool.Clone();
+            groupedTool.ArgumentSchemaJson = grouped.ToString(Formatting.None);
+            var signature = ToolSchemaSupport.CompactArguments(groupedTool);
+            AssertContains(signature, "address,", "common required field remains mandatory");
+            AssertContains(signature, "requires (bold and italic) or autoFit", "groups retain conjunctions");
+            AssertTrue(!ToolSchemaSupport.ValidateArguments(JObject.Parse("{address:'A1',bold:false}"), grouped, false, out error),
+                "a partial group cannot satisfy the contract");
+            AssertContains(error, "requires (bold and italic) or autoFit", "repair gives the same choices as the prompt");
             AssertTrue(!ToolSchemaSupport.ValidateArguments(JObject.Parse("{bold:false}"), inherited, false, out error),
                 "branch requirements retain parent requirements");
             AssertTrue(ToolSchemaSupport.ValidateArguments(JObject.Parse("{address:'A1',bold:false}"), inherited, false, out error),
                 "parent and branch requirements can be satisfied together");
             inherited["properties"]["address"]["default"] = "A1";
+            var incomplete = new JObject();
+            AssertTrue(!ToolSchemaSupport.ValidateArguments(incomplete, inherited, true, out error) && !incomplete.HasValues,
+                "failed group validation leaves defaults unpublished");
+            AssertContains(error, "requires numberFormat or bold", "dispatch and parser report the same choices");
             var withDefault = JObject.Parse("{bold:false}");
             AssertTrue(ToolSchemaSupport.ValidateArguments(withDefault, inherited, true, out error) && (string)withDefault["address"] == "A1",
                 "shared parent defaults are applied only when requested");
+            inherited["properties"]["bold"]["default"] = false;
+            var defaultOption = new JObject();
+            AssertTrue(ToolSchemaSupport.ValidateArguments(defaultOption, inherited, true, out error) && (bool?)defaultOption["bold"] == false,
+                "an applied default can satisfy a required group");
 
             foreach (var mutation in new Action<JObject>[] {
                 value => value["anyOf"][0]["required"] = new JArray("unknown"),

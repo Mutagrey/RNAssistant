@@ -858,33 +858,45 @@ namespace RNAssistant.Harness
                 var write = ModelProtocolWire.WriteAcceptedCall("Write the requested value.", "",
                     call("excel.range.write", new JObject {
                         ["kind"] = "value", ["sheet"] = "Data", ["address"] = "D1", ["value"] = "42" }));
-                var script = new Queue<string>(new[] {
-                    write,
-                    ModelProtocolWire.Write(new ConversationResponse(ConversationResponse.ExecuteAction,
+                var strict = responseMode == AgentResponseModes.JsonSchema;
+                var script = new Queue<string>();
+                if (strict)
+                {
+                    script.Enqueue(write);
+                    script.Enqueue(ModelProtocolWire.Write(new ConversationResponse(ConversationResponse.ExecuteAction,
                         "Read both independent tool schemas.", "", new[] {
                         call(CapabilityToolCatalog.ReadToolId, new JObject { ["id"] = "excel.range.write" }),
-                        call(CapabilityToolCatalog.ReadToolId, new JObject { ["id"] = "excel.range.format" }) })),
-                    write,
-                    ModelProtocolWire.WriteAcceptedCall("Format the written cell.", "",
-                        call("excel.range.format", new JObject {
-                            ["sheet"] = "Data", ["address"] = "D1", ["bold"] = true })),
-                    null // Generate finish after terminal call IDs are assigned.
-                });
+                        call(CapabilityToolCatalog.ReadToolId, new JObject { ["id"] = "excel.range.format" }) })));
+                }
+                script.Enqueue(write);
+                script.Enqueue(ModelProtocolWire.WriteAcceptedCall("Format the written cell.", "",
+                    call("excel.range.format", new JObject {
+                        ["sheet"] = "Data", ["address"] = "D1", ["bold"] = true })));
+                script.Enqueue(null); // Generate finish after terminal call IDs are assigned.
                 var requests = 0;
                 LlmCompletionDelegate complete = (config, messages, options, stream, token) =>
                 {
                     requests++;
-                    AssertTrue(script.Count > 0, "Excel admission needs only the deliberate unloaded-call repair");
+                    AssertTrue(script.Count > 0, "unexpected extra model request for Excel admission");
                     var callable = session.LastContextReceipt.Arsenal.Tools.Select(tool => tool.Id).ToArray();
                     foreach (var id in new[] { "excel.range.write", "excel.range.format" })
-                        AssertEqual(requests >= 3, callable.Contains(id), "direct Excel schema is callable only after admission: " + id);
-                    if (requests == 2)
+                        AssertEqual(!strict || requests >= 3, callable.Contains(id), "exact Excel admission: " + id);
+                    if (!strict && requests == 1)
+                    {
+                        var prompt = FlattenSimple(messages);
+                        AssertContains(prompt, "{kind:\"value\",sheet,address,value:(string|number|boolean|null)} or " +
+                            "{kind:\"formula\",sheet,address,formula} or {kind:\"table\",sheet,address,values:(string|number|boolean|null)[][]}",
+                            "each write mode exposes only its own fields");
+                        AssertContains(prompt, "autoFit?:(\"columns\"|\"rows\"|\"both\")", "format includes legal values");
+                        AssertContains(prompt, "requires numberFormat or bold or italic", "format needs at least one option");
+                    }
+                    if (strict && requests == 2)
                     {
                         AssertContains(FlattenSimple(messages), "Call core.tools.read", "direct tools retain their exact recovery route");
                         AssertEqual(0, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelWriteApplyOperation),
                             "guessed tool cannot mutate before admission");
                     }
-                    if (requests == 3)
+                    if (strict && requests == 3)
                     {
                         AssertContains(FlattenSimple(messages), "\"admitted\":true", "batched discovery admits both exact schemas together");
                         var receipts = 0;
@@ -909,7 +921,7 @@ namespace RNAssistant.Harness
                     ChatModes.Agent, "Запиши 42 в Data!D1 и выдели жирным.", session, NewContext(adapter), settings,
                     OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(), null).GetAwaiter().GetResult();
                 AssertEqual(AgentResponseStatuses.Completed, result.ResponseStatus, "direct Excel workflow completes: " + result.AssistantText);
-                AssertEqual(5, requests, "batched schema reads cost one model step for both tools");
+                AssertEqual(strict ? 5 : 3, requests, "only strict mode needs the deliberate repair and batched schema read");
                 AssertEqual(0, session.LastRun.SelectedSkills.Count, "standalone Excel tools need no skill");
                 AssertEqual(1, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelWriteApplyOperation), "write executes once");
                 AssertEqual(1, adapter.ExcelBackendCalls.Count(operation => operation == FakeOfficeAdapter.ExcelRangeMutationApplyOperation), "format executes once");

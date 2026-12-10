@@ -19,12 +19,30 @@ namespace RNAssistant.Core.Tools
             StringComparer.Ordinal);
 
         // A prompt hint only. The parser and dispatcher always use the full contract.
-        // Leave alternatives and open shapes to explicit schema discovery.
         internal static string CompactArguments(ToolCatalogEntry tool)
         {
+            const int maxShapeLength = 288;
             if (!TryParse(tool, out var schema, out _)) return null;
-            var shape = ArgumentShape(schema);
-            if (shape == null || shape.Length > 224) return null;
+            var alternatives = schema["anyOf"] as JArray;
+            if (alternatives != null && !HasRequiredOnlyAlternatives(schema))
+            {
+                // Each branch owns its fields. A union of property names would
+                // suggest combinations that no single branch accepts.
+                var branches = new List<string>();
+                foreach (var branch in alternatives.OfType<JObject>())
+                {
+                    if ((string)(branch["type"] as JValue) != "object" || branch["anyOf"] != null) return null;
+                    var variant = ObjectShape(branch);
+                    if (variant == null || branches.Contains(variant)) return null;
+                    branches.Add(variant);
+                }
+                var choices = string.Join(" or ", branches);
+                return choices.Length <= maxShapeLength ? choices : null;
+            }
+            var shape = ObjectShape(schema);
+            if (shape == null) return null;
+            if (alternatives != null) shape += RequiredChoices(alternatives);
+            if (shape.Length > maxShapeLength) return null;
             // A lone selector such as "target" often names a specific discovery
             // result. Keep its meaning when omitting the full descriptor.
             var fields = (JObject)schema["properties"];
@@ -35,7 +53,21 @@ namespace RNAssistant.Core.Tools
 
         private static string ArgumentShape(JObject schema)
         {
-            if (schema == null || schema["anyOf"] != null || schema["const"] != null) return null;
+            if (schema == null || schema["anyOf"] != null) return null;
+            if (schema["const"] is JToken literal)
+                return literal is JValue ? literal.ToString(Formatting.None) : null;
+            if (schema["enum"] is JArray allowed)
+            {
+                if (allowed.Count == 0 || allowed.Any(value => !(value is JValue))) return null;
+                if (allowed.Count == 1) return allowed[0].ToString(Formatting.None);
+                return "(" + string.Join("|", allowed.Select(value => value.ToString(Formatting.None))) + ")";
+            }
+            if (schema["type"] is JArray types)
+            {
+                if (ContainsType(types, "array") || ContainsType(types, "object") ||
+                    schema["minimum"] != null || schema["maximum"] != null) return null;
+                return "(" + string.Join("|", types.Values<string>()) + ")";
+            }
             var type = (string)(schema["type"] as JValue);
             switch (type)
             {
@@ -47,22 +79,39 @@ namespace RNAssistant.Core.Tools
                 case "array":
                     var item = ArgumentShape(schema["items"] as JObject);
                     return item == null ? null : item + "[]";
-                case "object":
-                    if ((bool?)schema["additionalProperties"] != false || !(schema["properties"] is JObject properties))
-                        return null;
-                    var required = new HashSet<string>((schema["required"] as JArray ?? new JArray()).Values<string>(), StringComparer.Ordinal);
-                    var fields = new List<string>();
-                    foreach (var property in properties.Properties())
-                    {
-                        if (!Regex.IsMatch(property.Name, @"\A[A-Za-z_][A-Za-z0-9_]*\z")) return null;
-                        var shape = ArgumentShape(property.Value as JObject);
-                        if (shape == null) return null;
-                        fields.Add(property.Name + (required.Contains(property.Name) ? "" : "?") +
-                            (shape == "string" ? "" : ":" + shape));
-                    }
-                    return "{" + string.Join(",", fields) + "}";
+                case "object": return ObjectShape(schema);
                 default: return null;
             }
+        }
+
+        private static string ObjectShape(JObject schema)
+        {
+            if (schema["const"] != null || schema["enum"] != null ||
+                (bool?)schema["additionalProperties"] != false || !(schema["properties"] is JObject properties))
+                return null;
+            var required = new HashSet<string>((schema["required"] as JArray ?? new JArray()).Values<string>(), StringComparer.Ordinal);
+            var fields = new List<string>();
+            foreach (var property in properties.Properties())
+            {
+                if (!Regex.IsMatch(property.Name, @"\A[A-Za-z_][A-Za-z0-9_]*\z")) return null;
+                var shape = ArgumentShape(property.Value as JObject);
+                if (shape == null) return null;
+                fields.Add(property.Name + (required.Contains(property.Name) ? "" : "?") +
+                    (shape == "string" ? "" : ":" + shape));
+            }
+            return "{" + string.Join(",", fields) + "}";
+        }
+
+        private static string RequiredChoices(JArray alternatives)
+        {
+            var groups = new List<string>();
+            foreach (var branch in alternatives)
+            {
+                var names = branch["required"].Values<string>().ToArray();
+                if (names.Length == 0) return "";
+                groups.Add(names.Length == 1 ? names[0] : "(" + string.Join(" and ", names) + ")");
+            }
+            return " requires " + string.Join(" or ", groups);
         }
 
         public static bool TryParse(ToolCatalogEntry tool, out JObject schema, out string error)
@@ -434,34 +483,51 @@ namespace RNAssistant.Core.Tools
         {
             error = null;
             var anyOf = schema["anyOf"] as JArray;
-            if (anyOf != null)
+            if (anyOf == null) return ValidateSingleValue(value, schema, path, applyDefaults, out error);
+            if (value is JObject supplied && HasRequiredOnlyAlternatives(schema))
             {
-                string firstError = null;
-                string discriminatorError = null;
-                string closestError = null;
-                var closestScore = int.MinValue;
-                foreach (var candidate in EffectiveAlternatives(schema))
+                // All groups share the same fields and defaults. Validate them
+                // once and publish defaults only after a whole group matches.
+                var candidate = (JObject)supplied.DeepClone();
+                if (!ValidateSingleValue(candidate, schema, path, applyDefaults, out error)) return false;
+                if (!anyOf.Any(group => group["required"].Values<string>().All(name => candidate[name] != null)))
                 {
-                    string candidateError;
-                    var clone = value == null ? null : value.DeepClone();
-                    if (ValidateValue(clone, candidate, path, applyDefaults, out candidateError))
-                    {
-                        CopyValidatedValue(value, clone);
-                        return true;
-                    }
-                    if (firstError == null) firstError = candidateError;
-                    if (MatchesDiscriminator(value, candidate)) discriminatorError = candidateError;
-                    var score = AlternativeMatchScore(value, candidate);
-                    if (score > closestScore)
-                    {
-                        closestScore = score;
-                        closestError = candidateError;
-                    }
+                    error = path + RequiredChoices(anyOf) + ".";
+                    return false;
                 }
-                error = discriminatorError ?? closestError ?? firstError ?? path + " does not match any allowed schema.";
-                return false;
+                CopyValidatedValue(supplied, candidate);
+                return true;
             }
 
+            string firstError = null;
+            string discriminatorError = null;
+            string closestError = null;
+            var closestScore = int.MinValue;
+            foreach (var candidate in EffectiveAlternatives(schema))
+            {
+                string candidateError;
+                var clone = value == null ? null : value.DeepClone();
+                if (ValidateValue(clone, candidate, path, applyDefaults, out candidateError))
+                {
+                    CopyValidatedValue(value, clone);
+                    return true;
+                }
+                if (firstError == null) firstError = candidateError;
+                if (MatchesDiscriminator(value, candidate)) discriminatorError = candidateError;
+                var score = AlternativeMatchScore(value, candidate);
+                if (score > closestScore)
+                {
+                    closestScore = score;
+                    closestError = candidateError;
+                }
+            }
+            error = discriminatorError ?? closestError ?? firstError ?? path + " does not match any allowed schema.";
+            return false;
+        }
+
+        private static bool ValidateSingleValue(JToken value, JObject schema, string path, bool applyDefaults, out string error)
+        {
+            error = null;
             if (!MatchesType(value, schema["type"]))
             {
                 error = path + " has the wrong JSON type. Expected " + schema["type"]?.ToString(Formatting.None) + ".";
@@ -1034,7 +1100,7 @@ namespace RNAssistant.Core.Tools
 
         // Requirement fragments constrain the shared closed object. Complete
         // alternatives retain their existing branch-owned properties/defaults.
-        // Both argument validation and optional-null removal use this same view.
+        // Normalization and strict projection need the expanded alternatives.
         private static IEnumerable<JObject> EffectiveAlternatives(JObject schema)
         {
             var shared = HasRequiredOnlyAlternatives(schema);

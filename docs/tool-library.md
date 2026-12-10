@@ -280,7 +280,13 @@ Office и Workspace предлагают часть встроенных Direct-
 Для единственного аргумента сохраняется его короткое описание. Модель решает,
 достаточно ли этого для вызова. За подробностями доступен `core.tools.read`.
 
-Кандидат должен иметь закрытую форму без альтернатив, длиной до 224 символов.
+В корневом `anyOf` полные закрытые варианты показываются отдельными объектами.
+Например, у `excel.range.write` каждому `kind` соответствует свой набор полей.
+Для общей схемы с условиями `required` поля показаны один раз, затем перечислены
+допустимые сочетания. Можно выполнить несколько условий сразу. Скалярные
+`enum`, `const` и объединения типов видны в сигнатуре. Если вложенную
+альтернативу нельзя представить или вся форма длиннее 288 символов, для
+прямого вызова нужна полная схема.
 Краткое описание единственного аргумента ограничено 160 символами. На текст
 сигнатур выделено до 1/24 входного бюджета, сверх уже имеющегося списка ID.
 Полный запрос проходит обычный контроль размера. Команды с исполнением кода,
@@ -294,7 +300,7 @@ Office и Workspace предлагают часть встроенных Direct-
 не создаёт события чтения или долговременного допуска. Только наличие полной
 схемы позволяет свернуть квитанцию в `schemaInRequest=true`. При изменении
 ранее закреплённого инструмента нужен новый явный допуск.
-[Измерения](audits/skills-tools-model-comparison.md#compact-offers).
+[Измерения Excel](audits/skills-tools-model-comparison.md#compact-alternatives) и [Browser](audits/skills-tools-model-comparison.md#compact-offers).
 
 ### Общий Core и расширение каталога — 2026-10-28
 
@@ -1140,9 +1146,11 @@ dual schema, guessed value or compatibility fallback is added.
 
 Closed object schemas may share `properties`, types, defaults and common
 `required` fields while `anyOf` contains only `{ "required": [...] }` fragments.
-Every fragment name must be declared by that parent. `ToolSchemaSupport` combines
-each fragment with the parent for validation and optional-null normalization;
-complete object variants retain their existing branch-owned contracts.
+Every fragment name must be declared by that parent. For object arguments,
+`ToolSchemaSupport` validates shared fields once, applies requested defaults on
+a copy and requires at least one complete group before publishing that copy.
+A missing group error lists the choices. Optional-null normalization still uses
+expanded alternatives. Complete variants own their individual contracts.
 `excel.range.format` uses this form for its seven optional formatting operations.
 At least one real option is required; `bold=false` is an option, all-null fields
 are not. Its field names, defaults, effects and accepted arguments are unchanged.

@@ -2753,9 +2753,10 @@ discovery quality or qualify real Excel.
 `agent: model projection compacts only callable schema` covers duplicate-schema
 removal only against the current exact callable surface, all three result roles,
 incomplete/mismatched/stale evidence and unchanged durable admission authority.
-`tool pack: optional schema requires exact admission` also verifies compact receipts
-in both response modes; the overflow and durable-replay cases retain their existing
-guards. `model context: request schema modes and fallback` checks the authoritative
+`tool pack: optional schema requires exact admission` exercises the same Excel write
+and format through the conversation service in both modes. It checks direct
+calls with complete short alternatives in `json_object` and explicit batched
+discovery with compact receipts in `json_schema`. `model context: request schema modes and fallback` checks the authoritative
 schema placement across strict transport and `json_object` fallback.
 
 For report discovery use `--excel-report-workflow-scripted`, then
@@ -3424,8 +3425,9 @@ These browser checks are distinct from Windows/Office/WebView2 qualification.
 `tools: compact Excel format schema preserves arguments` compares the compact
 contract with the previous full variants: all 128 formatting subsets, omitted
 targets, false/null, invalid types/enums and unknown fields. It checks parser
-normalization, common requirements/defaults, malformed schema rejection and exact
-provider-schema equality in both response modes. Prompt character counts are
+normalization, grouped requirements, atomic defaults, conflicting write fields,
+malformed schema rejection and exact provider-schema equality in both response
+modes. Prompt character counts are
 separate from live API token usage. The Tool Library form uses the same compact
 schema shape; its existing conditional/closed-object checks are in
 `node tests/web/tool-library-ux.test.js`.
