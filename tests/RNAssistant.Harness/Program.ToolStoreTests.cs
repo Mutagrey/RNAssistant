@@ -1338,11 +1338,16 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
-                var definitions = executor.GetControllerTools()
-                    .Where(tool => SkillAuthoringCatalog.Owns(tool.Id))
-                    .ToList();
-                AssertEqual(4, definitions.Count,
-                    "complete skill authoring family registered");
+                const string id = "skills.excel.review";
+                const string referenceTarget = "skill reference: " + id + " / references/checklist.md";
+                const string referenceText = "# Checklist\n\n- Preserve formats.";
+                var session = NewSession(adapter);
+                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
+                var confirmed = new AppSettings { AutoConfirmToolActions = true };
+                var definitions = tools.Where(tool => SkillAuthoringCatalog.Owns(tool.Id)).ToList();
+                AssertTrue(definitions.Select(tool => tool.Id).OrderBy(name => name, StringComparer.Ordinal)
+                    .SequenceEqual(new[] { "skills.delete", "skills.upsert" }),
+                    "only package mutations have dedicated skill tools");
                 AssertTrue(definitions.All(tool =>
                         string.Join(",", tool.Policy.AllowedModes) == "agent" &&
                         tool.Policy.Effect == ToolEffect.Write &&
@@ -1350,7 +1355,7 @@ namespace RNAssistant.Harness
                         tool.Policy.RequiresConfirmation),
                     "skill authoring uses Agent-only confirmed write policy");
                 var native = executor.CreateNativeRuntime(
-                    NewSession(adapter), definitions,
+                    session, definitions,
                     new AppSettings { AutoConfirmToolActions = false },
                     "agent", false,
                     (execution, preparation) => "skill_authoring_pending");
@@ -1368,19 +1373,18 @@ namespace RNAssistant.Harness
                         tool.Id == SkillAuthoringCatalog.UpsertToolId).Binding.HandlerId,
                     "skill upsert binding");
 
-                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                 var create = Command(
                     "skills.upsert",
-                    "id", "excel.review_style",
+                    "id", id,
                     "host", "Excel",
                     "name", "Review style",
                     "description", "Review workbook style consistently.",
-                    "version", "1.0.0",
+                    "version", "2.3.1",
                     "bodyMarkdown", "# Review style\n\nPreserve workbook conventions.",
                     "enabled", true);
                 AssertEqual("awaiting_confirmation",
                     executor.ExecuteManual(create, tools, new AppSettings(),
-                        false, false).Status,
+                        false, false, session).Status,
                     "skill create waits for confirmation");
                 var createPending = ExecuteSkillAuthoringNative(
                     native, SkillAuthoringCatalog.UpsertToolId,
@@ -1404,30 +1408,41 @@ namespace RNAssistant.Harness
                     created.Result.DataJson)["contractVersion"],
                     "skill authoring result contract is versioned");
 
-                var update = Command("skills.upsert", "id", "excel.review_style", "description", "Review workbook formatting consistently.");
-                var updated = executor.ExecuteManual(update, tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
-                AssertTrue(updated.Success, "partial skill update succeeds");
+                var referenceUpsert = Command("core.write", "target", referenceTarget, "content", referenceText);
+                AssertEqual("awaiting_confirmation",
+                    executor.ExecuteManual(referenceUpsert, tools, new AppSettings(), false, false, session).Status,
+                    "reference creation requires confirmation");
+                var referenceCreated = executor.ExecuteManual(referenceUpsert, tools, confirmed, false, false, session);
+                AssertTrue(referenceCreated.Success, "reference creation succeeds: " + referenceCreated.Message);
 
-                var read = executor.ExecuteManual(Command("core.tools.read", "id", "excel.review_style"), tools, new AppSettings(), false, true);
-                AssertTrue(read.Success, "skill read succeeds");
-                AssertContains(read.DataJson, "Review workbook formatting consistently", "skill description updated");
-                AssertContains(read.DataJson, "Preserve workbook conventions", "omitted skill body preserved");
-                AssertContains(read.DataJson, "\"version\":\"1.0.0\"", "omitted version preserved");
-                AssertEqual("# Review style\n\nPreserve workbook conventions.",
-                    (string)JObject.Parse(read.DataJson)["bodyMarkdown"],
-                    "skill persistence does not accumulate separator blank lines");
-                var storedAfterUpdate = new SkillStore(FixturePaths.Value)
-                    .Load().Single(skill =>
-                        skill.Id == "excel.review_style");
-                AssertContains(read.DataJson, "\"revision\":\"" +
-                    SkillRevision.Compute(storedAfterUpdate) + "\"",
-                    "skill read returns complete package revision");
+                const string description = "Review workbook formatting consistently.";
+                var update = Command("skills.upsert", "id", id, "description", description);
+                var updated = executor.ExecuteManual(update, tools, confirmed, false, false, session);
+                AssertTrue(updated.Success, "partial skill update succeeds: " + updated.Message);
+
+                var published = executor.CapturePublishedSkills();
+                var skill = published.Skills.Single(item => item.Id == id);
+                AssertEqual(description, skill.Description, "published skill description updated");
+                AssertEqual("2.3.1", skill.Version, "omitted version preserved");
+                AssertEqual("Excel", skill.Host, "omitted host preserved");
+                AssertEqual("Review style", skill.Name, "omitted name preserved");
+                var stored = new SkillStore(FixturePaths.Value).Load().Single(item => item.Id == id);
+                AssertEqual(SkillRevision.Compute(stored), published.Revision(id), "published revision covers the stored package");
+                var read = executor.ExecuteManual(Command("core.read", "target", "skill: " + id, "representation", "text"),
+                    tools, confirmed, false, false, session);
+                AssertTrue(read.Success, "published skill read succeeds: " + read.Message);
+                AssertEqual("# Review style\n\nPreserve workbook conventions.", (string)JObject.Parse(read.DataJson)["text"],
+                    "omitted body retains exact spacing");
+                var referenceRead = executor.ExecuteManual(Command("core.read", "target", referenceTarget, "representation", "text"),
+                    tools, confirmed, false, false, session);
+                AssertTrue(referenceRead.Success, "published reference read succeeds: " + referenceRead.Message);
+                AssertEqual(referenceText, (string)JObject.Parse(referenceRead.DataJson)["text"], "omitted reference survives metadata update");
 
                 var unchangedPending = ExecuteSkillAuthoringNative(
                     native, SkillAuthoringCatalog.UpsertToolId,
                     new JObject
                     {
-                        ["id"] = "excel.review_style",
+                        ["id"] = id,
                         ["description"] =
                             "Review workbook formatting consistently."
                     });
@@ -1444,12 +1459,11 @@ namespace RNAssistant.Harness
                     native, SkillAuthoringCatalog.UpsertToolId,
                     new JObject
                     {
-                        ["id"] = "excel.review_style",
+                        ["id"] = id,
                         ["description"] = "Intended description"
                     });
                 var externalStore = new SkillStore(FixturePaths.Value);
-                var external = externalStore.Load().Single(skill =>
-                    skill.Id == "excel.review_style");
+                var external = externalStore.Load().Single(item => item.Id == id);
                 external.Description = "External description";
                 externalStore.SaveOne(external);
                 var stale = ConfirmSkillAuthoringNative(native, stalePending);
@@ -1468,76 +1482,46 @@ namespace RNAssistant.Harness
                     stale.Recovery.RetryPolicy,
                     "stale skill preparation requires refreshed intent");
 
-                var restore = Command("skills.upsert",
-                    "id", "excel.review_style", "description",
-                    "Review workbook formatting consistently.");
-                AssertTrue(executor.ExecuteManual(restore, tools,
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false, false).Success,
-                    "skill can be updated after explicit refresh");
-
-                var referenceUpsert = Command(
-                    SkillAuthoringCatalog.ReferenceUpsertToolId,
-                    "id", "excel.review_style",
-                    "referencePath", "references/checklist.md",
-                    "referenceMarkdown", "# Checklist\n\n- Preserve formats.");
-                AssertEqual("awaiting_confirmation",
-                    executor.ExecuteManual(referenceUpsert, tools, new AppSettings(), false, false).Status,
-                    "agent reference upsert requires confirmation");
-                var referenceCreated = executor.ExecuteManual(
-                    referenceUpsert, tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
-                AssertTrue(referenceCreated.Success, "agent reference upsert succeeds");
-                AssertContains(referenceCreated.DataJson, "references/checklist.md", "reference mutation returns path");
+                var refreshed = externalStore.Load().Single(item => item.Id == id);
+                AssertEqual("External description", refreshed.Description, "stale confirmation preserves the external edit");
+                var freshPending = ExecuteSkillAuthoringNative(native, SkillAuthoringCatalog.UpsertToolId,
+                    new JObject { ["id"] = id, ["version"] = "2.3.2" });
+                var fresh = ConfirmSkillAuthoringNative(native, freshPending);
+                AssertEqual(ToolExecutionOutcome.Ok, fresh.Outcome, "fresh approval uses the revised package: " + fresh.Message);
+                AssertEqual(refreshed.Description, executor.CapturePublishedSkills().Skills.Single(item => item.Id == id).Description,
+                    "fresh version update retains the concurrent description");
 
                 var mixed = Command(
                     "skills.upsert",
-                    "id", "excel.review_style",
+                    "id", id,
                     "description", "Mixed core change",
                     "referencePath", "references/mixed.md",
                     "referenceMarkdown", "# Mixed");
-                var mixedResult = executor.ExecuteManual(mixed, tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
+                var mixedResult = executor.ExecuteManual(mixed, tools, confirmed, false, false, session);
                 AssertEqual("invalid_arguments", mixedResult.ErrorCode, "mixed skill core/reference call is rejected by its published schema");
-                AssertTrue(!string.Equals(mixedResult.ErrorCode, "mixed_skill_reference_update", StringComparison.Ordinal), "mixed call never reaches the old runtime trap");
 
-                var upsertDefinition = executor.GetControllerTools()
-                    .Single(item => item.Id == "skills.upsert");
-                var referenceDefinition = executor.GetControllerTools()
-                    .Single(item => item.Id ==
-                        SkillAuthoringCatalog.ReferenceUpsertToolId);
-                AssertTrue(JObject.Parse(upsertDefinition.ArgumentSchemaJson)
-                        .SelectToken("properties.referencePath") == null,
+                var upsertDefinition = definitions.Single(item => item.Id == "skills.upsert");
+                AssertTrue(JObject.Parse(upsertDefinition.ArgumentSchemaJson).SelectToken("properties.referencePath") == null,
                     "skill core schema excludes reference fields");
-                AssertTrue(JObject.Parse(referenceDefinition.ArgumentSchemaJson)
-                        .SelectToken("properties.description") == null,
-                    "skill reference schema excludes core fields");
 
-                var referenceRead = executor.ExecuteManual(
-                    Command("core.tools.read", "id", "excel.review_style", "referencePath", "references/checklist.md"),
-                    tools, new AppSettings(), false, true);
-                AssertTrue(referenceRead.Success, "agent-created reference can be read");
-                AssertContains(referenceRead.DataJson, "Preserve formats", "agent-created reference content");
-
-                var referenceDelete = Command(
-                    SkillAuthoringCatalog.ReferenceDeleteToolId,
-                    "id", "excel.review_style", "referencePath",
-                    "references/checklist.md");
+                var referenceDelete = Command("resources.delete", "target", referenceTarget);
                 AssertEqual("awaiting_confirmation",
-                    executor.ExecuteManual(referenceDelete, tools, new AppSettings(), false, false).Status,
-                    "agent reference delete requires confirmation");
-                AssertTrue(executor.ExecuteManual(
-                    referenceDelete, tools, new AppSettings { AutoConfirmToolActions = true }, false, false).Success,
-                    "agent reference delete succeeds");
+                    executor.ExecuteManual(referenceDelete, tools, new AppSettings(), false, false, session).Status,
+                    "reference deletion requires confirmation");
+                var removed = executor.ExecuteManual(referenceDelete, tools, confirmed, false, false, session);
+                AssertTrue(removed.Success, "reference deletion succeeds: " + removed.Message);
 
-                var emptyUpdate = executor.ExecuteManual(Command("skills.upsert", "id", "excel.review_style"), tools, new AppSettings(), false, false);
+                var emptyUpdate = executor.ExecuteManual(Command("skills.upsert", "id", id), tools, new AppSettings(), false, false, session);
                 AssertTrue(!emptyUpdate.Success, "empty skill update fails before confirmation");
                 AssertEqual("skill_update_empty", emptyUpdate.ErrorCode, "empty skill update error");
 
-                var missingDelete = executor.ExecuteManual(Command("skills.delete", "id", "excel.missing_skill"), tools, new AppSettings(), false, false);
+                var missingDelete = executor.ExecuteManual(Command("skills.delete", "id", "skills.excel.missing"), tools, new AppSettings(), false, false, session);
                 AssertTrue(!missingDelete.Success, "missing skill delete fails before confirmation");
                 AssertEqual("skill_not_found", missingDelete.ErrorCode, "missing skill delete error");
 
-                var deleted = executor.ExecuteManual(Command("skills.delete", "id", "excel.review_style"), tools, new AppSettings { AutoConfirmToolActions = true }, false, false);
-                AssertTrue(deleted.Success, "skill delete succeeds");
+                var deleted = executor.ExecuteManual(Command("skills.delete", "id", id), tools, confirmed, false, false, session);
+                AssertTrue(deleted.Success, "skill delete succeeds: " + deleted.Message);
+                AssertTrue(!executor.CapturePublishedSkills().Skills.Any(item => item.Id == id), "deleted package leaves the catalog");
             });
         }
 
@@ -1639,28 +1623,31 @@ namespace RNAssistant.Harness
                 AssertTrue(deletedReference.Package.References.Count == 0,
                     "typed UI reference delete returns exact package metadata");
 
-                var renamed = executor.ExecuteSkillLibraryMutation(
-                    new SkillLibraryCoreMutation
+                var rename = new SkillLibraryCoreMutation
+                {
+                    Kind = "upsert",
+                    BaseId = original.Id,
+                    ExpectedRevision = deletedReference.Package.Revision,
+                    Intended = new SkillDefinition
                     {
-                        Kind = "upsert",
-                        BaseId = original.Id,
-                        ExpectedRevision =
-                            deletedReference.Package.Revision,
-                        Intended = new SkillDefinition
-                        {
-                            Id = "excel.ui_guard_renamed",
-                            Host = "Excel",
-                            Name = "UI guard renamed",
-                            Description = "Updated description.",
-                            Version = "1.0.0",
-                            BodyMarkdown = "# UI guard",
-                            Enabled = true
-                        }
-                    });
+                        Id = "excel.ui_guard_renamed",
+                        Host = "Excel",
+                        Name = "UI guard renamed",
+                        Description = "Updated description.",
+                        Version = "1.0.0",
+                        BodyMarkdown = "# UI guard",
+                        Enabled = true
+                    }
+                };
+                var invalid = executor.ExecuteSkillLibraryMutation(rename);
+                AssertEqual("invalid_skill_id", invalid.Outcome.ErrorCode, "new identities must follow the current naming rules");
+                AssertTrue(!invalid.DispatchPossible, "invalid rename never reaches storage");
+                rename.Intended.Id = "skills.excel.renamed";
+                var renamed = executor.ExecuteSkillLibraryMutation(rename);
                 AssertEqual(SkillAuthoringOutcomeStatus.Ok,
                     renamed.Outcome.Status,
-                    "typed UI rename succeeds through the domain owner");
-                AssertEqual("excel.ui_guard_renamed",
+                    "typed UI rename succeeds through the domain owner: " + renamed.Outcome.Message);
+                AssertEqual("skills.excel.renamed",
                     renamed.Package.Id,
                     "typed UI rename returns the exact new identity");
                 AssertTrue(!store.Load().Any(skill =>

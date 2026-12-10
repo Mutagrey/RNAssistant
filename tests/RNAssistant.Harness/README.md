@@ -3947,11 +3947,11 @@ covers the shared writer. Use `bridge: typed tools and skills` and
 `webview: restricts` for control DTO/cancellation wiring. These do not qualify real WebView2.
 
 The `skills:` filter covers the complete current-package revision, core/reference
-CRUD and collision/validation behavior. The CRUD case also verifies the four exact
-core `skills.upsert/delete` and reference
-`skills.reference.upsert/delete` registrations, Agent-only confirmed-write policy,
-versioned result data, no dispatch before confirmation, verified change/no-change
-and rejection of a stale prepared package. Focused `agent: confirmation`,
+CRUD and collision/validation behavior. The CRUD case checks `skills.upsert` and
+`skills.delete` for the package, `core.read` for published text, and `core.write`
+and `resources.delete` for references. It verifies approval, versioned results,
+preservation of omitted metadata and references, rejection of stale confirmation
+and a fresh update that retains the concurrent edit. Focused `agent: confirmation`,
 `protocol context:` and `kernel replay:`/`kernel recovery:` cases keep durable
 confirmation and effect evidence across continuation and faults. See
 [Phase 11K1 evidence](../../docs/stabilization/PHASE_11K1_SKILL_AUTHORING_NATIVE_RUNTIME.md).

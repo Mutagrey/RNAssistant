@@ -195,7 +195,7 @@ namespace RNAssistant.Harness
                         Mutations = new System.Collections.Generic.List<SkillCoreMutationPayload> {
                             new SkillCoreMutationPayload { Kind = "upsert", BaseId = original.Id, ExpectedRevision = SkillRevision.Compute(original),
                                 Id = original.Id, Host = "Common", Name = "Original", Description = "After", Version = "1.0.0", Enabled = true, PreserveBody = true },
-                            new SkillCoreMutationPayload { Kind = "upsert", Id = "common.upload_new", Host = "Common", Name = "New", Description = "New", Version = "1.0.0", Enabled = true, BodyMarkdown = source } } };
+                            new SkillCoreMutationPayload { Kind = "upsert", Id = "skills.common.upload", Host = "Common", Name = "New", Description = "New", Version = "1.0.0", Enabled = true, BodyMarkdown = source } } };
                     var generation = catalog.Capture().Generation;
                     var request = UploadSkillMutation(data, editor, session, batch);
                     var prepared = editor.PrepareCoreMutations(session, request, CancellationToken.None);
@@ -203,10 +203,16 @@ namespace RNAssistant.Harness
                     AssertEqual(generation, catalog.Capture().Generation, "upload and preparation do not publish");
                     AssertEqual(1, store.Load().Count, "preparation cannot write a package");
                     RuntimeThrows<ResourceRequestException>(() => editor.PrepareCoreMutations(session, request, CancellationToken.None));
-                    foreach (var mutation in prepared) AssertEqual(SkillAuthoringOutcomeStatus.Ok, executor.ExecuteSkillLibraryMutation(mutation).Outcome.Status, "existing owner commits each prepared member");
+                    foreach (var mutation in prepared)
+                    {
+                        var outcome = executor.ExecuteSkillLibraryMutation(mutation).Outcome;
+                        AssertEqual(SkillAuthoringOutcomeStatus.Ok, outcome.Status,
+                            "commit " + mutation.Intended.Id + ": " + outcome.Message);
+                    }
                     var saved = store.Load().Single(item => item.Id == original.Id);
+                    AssertEqual("After", saved.Description, "metadata-only mutation saves the new description");
                     AssertEqual("# Keep", saved.BodyMarkdown, "metadata-only mutation preserves the guarded live body");
-                    AssertEqual(source, store.Load().Single(item => item.Id == "common.upload_new").BodyMarkdown, "large source reaches the existing authoring store");
+                    AssertEqual(source, store.Load().Single(item => item.Id == "skills.common.upload").BodyMarkdown, "large source reaches the existing authoring store");
                     var reference = new SkillReferenceMutationBody { Type = SkillReferencePayload.ContractType, ContractVersion = 1,
                         SkillId = saved.Id, ExpectedPackageRevision = SkillRevision.Compute(saved), Path = "references/rules.md", Content = "# Правила\r\n😀\r\n" };
                     foreach (var content in new[] { reference.Content, "" })
