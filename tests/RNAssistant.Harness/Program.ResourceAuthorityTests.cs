@@ -883,7 +883,7 @@ namespace RNAssistant.Harness
                     () => HtmlWorkspaceToolService.UpsertFile(session, "index.html", "html", text, true));
                 executor.MutateLocalResources(session, "html.source.write", null,
                     () => HtmlWorkspaceToolService.UpsertFile(session, "empty.css", "css", "", false));
-                executor.MutateLocalResources(session, "common.html_workspace_bind_data", null,
+                executor.MutateLocalResources(session, HtmlWorkspaceToolCatalog.WriteDataToolId, null,
                     () => HtmlWorkspaceToolService.UpsertDataSource(session, "data", "{\"count\":1}"));
                 var gateway = executor.ResourceGateway;
                 var files = gateway.List(session, "chat", ChatHtmlResourceCatalog.FileKind, null, 20).Items;
@@ -1113,7 +1113,7 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor((executor, adapter) =>
             {
-                var journal = new ResourceMutationJournal(FixturePaths.Value);
+                var journal = new ResourceJournal(FixturePaths.Value);
                 var entered = new System.Threading.ManualResetEventSlim();
                 System.Threading.Tasks.Task capture = null;
                 using (journal.AcquireScope(CatalogPublicationService.ScopeId))
@@ -1885,7 +1885,7 @@ namespace RNAssistant.Harness
                 var first = executor.ResourceAuthority.Store.GetHead(scope, identity).Revision;
                 executor.MutateLocalResources(session, "html.source.write", null,
                     () => RNAssistant.Office.Tools.HtmlWorkspaceToolService.UpsertFile(session, "index.html", "html", "<p>two</p>", true));
-                executor.MutateLocalResources(session, "common.html_workspace_restore", new Dictionary<string, object> { ["snapshotId"] = originalArtifact }, () => {
+                executor.MutateLocalResources(session, "html.workspace.restore", new Dictionary<string, object> { ["snapshotId"] = originalArtifact }, () => {
                     HtmlWorkspaceArtifactService.RestoreAsRevision(session, originalArtifact); return true; });
                 var restored = executor.ResourceAuthority.Store.GetHead(scope, identity).Revision;
                 AssertTrue(first.Revision != restored.Revision, "restore is a new logical revision even for the same payload");
@@ -1917,7 +1917,7 @@ namespace RNAssistant.Harness
                 var edits = new ChatHistoryEditService(_ => { }, (_, reason) => { }, chats.LoadArtifactBody);
                 executor.MutateLocalResources(session, "html.source.write", null,
                     () => HtmlWorkspaceToolService.UpsertFile(session, "index.html", "html", "<p>one</p>", true));
-                executor.MutateLocalResources(session, "common.html_workspace_bind_data", null,
+                executor.MutateLocalResources(session, HtmlWorkspaceToolCatalog.WriteDataToolId, null,
                     () => HtmlWorkspaceToolService.UpsertDataSource(session, "data", "{\"count\":1}"));
                 var planResult = executor.ExecuteManual(PlanWriteCommand(
                     "title", "Plan", "markdown", "# Plan", "status", "draft"),
@@ -1967,9 +1967,12 @@ namespace RNAssistant.Harness
                     new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
                 AssertTrue(fork.HtmlWorkspace.DataSources.Single().Binding.Resource.Uri == session.HtmlWorkspace.DataSources.Single().Binding.Resource.Uri,
                     "shared artifact bindings keep their document identity");
-                AssertTrue(fork.Artifacts.Any(item => item.Id == session.ActiveHtmlArtifactId &&
-                    item.InlineText == session.Artifacts.Single(source => source.Id == session.ActiveHtmlArtifactId).InlineText),
-                    "rebinding never rewrites the immutable copied snapshot body");
+                var shared = fork.Artifacts.Single(item => item.Id == session.ActiveHtmlArtifactId);
+                AssertTrue(shared.InlineText == null, "fork keeps only the shared snapshot metadata");
+                var exact = ChatResourceUri.CreateArtifactRevision(fork, shared);
+                AssertEqual(session.Artifacts.Single(item => item.Id == shared.Id).InlineText,
+                    chats.DocumentArtifacts.Read(ConversationMetadata.From(fork), exact).InlineText,
+                    "the fork resolves the unchanged immutable body through its document owner");
                 expectedGenerationDuringSave = 0;
                 executor.MutateChatResources(fork, new ChatResourceMutationIntent(ChatResourceMutationKind.Fork, target.Id, source: session, fork: preparedFork), () => fork);
                 expectedGenerationDuringSave = null;
@@ -2681,8 +2684,8 @@ namespace RNAssistant.Harness
                     StringComparison.Ordinal)), "obsolete synthetic after-states add no duplicate change markers");
                 var calibrated = compiler.Compile(authority, new ChatMessage[0], history, null,
                     new ToolCatalogEntry[0], new AppSettings { TokenEstimateMultiplier = 0.25 }, 1024);
-                AssertContains(calibrated.Messages.Single(item => item.SyntheticResourceObservation).Content,
-                    body("CURRENT_SOURCE_VERSION"), "current mutation source uses the calibrated request budget without a separate byte cap");
+                AssertEqual(body("CURRENT_SOURCE_VERSION"),
+                    (string)JObject.Parse(calibrated.Messages.Single(item => item.SyntheticResourceObservation).Content)["text"], "current mutation source uses the calibrated request budget without a separate byte cap");
 
                 var store = new ResourceAuthorityStore(paths);
                 var sourceAuthority = new ResourceAuthorityService(store, store, payloads: payloads);
@@ -2840,9 +2843,10 @@ namespace RNAssistant.Harness
                     "changed file source evidence becomes stale");
                 var definitions = OfficeToolCatalog.ForHost(adapter.HostName)
                     .Concat(executor.GetControllerTools()).ToList();
-                var runtime = executor.CreateNativeRuntime(session, definitions, new AppSettings(), "agent", false, manualRun: true);
-                var next = new ToolCall("observed-html-replace", HtmlWorkspaceToolCatalog.WriteFileToolId,
-                    new JObject { ["path"] = "index.html", ["content"] = "<main>UPDATED_HTML</main>" }.ToString());
+                var runtime = executor.CreateNativeRuntime(session, definitions, new AppSettings { AutoConfirmToolActions = true }, "agent", false, manualRun: true);
+                var target = executor.ResourceGateway.Find(session, "index.html", "html").Items.Single(item => item.Type == "HTML file").Target;
+                var next = new ToolCall("observed-html-replace", "core.write",
+                    new JObject { ["target"] = target, ["content"] = "<main>UPDATED_HTML</main>" }.ToString());
                 session.Messages.Add(new ChatMessage { Role = "assistant", RunId = "source-run",
                     ToolCallId = next.Id, AcceptedCallOrigin = new AcceptedToolCallOrigin("next-step", "attempt", 0),
                     ResourceEvidence = seen });
@@ -2850,17 +2854,17 @@ namespace RNAssistant.Harness
                     "source-run", "turn", "next-step", DateTime.UtcNow, false, 4),
                     System.Threading.CancellationToken.None).GetAwaiter().GetResult();
                 AssertEqual(ToolExecutionOutcome.Ok, replaced.Outcome,
-                    "model-visible verified after-state authorizes the next whole-file write");
+                    "model-visible verified after-state authorizes the next whole-file write: " + replaced.Result.Message);
+                HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                 AssertContains(session.HtmlWorkspace.Files.Single(item => item.Path == "index.html").Content,
                     "UPDATED_HTML", "authorized replacement changes the current file");
-                var currentFile = session.HtmlWorkspace.Files.Single(item => item.Path == "index.html");
-                var currentTarget = executor.ResourceGateway.ResolveIntentTarget(session, "HTML file: index.html", true).Descriptor.CurrentTarget;
+                var currentTarget = executor.ResourceGateway.Find(session, "index.html", "html").Items.Single(item => item.Type == "HTML file").Target;
                 var currentRead = executor.ResourceGateway.ReadWhole(session,
                     executor.ResourceGateway.ResolveIntentTarget(session, currentTarget).Reference,
                     ResourceRepresentations.Source);
                 var currentEvidence = executor.ResourceGateway.Evidence(session, currentRead.Result).Single();
                 var restoreSource = session.ActiveHtmlArtifactId;
-                executor.MutateLocalResources(session, "common.html_workspace_restore",
+                executor.MutateLocalResources(session, "html.workspace.restore",
                     new Dictionary<string, object> { ["snapshotId"] = restoreSource }, () => {
                         HtmlWorkspaceArtifactService.RestoreAsRevision(session, restoreSource);
                         return true;
@@ -2881,9 +2885,11 @@ namespace RNAssistant.Harness
             var result = AgentJsonProtocol.CreateToolResultMessage(command,
                 new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read",
                     new JObject { ["target"] = "VBA module: Module1", ["text"] = "OBSOLETE_BODY" + new string('x', 20000) }.ToString(), new[] { r1 }),
-                    resourceEvidence: new[] { evidence }), int.MaxValue, "tool");
-            var call = new ChatMessage { Role = "assistant", ProtocolMessage = true, ToolCallId = "call1", ToolName = command.ToolId,
-                ToolCalls = new List<RNAssistant.Core.Llm.LlmToolCall> { new RNAssistant.Core.Llm.LlmToolCall { Id = "call1", Name = command.ToolId, Type = "function", ArgumentsJson = "{\"target\":\"VBA module: Module1\"}" } } };
+                    resourceEvidence: new[] { evidence }), int.MaxValue, ToolResultRoles.User);
+            var call = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
+                Id = command.ToolCallId, Name = command.ToolId,
+                Arguments = new Dictionary<string, object> { ["target"] = "VBA module: Module1" }
+            }, "", "Read the module.", null, ToolResultRoles.User, FixtureCallOrigin(command.ToolCallId));
             var authority = new ModelAuthoritySnapshot(new ResourceAuthoritySnapshotSet(new[] {
                 new ResourceAuthoritySnapshot(scope, 2, null, 0, new[] { ResourceHeadState.Known(r2, 2) }) }),
                 "tools1", new SkillCatalogSnapshot(null), new SchemaRegistrySnapshot(null), 2);
@@ -2896,8 +2902,9 @@ namespace RNAssistant.Harness
             AssertEqual(1, compiled.Receipt.ExcludedSuperseded, "receipt explains exclusion");
             var staleResult = ToolResultWire.Read(compiled.Messages[1].Content);
             AssertTrue(staleResult.Success, "latest stale observation remains valid Tool Result v1");
-            AssertEqual("tool", compiled.Messages[1].Role, "stale latest result retains native transport");
-            AssertEqual("call1", compiled.Messages[0].ToolCalls.Single().Id, "native pair has no orphan result");
+            AssertEqual(ToolResultRoles.User, compiled.Messages[1].Role, "stale result uses the current transport");
+            AssertEqual("call1", compiled.Messages[0].ToolCallId, "accepted call keeps its runtime identity");
+            AssertEqual(compiled.Messages[0].ToolCallId, compiled.Messages[1].ToolCallId, "the result remains paired");
             AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok,
                 staleResult.Result.Status, "a historical successful read does not become a failed invocation");
             var staleData = JObject.Parse(staleResult.Result.DataJson);
@@ -2914,7 +2921,7 @@ namespace RNAssistant.Harness
             var currentResult = AgentJsonProtocol.CreateToolResultMessage(command,
                 new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read",
                     new JObject { ["target"] = "VBA module: Module1", ["text"] = "CURRENT_READ" }.ToString()),
-                    resourceEvidence: new[] { currentEvidence }), int.MaxValue, "tool");
+                    resourceEvidence: new[] { currentEvidence }), int.MaxValue, ToolResultRoles.User);
             var fresh = new ModelContextCompiler(projection: ModelToolResultProjection.Instance).Compile(authority, new ChatMessage[0], new[] { call, currentResult },
                 null, new ToolCatalogEntry[0], new AppSettings(), 1024);
             AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok,
@@ -2930,13 +2937,13 @@ namespace RNAssistant.Harness
                 foreach (var index in new[] { 1, 2 })
                 {
                     var id = "repeat-" + index;
-                    repeatedFacts.Add(new ChatMessage { Role = "assistant", ProtocolMessage = true,
-                        ToolCallId = id, ToolName = toolId });
-                    repeatedFacts.Add(AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
+                    var reply = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
                         ToolId = toolId, ToolCallId = id }, new ToolResultMaterialization(
                             RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read", new JObject {
                                 ["target"] = "VBA module: Module1", ["text"] = "RESULT_" + index }.ToString()),
-                            resourceEvidence: new[] { currentEvidence }), int.MaxValue, "tool"));
+                            resourceEvidence: new[] { currentEvidence }), int.MaxValue, ToolResultRoles.User);
+                    repeatedFacts.Add(ContinuityCall(reply));
+                    repeatedFacts.Add(reply);
                 }
                 var repeated = new ModelContextCompiler(projection: ModelToolResultProjection.Instance).Compile(authority, new ChatMessage[0],
                     repeatedFacts, null, new ToolCatalogEntry[0], new AppSettings(), 4096);
@@ -2944,7 +2951,9 @@ namespace RNAssistant.Harness
                 AssertContains(repeatedText, "RESULT_1", "earlier result survives equal evidence for " + toolId);
                 AssertContains(repeatedText, "RESULT_2", "latest result survives equal evidence for " + toolId);
                 AssertTrue(!repeatedText.Contains("resource_evidence_stale"), "equal current evidence is not a stale read");
-                foreach (var reply in repeated.Messages.Where(item => item.Role == "tool"))
+                var replies = repeated.Messages.Where(item => item.Role == ToolResultRoles.User).ToArray();
+                AssertEqual(2, replies.Length, "both results remain present");
+                foreach (var reply in replies)
                     AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok,
                         ToolResultWire.Read(reply.Content).Result.Status, "repeated read retains its actual outcome");
                 if (toolId == "core.read")
@@ -2966,13 +2975,13 @@ namespace RNAssistant.Harness
                     foreach (var index in new[] { 1, 2 })
                     {
                         var id = "large-repeat-" + index;
-                        largeFacts.Add(new ChatMessage { Role = "assistant", ProtocolMessage = true,
-                            ToolCallId = id, ToolName = toolId });
-                        largeFacts.Add(AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
+                        var reply = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
                             ToolId = toolId, ToolCallId = id }, new ToolResultMaterialization(
                                 RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read", new JObject {
                                     ["target"] = "VBA module: Module1", ["text"] = largeBody }.ToString()),
-                                resourceEvidence: new[] { currentEvidence }), int.MaxValue, "tool"));
+                                resourceEvidence: new[] { currentEvidence }), int.MaxValue, ToolResultRoles.User);
+                        largeFacts.Add(ContinuityCall(reply));
+                        largeFacts.Add(reply);
                     }
                     var compiler = new ModelContextCompiler(projection: ModelToolResultProjection.Instance);
                     var roomy = compiler.Compile(authority, new ChatMessage[0], largeFacts, null,
@@ -2995,47 +3004,38 @@ namespace RNAssistant.Harness
             {
                 var payloads = new ChatBlobStore(paths);
                 var diagnostic = "CURRENT_RECOVERY_SOURCE_" + new string('x', 300);
-                var mutationCall = new ChatMessage { Role = "assistant", ProtocolMessage = true,
-                    ToolCallId = "failed-patch", ToolName = "core.patch",
-                    ToolCalls = new List<RNAssistant.Core.Llm.LlmToolCall> { new RNAssistant.Core.Llm.LlmToolCall {
-                        Id = "failed-patch", Name = "core.patch", Type = "function",
-                        ArgumentsJson = PatchArguments("VBA module: Module1", LineHunk("old", "new")).ToString() } },
-                    ResourceEvidence = new List<ResourceEvidence> { evidence } };
+                var mutationCall = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
+                    Id = "failed-patch", Name = "core.patch",
+                    Arguments = PatchArguments("VBA module: Module1", LineHunk("old", "new")).ToObject<Dictionary<string, object>>()
+                }, "", "Apply the edit.", null, ToolResultRoles.User, FixtureCallOrigin("failed-patch"));
+                mutationCall.ResourceEvidence.Add(evidence);
                 var mutationTool = new ToolCatalogEntry { Id = mutationCall.ToolName,
                     Policy = new ToolPolicy(ToolEffect.Write, ToolVerification.Tool, false, false, new[] { "agent" }) };
-                foreach (var role in new[] { "user", "developer", "tool" })
-                {
-                    var failure = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
-                            ToolCallId = mutationCall.ToolCallId, ToolId = mutationCall.ToolName },
-                        new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Error("Patch rejected.", new JObject {
-                            ["type"] = "rnassistant.patch", ["phase"] = "preparation", ["writeStarted"] = false,
-                            ["targets"] = new JArray(new JObject { ["target"] = "VBA module: Module1", ["status"] = "Rejected",
-                                ["diagnostic"] = new JObject { ["code"] = "ambiguous_context", ["edit"] = 2,
-                                    ["candidates"] = new JArray(new JObject { ["line"] = 12, ["context"] = "old" }),
-                                    ["nextAction"] = "refine_context", ["message"] = diagnostic } }) }.ToString())), int.MaxValue, role);
-                    failure.ResultPayload = PayloadRef.FromBlob(payloads.StoreText(failure.Content, "application/json"));
-                    var compact = AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation {
-                            ToolCallId = mutationCall.ToolCallId, ToolId = mutationCall.ToolName },
-                        new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Error("Patch rejected.",
-                            "{\"payload_externalized\":true}")), int.MaxValue, role);
-                    failure.Content = compact.Content;
-                    var replay = new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance).Compile(authority, new ChatMessage[0],
-                        new[] { mutationCall, failure }, null, new[] { mutationTool }, new AppSettings(), 16000);
-                    AssertEqual(2, replay.Messages.Count, "latest failed mutation retains its pair");
-                    var frame = replay.Messages.Last().Content;
-                    var frameData = JObject.Parse(role == "tool" ? frame : frame.Substring(frame.IndexOf('\n') + 1));
-                    AssertEqual(mutationCall.ToolCallId, (string)frameData["tool_call_id"],
-                        "completed mutation keeps the runtime call/result correlation");
-                    AssertEqual("error", (string)frameData["status"], "actual failure status survives projection");
-                    var actualDiagnostic = frameData["data"]["targets"][0]["diagnostic"];
-                    AssertEqual("ambiguous_context", (string)actualDiagnostic["code"], "patch recovery remains typed in " + role);
-                    AssertEqual(2, (int)actualDiagnostic["edit"], "failure keeps its target-local hunk");
-                    AssertEqual(12, (int)actualDiagnostic["candidates"][0]["line"], "candidate line survives folding");
-                    AssertEqual(diagnostic, (string)actualDiagnostic["message"], "bounded archived diagnostic is delivered completely");
-                    RuntimeThrows<PromptBudgetExceededException>(() => new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance).Compile(
-                        authority, new ChatMessage[0], new[] { mutationCall, failure }, null,
-                        new[] { mutationTool }, new AppSettings(), 128));
-                }
+                var failure = ToolResultPersistence.Create(mutationCall.ToolCallId, mutationCall.ToolName, "patch-step",
+                    new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Error("Patch rejected.", new JObject {
+                        ["padding"] = new string('x', 9000),
+                        ["type"] = "rnassistant.patch", ["phase"] = "preparation", ["writeStarted"] = false,
+                        ["targets"] = new JArray(new JObject { ["target"] = "VBA module: Module1", ["status"] = "Rejected",
+                            ["diagnostic"] = new JObject { ["code"] = "ambiguous_context", ["edit"] = 2,
+                                ["candidates"] = new JArray(new JObject { ["line"] = 12, ["context"] = "old" }),
+                                ["nextAction"] = "refine_context", ["message"] = diagnostic } }) }.ToString())), payloads);
+                AssertTrue(failure.ResultPayload != null, "the rejected mutation has an archived diagnostic");
+                var replay = new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance).Compile(authority, new ChatMessage[0],
+                    new[] { mutationCall, failure }, null, new[] { mutationTool }, new AppSettings(), 16000);
+                AssertEqual(2, replay.Messages.Count, "latest failed mutation retains its pair");
+                var frame = replay.Messages.Last().Content;
+                var frameData = JObject.Parse(frame);
+                AssertEqual(mutationCall.ToolCallId, (string)frameData["tool_call_id"],
+                    "completed mutation keeps the runtime call/result correlation");
+                AssertEqual("error", (string)frameData["status"], "actual failure status survives projection");
+                var actualDiagnostic = frameData["data"]["targets"][0]["diagnostic"];
+                AssertEqual("ambiguous_context", (string)actualDiagnostic["code"], "patch recovery remains typed");
+                AssertEqual(2, (int)actualDiagnostic["edit"], "failure keeps its target-local hunk");
+                AssertEqual(12, (int)actualDiagnostic["candidates"][0]["line"], "candidate line survives folding");
+                AssertEqual(diagnostic, (string)actualDiagnostic["message"], "bounded archived diagnostic is delivered completely");
+                RuntimeThrows<PromptBudgetExceededException>(() => new ModelContextCompiler(payloads, projection: ModelToolResultProjection.Instance).Compile(
+                    authority, new ChatMessage[0], new[] { mutationCall, failure }, null,
+                    new[] { mutationTool }, new AppSettings(), 128));
             });
             var oversizedCommand = new ToolInvocation
             {
@@ -3052,24 +3052,8 @@ namespace RNAssistant.Harness
                             ["text"] = "CURRENT_BODY" + new string('y', 50000)
                         }.ToString(), new[] { r2 }),
                     resourceEvidence: new[] { currentEvidence }),
-                int.MaxValue, "tool");
-            var oversizedCall = new ChatMessage
-            {
-                Role = "assistant",
-                ProtocolMessage = true,
-                ToolCallId = "call2",
-                ToolName = oversizedCommand.ToolId,
-                ToolCalls = new List<RNAssistant.Core.Llm.LlmToolCall>
-                {
-                    new RNAssistant.Core.Llm.LlmToolCall
-                    {
-                        Id = "call2",
-                        Name = oversizedCommand.ToolId,
-                        Type = "function",
-                        ArgumentsJson = "{\"target\":\"VBA module: Module1\"}"
-                    }
-                }
-            };
+                int.MaxValue, ToolResultRoles.User);
+            var oversizedCall = ContinuityCall(oversizedResult);
             var omitted = new ModelContextCompiler(projection: ModelToolResultProjection.Instance).Compile(authority,
                 new ChatMessage[0], new[] { oversizedCall, oversizedResult },
                 null, new ToolCatalogEntry[0], new AppSettings(), 1024);
@@ -3093,67 +3077,63 @@ namespace RNAssistant.Harness
                 new ResourceAuthoritySnapshot(scope, 2, null, 0, batchRefs.Select(reference => ResourceHeadState.Known(reference, 2))) }),
                 "tools1", new SkillCatalogSnapshot(null), new SchemaRegistrySnapshot(null), 2);
             var task = new ChatMessage { Role = "user", Content = "Update the notes in order and preserve every other byte." };
-            foreach (var role in new[] { "user", "developer", "tool" })
+            var batch = new List<ChatMessage>();
+            for (var index = 0; index < batchRefs.Length; index++)
             {
-                var batch = new List<ChatMessage>();
-                for (var index = 0; index < batchRefs.Length; index++)
-                {
-                    var id = "batch-" + index;
-                    var target = "notes/" + (index + 1) + ".md";
-                    batch.Add(new ChatMessage { Role = "assistant", ProtocolMessage = true, ToolCallId = id,
-                        ToolName = command.ToolId, ToolCalls = new List<RNAssistant.Core.Llm.LlmToolCall> {
-                            new RNAssistant.Core.Llm.LlmToolCall { Id = id, Name = command.ToolId, Type = "function",
-                                ArgumentsJson = new JObject { ["target"] = target }.ToString() } } });
-                    batch.Add(AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolId = command.ToolId, ToolCallId = id },
-                        new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read",
-                            new JObject { ["type"] = "file", ["target"] = target,
-                                ["text"] = "EXACT_BODY_" + index + new string('z', 5144) }.ToString()),
-                            resourceEvidence: new[] { new ResourceEvidence("read", scope, batchRefs[index],
-                                "text", ResourceCoverage.Whole(), true, 2) }), int.MaxValue, role));
-                }
-                var compiler = new ModelContextCompiler(projection: ModelToolResultProjection.Instance);
-                var settings = new AppSettings();
-                var unbounded = compiler.Compile(batchAuthority, new[] { task }, batch, null,
-                    new ToolCatalogEntry[0], settings, 4096, enforceBudget: false);
-                AssertTrue(unbounded.Receipt.EstimatedTokens > 4096, "batch really exceeds the request budget");
-                AssertEqual(8, unbounded.Messages.Count(message => message.ResourceEvidence.Count > 0),
-                    "compaction preflight still sees all original bodies");
-                var bounded = compiler.Compile(batchAuthority, new[] { task }, batch, null,
-                    new ToolCatalogEntry[0], settings, 4096);
-                var presented = bounded.Messages;
-                AssertTrue(bounded.Receipt.EstimatedTokens <= 4096, "aggregate read projection fits " + role);
-                AssertEqual(task.Content, presented[0].Content, "the exact user task is not an eviction candidate");
-                AssertEqual(17, presented.Count, "every accepted call/result remains adjacent " + role);
-                var omittedBodies = 0;
-                for (var index = 0; index < batchRefs.Length; index++)
-                {
-                    var sentCall = presented[1 + index * 2];
-                    var sentResult = presented[2 + index * 2];
-                    ToolResultWireReadResult sent; string error;
-                    AssertTrue(ToolResultHistoryReader.TryRead(sentResult, out sent, out error), "valid projected result");
-                    AssertEqual("batch-" + index, sentCall.ToolCalls.Single().Id, "original call ID preserved");
-                    AssertEqual(sentCall.ToolCallId, sent.ToolCallId, "result correlation preserved");
-                    AssertEqual(role, sentResult.Role, "selected result transport preserved");
-                    AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok, sent.Result.Status, "read outcome preserved");
-                    var data = JObject.Parse(sent.Result.DataJson);
-                    if (data["observation"] != null)
-                    {
-                        omittedBodies++;
-                        AssertTrue(!(bool)data["observation"]["bodyIncluded"], "omission is explicit");
-                        AssertContains((string)data["observation"]["nextAction"], "one at a time", "aggregate recovery differs from oversized single read");
-                        AssertEqual(0, sentResult.ResourceEvidence.Count, "omitted body grants no write authority");
-                        AssertTrue(!sentResult.Content.Contains("EXACT_BODY_"), "omission never leaks partial source");
-                    }
-                    else AssertContains(sentResult.Content, "EXACT_BODY_" + index + new string('z', 5144), "retained body is complete");
-                    AssertContains(batch[index * 2 + 1].Content, "EXACT_BODY_" + index, "durable result unchanged");
-                    AssertEqual(1, batch[index * 2 + 1].ResourceEvidence.Count, "durable evidence unchanged");
-                }
-                AssertTrue(omittedBodies > 0 && omittedBodies < 8, "only needed bodies are omitted");
-                AssertContains(presented.Last().Content, "EXACT_BODY_7", "latest read remains fully delivered");
-                RuntimeThrows<PromptBudgetExceededException>(() => compiler.Compile(batchAuthority,
-                    new[] { new ChatMessage { Role = "system", Content = new string('x', 20000) } }, batch, null,
-                    new ToolCatalogEntry[0], settings, 4096));
+                var id = "batch-" + index;
+                var target = "notes/" + (index + 1) + ".md";
+                batch.Add(ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
+                    Id = id, Name = command.ToolId, Arguments = new Dictionary<string, object> { ["target"] = target }
+                }, "", "Read the note.", null, ToolResultRoles.User, new AcceptedToolCallOrigin("batch", "attempt", index, batchRefs.Length)));
+                batch.Add(AgentJsonProtocol.CreateToolResultMessage(new ToolInvocation { ToolId = command.ToolId, ToolCallId = id },
+                    new ToolResultMaterialization(RNAssistant.Core.Tools.Contracts.ToolResult.Ok("read",
+                        new JObject { ["type"] = "file", ["target"] = target,
+                            ["text"] = "EXACT_BODY_" + index + new string('z', 5144) }.ToString()),
+                        resourceEvidence: new[] { new ResourceEvidence("read", scope, batchRefs[index],
+                            "text", ResourceCoverage.Whole(), true, 2) }), int.MaxValue, ToolResultRoles.User));
             }
+            var batchCompiler = new ModelContextCompiler(projection: ModelToolResultProjection.Instance);
+            var settings = new AppSettings();
+            var unbounded = batchCompiler.Compile(batchAuthority, new[] { task }, batch, null,
+                new ToolCatalogEntry[0], settings, 4096, enforceBudget: false);
+            AssertTrue(unbounded.Receipt.EstimatedTokens > 4096, "batch really exceeds the request budget");
+            AssertEqual(8, unbounded.Messages.Count(message => message.ResourceEvidence.Count > 0),
+                "compaction preflight still sees all original bodies");
+            var bounded = batchCompiler.Compile(batchAuthority, new[] { task }, batch, null,
+                new ToolCatalogEntry[0], settings, 4096);
+            var presented = bounded.Messages;
+            AssertTrue(bounded.Receipt.EstimatedTokens <= 4096, "aggregate read projection fits ");
+            AssertEqual(task.Content, presented[0].Content, "the exact user task is not an eviction candidate");
+            AssertEqual(17, presented.Count, "every accepted call/result remains adjacent ");
+            var omittedBodies = 0;
+            for (var index = 0; index < batchRefs.Length; index++)
+            {
+                var sentCall = presented[1 + index * 2];
+                var sentResult = presented[2 + index * 2];
+                ToolResultWireReadResult sent; string error;
+                AssertTrue(ToolResultHistoryReader.TryRead(sentResult, out sent, out error), "valid projected result");
+                AssertEqual("batch-" + index, sentCall.ToolCallId, "original call ID preserved");
+                AssertEqual(sentCall.ToolCallId, sent.ToolCallId, "result correlation preserved");
+                AssertEqual(ToolResultRoles.User, sentResult.Role, "selected result transport preserved");
+                AssertEqual(RNAssistant.Core.Tools.Contracts.ToolResultStatus.Ok, sent.Result.Status, "read outcome preserved");
+                var data = JObject.Parse(sent.Result.DataJson);
+                if (data["observation"] != null)
+                {
+                    omittedBodies++;
+                    AssertTrue(!(bool)data["observation"]["bodyIncluded"], "omission is explicit");
+                    AssertContains((string)data["observation"]["nextAction"], "one at a time", "aggregate recovery differs from oversized single read");
+                    AssertEqual(0, sentResult.ResourceEvidence.Count, "omitted body grants no write authority");
+                    AssertTrue(!sentResult.Content.Contains("EXACT_BODY_"), "omission never leaks partial source");
+                }
+                else AssertContains(sentResult.Content, "EXACT_BODY_" + index + new string('z', 5144), "retained body is complete");
+                AssertContains(batch[index * 2 + 1].Content, "EXACT_BODY_" + index, "durable result unchanged");
+                AssertEqual(1, batch[index * 2 + 1].ResourceEvidence.Count, "durable evidence unchanged");
+            }
+            AssertTrue(omittedBodies > 0 && omittedBodies < 8, "only needed bodies are omitted");
+            AssertContains(presented.Last().Content, "EXACT_BODY_7", "latest read remains fully delivered");
+            RuntimeThrows<PromptBudgetExceededException>(() => batchCompiler.Compile(batchAuthority,
+                new[] { new ChatMessage { Role = "system", Content = new string('x', 20000) } }, batch, null,
+                new ToolCatalogEntry[0], settings, 4096));
         }
 
         private static void DocumentAuthoritySurvivesSaveAsAndSeparatesCopy()

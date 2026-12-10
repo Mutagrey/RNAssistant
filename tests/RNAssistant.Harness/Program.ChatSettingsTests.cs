@@ -211,7 +211,8 @@ namespace RNAssistant.Harness
                         return;
                     }
                     AssertEqual(ToolExecutionOutcome.Error, read.Outcome, "unavailable prompt fails closed: " + scenario);
-                    AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", (string)JObject.Parse(read.Result.DataJson)["code"], "typed prompt snapshot failure: " + scenario);
+                    var expected = scenario == "missing-value" ? "RESOURCE_SNAPSHOT_UNAVAILABLE" : "RESOURCE_SNAPSHOT_INTEGRITY";
+                    AssertEqual(expected, (string)JObject.Parse(read.Result.DataJson)["code"], "typed prompt snapshot failure: " + scenario);
                     AssertEqual(0, read.ResourceEvidence.Count, "no fabricated evidence on prompt failure");
                     AssertEqual(generation, executor.ResourceAuthority.CaptureMany(new[] { scope }).Get(scope).Generation, "read failure cannot heal or republish authority");
                     var unknown = ExecutePromptNative(native, ResourceToolCatalog.ReadToolId, new JObject { ["target"] = "prompt: apiKey" });
