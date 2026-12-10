@@ -494,17 +494,22 @@ namespace RNAssistant.Runtime
             return resolved;
         }
 
-        private WorkspacePorts CreateRunPorts(WorkspaceDescriptor workspace, ChatSession session, string runId,
-            WorkspaceOfficeRunTarget officeTarget, bool pluginSource, AppSettings settings, Func<string> apiKeyProvider,
-            Action<WorkspaceRunEvent> progress, WorkspaceRunAcceptance acceptance, ConversationRunPolicy policy = null,
+        private WorkspacePorts CreateRunPorts(WorkspaceDescriptor workspace, ChatSession session, AppSettings settings,
+            Func<string> apiKeyProvider, Action<WorkspaceRunEvent> progress, ChatRunRecord newRun = null,
             bool restorePendingObservation = true, Action<LlmRequestDiagnosticUpdate> diagnostics = null)
         {
+            var pluginSource = IsPluginSource(workspace);
+            if (newRun != null && !pluginSource) newRun.OfficeTarget = _officeCapabilities?.CaptureCurrentTarget();
+            var run = newRun ?? session.LastRun;
+            var runId = run.RunId;
+            var officeTarget = run.OfficeTarget;
+            var acceptance = run.WorkspaceAcceptance ?? new WorkspaceRunAcceptance();
             var extraTools = _extraTools?.Invoke(workspace, session);
             var office = officeTarget == null || pluginSource ? null :
                 _officeCapabilities?.ForTarget(officeTarget, session, settings, runId);
             return new WorkspacePorts(_storage, _conversationStore, _conversationRouter, _conversationRouter,
                 workspace, session, settings, apiKeyProvider, progress, acceptance, restorePendingObservation,
-                policy, _webHost, extraTools, office, pluginSource,
+                newRun?.ConversationPolicy, _webHost, extraTools, office, pluginSource,
                 modelProgress: value => _activeRuns.SetModelProgress(session.Id, runId, value),
                 toolProfile: _toolProfile, diagnosticProgress: diagnostics,
                 agentCommunication: AgentCommunication, agentInbox: _conversationInbox,
@@ -553,7 +558,7 @@ namespace RNAssistant.Runtime
                     _conversationInbox.EnsureCanDispatch(session, queuedInput.Id);
                     _conversationInbox.BindQueuedTurn(session, queuedInput.Id);
                 }
-                if (queuedInput == null && request.RequestId != null)
+                else if (request.RequestId != null)
                 {
                     var duplicate = FindAcceptedInput(session, request.RequestId, fingerprint);
                     if (duplicate != null) return WorkspaceRunResult.AlreadyAccepted(duplicate);
@@ -566,35 +571,10 @@ namespace RNAssistant.Runtime
                 var policy = ConversationRunPolicy.For(acceptedMode,
                     workspace.ReadOnly ? MutationPolicy.Deny : request.MutationPolicy ?? session.MutationPolicy,
                     request.AutoConfirmToolActions ?? settings.AutoConfirmToolActions).ForPeerInput(queuedInput?.AgentCommunication);
-                var changedPolicy = session.Mode != policy.Mode || session.MutationPolicy != policy.MutationPolicy;
-                if (changedPolicy && session.LastRun?.KernelState?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
-                {
-                    var pendingRun = session.LastRun.KernelState;
-                    var pendingPorts = CreateRunPorts(workspace, session, session.LastRun.RunId,
-                        session.LastRun.OfficeTarget, IsPluginSource(workspace), settings, apiKeyProvider, progress,
-                        session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance());
-                    await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId,
-                        pendingRun.Summary.PendingConfirmation.PendingId,
-                        AgentRunContinuation.Restore(pendingRun, 0, RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true)),
-                        pendingPorts, pendingPorts.Tools, pendingPorts, cancellationToken, rejectPending: true, admission: _executionAdmission).ConfigureAwait(false);
-                }
-                if (ConversationInboxService.HasPendingWait(session))
-                    throw new InvalidOperationException("Resume the saved wait before starting another run.");
-                if (session.LastRun?.KernelState?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
-                    throw new InvalidOperationException("The pending approval must be resolved before another turn.");
+                await EnsureCanStartTurnAsync(workspace, session, policy, settings, apiKeyProvider, progress,
+                    cancellationToken).ConfigureAwait(false);
                 if (answers != null)
-                {
-                    var pending = GetPendingQuestions(session);
-                    if (pending == null || pending.RunId != answers.RunId)
-                        throw new ArgumentException("The question run is stale, missing or already answered.");
-                    message = UserQuestionAnswers.Accept(pending.QuestionSet, answers);
-                    acceptedContract = WorkspaceAcceptanceEvaluator.Prepare(session.LastRun.WorkspaceAcceptance);
-                    var prior = session.LastRun.WorkspaceAcceptance?.PriorQuestionRunIds ?? new List<string>();
-                    if (prior.Count >= 256 || prior.Any(string.IsNullOrWhiteSpace) || prior.Contains(pending.RunId) ||
-                        prior.Distinct(StringComparer.Ordinal).Count() != prior.Count)
-                        throw new ArgumentException("Question continuation lineage is invalid or exceeds 256 turns; submit a new task.");
-                    acceptedContract.PriorQuestionRunIds = prior.Concat(new[] { pending.RunId }).ToList();
-                }
+                    (message, acceptedContract) = AcceptQuestionAnswers(session, answers);
                 if (!policy.AllowsConfirmation && acceptedContract.MinimumVerifiedWrites > 0)
                     throw new ArgumentException("This mode cannot satisfy a file-write acceptance criterion.");
                 if (!policy.AllowsConfirmation && acceptedContract.RequireWebVerification)
@@ -614,30 +594,18 @@ namespace RNAssistant.Runtime
                 session.Mode = acceptedMode;
                 session.MutationPolicy = policy.MutationPolicy;
 
+                var provisionalTitle = AssignDraftTitle(session, message);
                 var runId = Guid.NewGuid().ToString("N");
-                var titleSeed = ChatTitleBuilder.ResolveUserSeed(session, message);
-                var provisionalTitle = ChatTitleBuilder.ShouldAssign(session)
-                    ? ChatTitleBuilder.BuildDraftTitle(titleSeed) : null;
-                if (!string.IsNullOrWhiteSpace(provisionalTitle)) session.Title = provisionalTitle;
-                var pluginSource = IsPluginSource(workspace);
-                var officeTarget = pluginSource ? null : _officeCapabilities?.CaptureCurrentTarget();
-                var ports = CreateRunPorts(workspace, session, runId, officeTarget, pluginSource, settings,
-                    apiKeyProvider, progress, acceptedContract, policy, diagnostics: ReportModelRequestDiagnostics);
-                var userMessage = new ChatMessage { Id = queuedInput?.Id ?? Guid.NewGuid().ToString("N"), Role = "user",
-                    Content = message ?? string.Empty, RunId = runId, AgentCommunication = queuedInput?.AgentCommunication,
-                    Attachments = editedSource == null ? drafts : editedSource.Attachments ?? new List<ChatAttachment>(),
-                    ResourceRefs = editedSource == null ? new List<ResourceRef>() :
-                        (editedSource.ResourceRefs ?? new List<ResourceRef>()).Where(reference => reference != null)
-                            .Select(reference => reference.Copy()).ToList() };
-                if (drafts.Count > 0 && queuedInput == null) attachmentStore.CommitToCas(userMessage);
-                if (editedSource != null) attachmentStore.CloneMessageAttachments(userMessage);
-                var input = queuedInput ?? new ConversationInput { Id = userMessage.Id,
-                    OperationId = request.RequestId ?? Guid.NewGuid().ToString("N"), Revision = 1,
-                    Text = message ?? string.Empty,
-                    Delivery = InputDelivery.Queue, Status = ConversationInputStatus.Delivering,
-                    CreatedUtc = DateTime.UtcNow, DocumentRuntimeKey = workspace.WorkspaceId,
-                    AcceptedRunId = runId, RequestFingerprint = fingerprint,
-                    Attachments = userMessage.Attachments };
+                var run = new ChatRunRecord
+                {
+                    RunId = runId, TurnId = runId, ConversationPolicy = policy, SelectedSkills = selectedSkills,
+                    ProvisionalTitle = settings.SmartChatTitles ? provisionalTitle : null,
+                    ResponseProtocolVersion = ConversationResponse.ProtocolVersion, WorkspaceAcceptance = acceptedContract
+                };
+                var ports = CreateRunPorts(workspace, session, settings, apiKeyProvider, progress, run,
+                    diagnostics: ReportModelRequestDiagnostics);
+                var userMessage = PrepareUserMessage(runId, message, drafts, queuedInput, editedSource, attachmentStore);
+                var input = queuedInput ?? CreateSubmittedInput(workspace.WorkspaceId, request.RequestId, fingerprint, userMessage);
                 cancellationToken.ThrowIfCancellationRequested();
                 var accepted = queuedInput == null ? _conversationInbox.Submit(session, input) :
                     _conversationInbox.ReadAccepted(session, input.OperationId, fingerprint)?.Event;
@@ -649,30 +617,13 @@ namespace RNAssistant.Runtime
                 }
                 var receipt = Receipt(accepted, input, false);
                 progress?.Invoke(new WorkspaceRunEvent("InputAccepted", null, null, receipt.AcceptedCursor, receipt));
-                session.LastRun = new ChatRunRecord
-                { RunId = runId, TurnId = runId, StartedUtc = DateTime.UtcNow, ConversationPolicy = policy,
-                    OfficeTarget = officeTarget,
-                    ProvisionalTitle = settings.SmartChatTitles ? provisionalTitle : null,
-                    SelectedSkills = selectedSkills,
-                    ResponseProtocolVersion = ConversationResponse.ProtocolVersion,
-                    ModelConfiguration = ChatSettingsResolver.CaptureRunConfiguration(settings, session, modelDigest),
-                    WorkspaceAcceptance = acceptedContract };
-                session.Messages.Add(userMessage);
-                if (userMessage.Attachments.Count > 0)
-                {
-                    if (editedSource != null)
-                        foreach (var attachment in userMessage.Attachments)
-                        {
-                            var artifact = session.Artifacts.SingleOrDefault(item => item.Id == "attachment_" + attachment.Id);
-                            if (artifact != null) artifact.SourceMessageId = userMessage.Id;
-                        }
-                    LinkInputAttachments(session, userMessage);
-                }
-                if (editedSource == null) _conversationStore.Commit(session, ConversationCommit.UserInput(userMessage));
-                else _storage.TaskLists(_conversationStore, session).CommitHistoryReset(
-                    ConversationCommit.RewriteHistory(editedPreviousIds, session.Messages), editedSource.Id, userMessage.Id);
+
+                run.StartedUtc = DateTime.UtcNow;
+                run.ModelConfiguration = ChatSettingsResolver.CaptureRunConfiguration(settings, session, modelDigest);
+                session.LastRun = run;
+                CommitUserMessage(session, userMessage, editedSource?.Id, editedPreviousIds);
                 if (drafts.Count > 0 && queuedInput == null) attachmentStore.DeleteDrafts(userMessage);
-                input.Status = ConversationInputStatus.Applied; input.Revision++;
+
                 _conversationInbox.Applied(session, input.Id);
                 receipt = Receipt(accepted, input, true);
                 progress?.Invoke(new WorkspaceRunEvent("InputApplied", null, null,
@@ -715,9 +666,7 @@ namespace RNAssistant.Runtime
                 }
                 var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
                 var continuation = AgentRunContinuation.Restore(run, 0, history);
-                var ports = CreateRunPorts(workspace, session, session.LastRun.RunId, session.LastRun.OfficeTarget,
-                    IsPluginSource(workspace), settings ?? new AppSettings(), apiKeyProvider, progress,
-                    session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance(),
+                var ports = CreateRunPorts(workspace, session, settings ?? new AppSettings(), apiKeyProvider, progress,
                     restorePendingObservation: approve, diagnostics: ReportModelRequestDiagnostics);
                 ports.ConfirmationClaimed += admitted;
                 return await RunControlledAsync(ports, apiKeyProvider, runReservation,

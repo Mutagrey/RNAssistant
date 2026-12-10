@@ -59,6 +59,26 @@ namespace RNAssistant.Runtime
                     apiKeyProvider, report, token, modelDigest)), cancellationToken);
         }
 
+        private async Task EnsureCanStartTurnAsync(WorkspaceDescriptor workspace, ChatSession session,
+            ConversationRunPolicy policy, AppSettings settings, Func<string> apiKeyProvider,
+            Action<WorkspaceRunEvent> progress, CancellationToken cancellationToken)
+        {
+            var changedPolicy = session.Mode != policy.Mode || session.MutationPolicy != policy.MutationPolicy;
+            var pending = session.LastRun?.KernelState;
+            if (changedPolicy && pending?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
+            {
+                var ports = CreateRunPorts(workspace, session, settings, apiKeyProvider, progress);
+                var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
+                await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId, pending.Summary.PendingConfirmation.PendingId,
+                    AgentRunContinuation.Restore(pending, 0, history), ports, ports.Tools, ports, cancellationToken,
+                    rejectPending: true, admission: _executionAdmission).ConfigureAwait(false);
+            }
+            if (ConversationInboxService.HasPendingWait(session))
+                throw new InvalidOperationException("Resume the saved wait before starting another run.");
+            if (session.LastRun?.KernelState?.Summary?.Lifecycle == RunLifecycle.AwaitingConfirmation)
+                throw new InvalidOperationException("The pending approval must be resolved before another turn.");
+        }
+
         private async Task<WorkspaceRunResult> ContinueOwnedAsync(WorkspaceDescriptor workspace,
             WorkspaceRunControlRequest request, AppSettings settings, Func<string> apiKeyProvider,
             Action<WorkspaceRunEvent> progress, CancellationToken cancellationToken, string modelDigest, bool queuedWait = false)
@@ -78,10 +98,9 @@ namespace RNAssistant.Runtime
                 var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
                 var continuation = waiting ? AgentRunContinuation.RestoreWait(session.LastRun.KernelState, 0, history)
                     : AgentRunContinuation.RestoreCheckpoint(session.LastRun.KernelState, 0, history);
-                var acceptance = session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance();
-                var ports = CreateRunPorts(workspace, session, request.RunId, session.LastRun.OfficeTarget,
-                    IsPluginSource(workspace), settings, apiKeyProvider, progress, acceptance,
+                var ports = CreateRunPorts(workspace, session, settings, apiKeyProvider, progress,
                     diagnostics: ReportModelRequestDiagnostics);
+                var acceptance = ports.Acceptance;
                 // The kernel's first mandatory append claims this cursor. No new
                 // input, run ID, budget or accepted tool call is manufactured.
                 acceptance.State = acceptance.Requested ? WorkspaceAcceptanceState.Pending : WorkspaceAcceptanceState.NotRequested;

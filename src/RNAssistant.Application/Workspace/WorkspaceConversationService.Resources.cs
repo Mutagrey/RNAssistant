@@ -12,8 +12,17 @@ namespace RNAssistant.Runtime
 {
     public sealed partial class WorkspaceConversationService
     {
-        private static void LinkInputAttachments(ChatSession session, ChatMessage message)
+        private static void LinkInputAttachments(ChatSession session, ChatMessage message, bool replacingMessage)
         {
+            if (message.Attachments.Count == 0) return;
+            if (replacingMessage)
+            {
+                foreach (var attachment in message.Attachments)
+                {
+                    var artifact = session.Artifacts.SingleOrDefault(item => item.Id == "attachment_" + attachment.Id);
+                    if (artifact != null) artifact.SourceMessageId = message.Id;
+                }
+            }
             ChatMessageAttachmentService.Link(session, message);
             foreach (var source in message.Attachments.Select(item => item.VisualSelectionSource).Where(item => item != null))
                 if (!message.ResourceRefs.Any(item => item.Uri == source.Uri && item.Revision == source.Revision))

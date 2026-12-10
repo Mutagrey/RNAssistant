@@ -798,34 +798,58 @@ namespace RNAssistant.Harness
                     RuntimeThrows<InvalidOperationException>(() => attachments.LoadDrafts(new[] { draft.Id }, "foreign-chat"));
                     var portProbe = new TcpListener(IPAddress.Loopback, 0); portProbe.Start();
                     var port = ((IPEndPoint)portProbe.LocalEndpoint).Port; portProbe.Stop();
+                    ChatMessage user;
                     using (var listener = new HttpListener())
                     {
                         listener.Prefixes.Add("http://127.0.0.1:" + port + "/"); listener.Start();
-                        string modelRequest = null;
-                        var server = Task.Run(async () => {
+                        async Task<string> ReplyAsync()
+                        {
                             var context = await listener.GetContextAsync().ConfigureAwait(false);
+                            string body;
                             using (var reader = new StreamReader(context.Request.InputStream))
-                                modelRequest = await reader.ReadToEndAsync().ConfigureAwait(false);
+                                body = await reader.ReadToEndAsync().ConfigureAwait(false);
                             await SteeringReply(context, ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction,
                                 "No tool is needed.", "Файл принят.", results: new ConversationResultClaim[0],
                                 outcome: ConversationOutcome.Completed)).ConfigureAwait(false);
-                        });
+                            return body;
+                        }
                         var input = new WorkspaceSubmitInputRequest { SessionId = sessionId, RequestId = "file-once",
                             Message = "Keep this original", Mode = ChatModes.Agent,
                             ResourceDraftIds = new System.Collections.Generic.List<string> { draft.Id } };
                         var settings = new AppSettings { BaseUrl = "http://127.0.0.1:" + port, Model = "test-model",
                             StreamResponses = false, AutoCompressContext = false, SmartChatTitles = false };
-                        service.SubmitProjectChatAsync(new ProjectChatRequest { WorkspaceId = workspaceId,
-                            SessionId = sessionId, Input = input }, settings, () => "test-key", CancellationToken.None).GetAwaiter().GetResult();
-                        server.GetAwaiter().GetResult(); service.Conversations.RunsDrained.GetAwaiter().GetResult();
-                        service.SubmitProjectChatAsync(new ProjectChatRequest { WorkspaceId = workspaceId,
-                            SessionId = sessionId, Input = input }, settings, () => "test-key", CancellationToken.None).GetAwaiter().GetResult();
+                        void Submit(WorkspaceSubmitInputRequest request)
+                        {
+                            service.SubmitProjectChatAsync(new ProjectChatRequest { WorkspaceId = workspaceId,
+                                SessionId = sessionId, Input = request }, settings, () => "test-key", CancellationToken.None).GetAwaiter().GetResult();
+                            service.Conversations.RunsDrained.GetAwaiter().GetResult();
+                        }
+                        string SendTurn(WorkspaceSubmitInputRequest request)
+                        {
+                            var reply = ReplyAsync();
+                            Submit(request);
+                            AssertTrue(reply.Wait(TimeSpan.FromSeconds(10)), "the turn reached the scripted model");
+                            return reply.GetAwaiter().GetResult();
+                        }
+                        var modelRequest = SendTurn(input);
+                        Submit(input);
                         AssertTrue(modelRequest.Contains("message attachment: notes.txt") && !modelRequest.Contains("EXACT-TAIL"),
                             "workspace model gets an attachment target without implicit large text injection");
+
+                        session = chats.Load(sessionId);
+                        var source = session.Messages.Single(item => item.Role == "user" && !item.ProtocolMessage);
+                        AssertTrue(attachments.ReadBytes(source.Attachments.Single()).SequenceEqual(bytes), "accepted attachment retains its exact original");
+                        var editedRequest = SendTurn(new WorkspaceSubmitInputRequest { SessionId = sessionId, RequestId = "edit-file",
+                            EditMessageId = source.Id, ExpectedRevision = session.Revision, Message = "Read the original again" });
+                        AssertTrue(editedRequest.Contains("message attachment: notes.txt"),
+                            "the replacement turn receives the original attachment");
+                        session = chats.Load(sessionId);
+                        user = session.Messages.Single(item => item.Role == "user" && !item.ProtocolMessage);
+                        AssertTrue(user.Id != source.Id &&
+                            session.Artifacts.Single(item => item.Id == "attachment_" + draft.Id).SourceMessageId == user.Id,
+                            "the persisted attachment belongs to the replacement message");
                     }
-                    session = chats.Load(sessionId);
-                    var user = session.Messages.Single(item => item.Role == "user" && !item.ProtocolMessage);
-                    AssertTrue(attachments.ReadBytes(user.Attachments.Single()).SequenceEqual(bytes), "accepted attachment retains its exact original");
+                    AssertTrue(attachments.ReadBytes(user.Attachments.Single()).SequenceEqual(bytes), "editing preserves the original bytes");
                     var provider = new WorkspaceChatAttachmentResourceProvider(paths, session);
                     var target = provider.Find(null).Items.Single().Target;
                     var head = provider.Read(target, 128);

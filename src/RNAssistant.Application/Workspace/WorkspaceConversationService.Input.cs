@@ -173,6 +173,77 @@ namespace RNAssistant.Runtime
             { System.Diagnostics.Trace.TraceError("Workspace queue paused: {0}", error.Message); }
         }
 
+        private (string Message, WorkspaceRunAcceptance Acceptance) AcceptQuestionAnswers(
+            ChatSession session, UserQuestionAnswerCommand answers)
+        {
+            var pending = GetPendingQuestions(session);
+            if (pending == null || pending.RunId != answers.RunId)
+                throw new ArgumentException("The question run is stale, missing or already answered.");
+            var message = UserQuestionAnswers.Accept(pending.QuestionSet, answers);
+            var previous = session.LastRun.WorkspaceAcceptance;
+            var acceptance = WorkspaceAcceptanceEvaluator.Prepare(previous);
+            var prior = previous?.PriorQuestionRunIds ?? new List<string>();
+            if (prior.Count >= 256 || prior.Any(string.IsNullOrWhiteSpace) || prior.Contains(pending.RunId) ||
+                prior.Distinct(StringComparer.Ordinal).Count() != prior.Count)
+                throw new ArgumentException("Question continuation lineage is invalid or exceeds 256 turns; submit a new task.");
+            acceptance.PriorQuestionRunIds = prior.Concat(new[] { pending.RunId }).ToList();
+            return (message, acceptance);
+        }
+
+        private static string AssignDraftTitle(ChatSession session, string message)
+        {
+            if (!ChatTitleBuilder.ShouldAssign(session)) return null;
+            var title = ChatTitleBuilder.BuildDraftTitle(ChatTitleBuilder.ResolveUserSeed(session, message));
+            if (!string.IsNullOrWhiteSpace(title)) session.Title = title;
+            return title;
+        }
+
+        private static ChatMessage PrepareUserMessage(string runId, string text, List<ChatAttachment> drafts,
+            ConversationInput queued, ChatMessage edited, AttachmentStore store)
+        {
+            var message = new ChatMessage
+            {
+                Role = "user", Content = text, RunId = runId, AgentCommunication = queued?.AgentCommunication,
+                Attachments = edited?.Attachments ?? drafts
+            };
+            if (queued != null) message.Id = queued.Id;
+            else if (edited != null)
+            {
+                // PrepareWorkspaceMessageEdit already detached the source from the old history.
+                if (edited.ResourceRefs != null)
+                    message.ResourceRefs.AddRange(edited.ResourceRefs.Where(item => item != null));
+                store.CloneMessageAttachments(message);
+            }
+            else store.CommitToCas(message);
+            return message;
+        }
+
+        private static ConversationInput CreateSubmittedInput(string workspaceId, string requestId,
+            string fingerprint, ChatMessage message, InputDelivery? pendingDelivery = null)
+        {
+            return new ConversationInput
+            {
+                Id = message.Id, OperationId = requestId ?? Guid.NewGuid().ToString("N"),
+                AcceptedRunId = message.RunId, RequestFingerprint = fingerprint, DocumentRuntimeKey = workspaceId,
+                Text = message.Content, Attachments = message.Attachments, CreatedUtc = DateTime.UtcNow,
+                Delivery = pendingDelivery ?? InputDelivery.Queue,
+                Status = pendingDelivery.HasValue ? ConversationInputStatus.Pending : ConversationInputStatus.Delivering,
+                Revision = pendingDelivery.HasValue ? 0 : 1
+            };
+        }
+
+        private void CommitUserMessage(ChatSession session, ChatMessage message,
+            string editedMessageId = null, string[] previousIds = null)
+        {
+            session.Messages.Add(message);
+            LinkInputAttachments(session, message, editedMessageId != null);
+            if (editedMessageId == null)
+                _conversationStore.Commit(session, ConversationCommit.UserInput(message));
+            else
+                _storage.TaskLists(_conversationStore, session).CommitHistoryReset(
+                    ConversationCommit.RewriteHistory(previousIds, session.Messages), editedMessageId, message.Id);
+        }
+
         private sealed class WorkspaceInputChannel : IRunInputChannel, IRunPauseChannel, IRunPauseSignal, IDisposable
         {
             private readonly WorkspaceConversationService _owner;
@@ -211,12 +282,10 @@ namespace RNAssistant.Runtime
                 var drafts = _owner.LoadResourceDrafts(_workspace, _session, request.ResourceDraftIds ?? new List<string>(), store);
                 var message = new ChatMessage { Attachments = drafts };
                 store.CommitToCas(message);
-                var input = new ConversationInput {
-                    Id = Guid.NewGuid().ToString("N"), OperationId = request.RequestId,
-                    AcceptedRunId = request.Enqueue ? null : RunId, RequestFingerprint = fingerprint,
-                    Text = VisualAnnotationSourceWorkflow.UserText(request.Message, drafts),
-                    Delivery = request.Enqueue ? InputDelivery.Queue : InputDelivery.Steer, Status = ConversationInputStatus.Pending,
-                    Attachments = message.Attachments, CreatedUtc = DateTime.UtcNow, DocumentRuntimeKey = _session.WorkspaceId };
+                message.RunId = request.Enqueue ? null : RunId;
+                message.Content = VisualAnnotationSourceWorkflow.UserText(request.Message, drafts);
+                var input = CreateSubmittedInput(_session.WorkspaceId, request.RequestId, fingerprint, message,
+                    request.Enqueue ? InputDelivery.Queue : InputDelivery.Steer);
                 if (request.Enqueue) _inbox.SubmitQueuedToRun(_session, RunId, input);
                 else _inbox.SubmitToRun(_session, RunId, input);
                 store.DeleteDrafts(message);
@@ -241,9 +310,7 @@ namespace RNAssistant.Runtime
                 {
                     var message = new ChatMessage { Id = input.Id, Role = "user", Content = input.Text, RunId = RunId,
                         Attachments = input.Attachments, AgentCommunication = input.AgentCommunication };
-                    _session.Messages.Add(message);
-                    LinkInputAttachments(_session, message);
-                    _owner._conversationStore.Commit(_session, ConversationCommit.UserInput(message));
+                    _owner.CommitUserMessage(_session, message);
                 }
                 return Task.FromResult(AgentMessage.User(ConversationInputMessage.ModelText(_session.Messages.First(m => m.Id == input.Id))));
             }
