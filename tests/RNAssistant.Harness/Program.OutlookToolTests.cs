@@ -45,10 +45,12 @@ namespace RNAssistant.Harness
                 AssertEqual(bodiesBeforeRead, adapter.OutlookBodyMaterializationCount, "attachment reads never obtain mail body");
                 var evidence = read.ResourceEvidence.Single();
                 var scope = executor.ResourceAuthority.Scope(session, true);
-                var revisions = (IResourceRevisionStore)executor.ResourceAuthority.Store;
+                var revisions = executor.ResourceAuthority.Revisions;
                 var manifest = revisions.GetView(scope, evidence.Resource, LiveDocumentResourceProvider.OutlookAttachmentSourceView);
                 AssertEqual(2, manifest.Parts.Count, "raw and extracted bytes retained as canonical CAS roots");
-                var scan = new CasReachabilityScan(); ((ResourceAuthorityStore)executor.ResourceAuthority.Store).ScanCasReferences(scan);
+                var scan = new CasReachabilityScan();
+                JournalIndex.ScanCanonical(FixturePaths.Value, StorageProtector.None, scan);
+                AssertEqual(0, scan.Issues.Count, "the journal inventory covers retained attachment data");
                 AssertTrue(manifest.Parts.All(part => scan.References.Any(item => item.Reference.Sha256 == part.Sha256)), "source parts survive CAS reachability scan");
                 adapter.OutlookAttachmentBytes = System.Text.Encoding.UTF8.GetBytes("changed");
                 var fresh = gateway.Read(session, new ResourceReadRequest { Reference = new ResourceRef(evidence.Resource.Uri), Representation = "text" }).Result;

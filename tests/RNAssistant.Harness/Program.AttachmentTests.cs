@@ -372,14 +372,19 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var chats = new ChatStore(paths);
-                var session = NewSession(adapter); session.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), chats.DocumentArtifacts);
+                var session = NewSession(adapter);
+                executor.BindResourceAuthority(session);
+                var chats = OpenDocumentJournal(paths, session);
+                var resources = new ResourceJournal(paths);
+                var artifacts = new DocumentArtifactStore(resources, resources, executor.Payloads);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), artifacts);
                 Func<ChatSession, string, string, ChatMessage> upload = (chat, name, text) => {
                     var draft = ingestion.Stage(ConversationMetadata.From(chat), name, "text/javascript", System.Text.Encoding.UTF8.GetBytes(text));
                     var message = new ChatMessage { Role = "user", Content = "Analyze the attached file.",
                         Attachments = ingestion.LoadDrafts(chat, new[] { draft.Id }).ToList() };
-                    chat.Messages.Add(message); ingestion.CommitAndLink(chat, message, chat.Messages.Count - 1);
+                    chat.Messages.Add(message);
+                    ingestion.CommitAndLink(chat, message, chat.Messages.Count - 1);
+                    chats.Commit(chat, ConversationCommit.UserInput(message));
                     return message;
                 };
                 var sibling = NewSession(adapter); sibling.DocumentAuthorityId = session.DocumentAuthorityId;
@@ -388,10 +393,8 @@ namespace RNAssistant.Harness
                 var firstRef = first.ResourceRefs.Single();
                 var firstTarget = ChatResourceReferenceService.MessageAttachmentTarget(first, first.Attachments.Single());
                 AssertContains(ChatResourcePromptIndex.Build(session, 600), firstTarget, "prompt advertises the exact message attachment");
-                chats.Save(session);
-                var authority = new ResourceAuthorityStore(paths);
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(session.DocumentAuthorityId));
-                var badRecord = authority.GetView(scope, damaged.ResourceRefs.Single(), "artifact-original-record");
+                var badRecord = resources.GetView(scope, damaged.ResourceRefs.Single(), "artifact-original-record");
                 File.Delete(executor.Payloads.PathFor(badRecord.Payload.Sha256));
 
                 var gateway = executor.ResourceGateway;
@@ -424,13 +427,15 @@ namespace RNAssistant.Harness
                 AssertContains(read(session, secondTarget).Result.DataJson, "function second()", "same-name uploads remain independently readable");
                 AssertTrue(ChatResourcePromptIndex.Build(session, 600).IndexOf(secondTarget, StringComparison.Ordinal) >= 0,
                     "the latest attachment receives prompt priority");
-                var checkpoint = new ContextCheckpoint { ThroughMessageId = first.Id, Claims = new List<StructuredContextClaim> {
-                    new StructuredContextClaim { ClaimId = "task", Kind = "interpretation", Text = "Analyze the original.",
-                        SourceRoles = new List<string> { "user" }, SourceMessageIds = new List<string> { first.Id } } } };
-                session.ContextCheckpoints.Add(checkpoint); session.ActiveContextCheckpointId = checkpoint.Id;
-                AssertTrue(ContextCompactionService.BuildReplayTail(session).All(item => item.Id != first.Id), "first input is outside the compacted replay tail");
-                chats.Save(session);
-                var reopened = new ChatStore(paths).Load(session.Host, session.DocumentKey, session.Id);
+                AppendJournalContextHistory(chats, session);
+                var before = session.Messages.Count;
+                CompactJournalContext(paths, resources, session, new AppSettings { Model = "attachment-test" },
+                    "Analyze the original.", executor);
+                chats.Commit(session, new ConversationCommit(session.Messages.Skip(before)));
+                var reopened = OpenDocumentJournal(paths, session).Load(session.Id);
+                AssertTrue(!string.IsNullOrEmpty(reopened.ActiveContextCheckpointId) &&
+                    ContextCompactionService.BuildReplayTail(reopened).All(item => item.Id != first.Id),
+                    "restart retains compaction with the first input outside the replay tail");
                 AssertEqual(firstRef.Uri, gateway.ResolveIntentTarget(reopened, firstTarget).Reference.Uri, "restart recovers the original link after compaction");
                 AssertContains(read(reopened, firstTarget).Result.DataJson, "function first()", "cold native read preserves the original bytes");
 
@@ -448,7 +453,7 @@ namespace RNAssistant.Harness
                     gateway.ResolveIntentTarget(session, firstTarget)).ErrorCode, "colliding labels do not silently choose a resource");
                 second.CreatedUtc = sent; second.Attachments.Single().CreatedUtc = uploaded;
 
-                var ownRecord = authority.GetView(scope, firstRef, "artifact-original-record");
+                var ownRecord = resources.GetView(scope, firstRef, "artifact-original-record");
                 var recordPath = executor.Payloads.PathFor(ownRecord.Payload.Sha256); var recordBytes = File.ReadAllBytes(recordPath);
                 File.Delete(recordPath);
                 AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() =>
@@ -460,7 +465,7 @@ namespace RNAssistant.Harness
                 AssertTrue(corrupt.Outcome != RNAssistant.Core.Tools.ToolExecutionOutcome.Ok &&
                     !corrupt.Result.DataJson.Contains("resource_scope_incomplete"), "corrupt selected bytes fail independently of catalog availability");
                 File.WriteAllBytes(rawPath, rawBytes);
-                chats.DocumentArtifacts.Remove(session, firstRef);
+                artifacts.Remove(session, firstRef);
                 AssertEqual("resource_removed", RuntimeThrows<ResourceRequestException>(() =>
                     gateway.ResolveIntentTarget(session, firstTarget)).ErrorCode, "message binding cannot bypass explicit removal");
             });
