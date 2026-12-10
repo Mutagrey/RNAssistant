@@ -111,8 +111,9 @@ namespace RNAssistant.Harness
                 AssertEqual(firstArtifactId, session.ActiveTaskListArtifactId, "created task list becomes active");
                 AssertEqual(1, session.Artifacts.Count(item => item.Kind == ChatArtifactKinds.TaskList), "first task-list revision stored");
 
-                var createMessage = AgentTranscript.CreateLocalResultMessage(create, created);
+                var createMessage = AgentTranscript.CreateRunningToolMessage(session, create, null, null);
                 session.Messages.Add(createMessage);
+                AgentTranscript.CompleteToolActivityMessage(session, createMessage, create, created, null, null);
                 ChatResourceReferenceService.LinkMessageResources(session, 0);
                 AssertTrue(ReferencesArtifact(session, createMessage, firstArtifactId), "created plan linked to tool result message");
                 var projectionCommand = Command(TaskListToolCatalog.SetToolId);
@@ -146,8 +147,9 @@ namespace RNAssistant.Harness
                 AssertEqual(firstArtifactId, session.Artifacts.Single(item => item.Id == secondArtifactId).ParentArtifactId, "revision parent linked");
                 AssertEqual(secondArtifactId, session.ActiveTaskListArtifactId, "updated revision becomes active");
 
-                var updateMessage = AgentTranscript.CreateLocalResultMessage(update, updated);
+                var updateMessage = AgentTranscript.CreateRunningToolMessage(session, update, null, null);
                 session.Messages.Add(updateMessage);
+                AgentTranscript.CompleteToolActivityMessage(session, updateMessage, update, updated, null, null);
                 ChatResourceReferenceService.LinkMessageResources(session, 1);
                 AssertTrue(ReferencesArtifact(session, updateMessage, secondArtifactId), "updated plan linked to tool result message");
 

@@ -355,7 +355,6 @@ namespace RNAssistant.Harness
 
         private static void PlanModeNativeQuestionPausesKernel()
         {
-            foreach (var resultRole in new[] { ToolResultRoles.User, ToolResultRoles.Tool })
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"),
                 delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
@@ -410,7 +409,7 @@ namespace RNAssistant.Harness
                         "Составь план и спроси только необходимое.",
                         session,
                         NewContext(adapter),
-                        new AppSettings { ToolResultRole = resultRole, ContextWindowOverrideTokens = 65536 },
+                        new AppSettings { ContextWindowOverrideTokens = 65536 },
                         tools,
                         null).GetAwaiter().GetResult();
 
@@ -435,7 +434,7 @@ namespace RNAssistant.Harness
                 var acceptedCall = session.Messages.Single(message => message.AcceptedCallOrigin != null &&
                     message.ToolName == UserQuestionToolCatalog.AskToolId);
                 var terminal = session.Messages.Single(message => message.ToolCallId == acceptedCall.ToolCallId &&
-                    message.Role == resultRole);
+                    message.Role == ToolResultRoles.User);
                 var retained = terminal.ResultPayload == null ? terminal.Content :
                     executor.Payloads.ReadText(terminal.ResultPayload.ToBlobReference());
                 AssertContains(retained, "Choose scope", "the question closes its accepted call before pausing");
@@ -458,13 +457,23 @@ namespace RNAssistant.Harness
                     results: new ConversationResultClaim[0], outcome: ConversationOutcome.Completed));
                 var resumed = CreateConversationRunService(adapter, executor, completion).ExecuteAsync(
                     ChatModes.Plan, answer, reloaded, NewContext(adapter),
-                    new AppSettings { ToolResultRole = resultRole, ContextWindowOverrideTokens = 65536 }, tools, null).GetAwaiter().GetResult();
+                    new AppSettings { ContextWindowOverrideTokens = 65536 }, tools, null).GetAwaiter().GetResult();
                 AssertEqual(3, calls, "an answer after reload continues without a repeated question or protocol repair");
                 AssertEqual(AgentResponseStatuses.Completed, resumed.ResponseStatus, "answered question can complete");
-                AssertTrue(lastRequest.Any(message => message.Role == resultRole && message.ToolCallId == acceptedCall.ToolCallId),
-                    "continued request retains the paired question result in its selected transport");
-                var replayed = lastRequest.Single(message => message.Role == resultRole && message.ToolCallId == acceptedCall.ToolCallId);
-                AssertContains(replayed.Content, "Choose scope", "continued model request hydrates the retained question result");
+                var pair = lastRequest.SkipWhile(message => message.Role != "assistant" ||
+                    !(message.Content ?? "").Contains(question.Prompt)).Take(2).ToArray();
+                AssertEqual(2, pair.Length, "continued request retains the question and its adjacent result");
+                var call = JObject.Parse(pair[0].Content)["tool_calls"].Single();
+                AssertEqual(UserQuestionToolCatalog.AskToolId, (string)call["name"], "replayed question tool");
+                var replayed = pair[1];
+                AssertEqual(ToolResultRoles.User, replayed.Role, "v8 result batch role");
+                var batch = JObject.Parse(replayed.Content);
+                AssertEqual("tool_results", (string)batch["type"], "v8 result batch");
+                var entry = batch["results"].Single();
+                AssertEqual(0, (int)entry["call_index"], "result points to the preceding question");
+                AssertEqual(UserQuestionToolCatalog.AskToolId, (string)entry["name"], "paired result tool");
+                AssertEqual(question.Prompt, (string)entry["data"]["questions"].Single()["prompt"],
+                    "continued model request hydrates the full retained question");
                 AssertTrue(replayed.Content.IndexOf("questionSetId", StringComparison.Ordinal) < 0 &&
                     replayed.Content.IndexOf("\"id\"", StringComparison.Ordinal) < 0,
                     "model replay omits runtime question and option ids");
