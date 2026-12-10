@@ -207,8 +207,7 @@ namespace RNAssistant.Core.Agent
             IEnumerable<AgentMessage> acceptedMessages)
         { return RestoreClosed(checkpoint, revision, acceptedMessages, false); }
 
-        private static AgentRunContinuation RestoreClosed(AgentRunState checkpoint, long revision,
-            IEnumerable<AgentMessage> acceptedMessages, bool paused)
+        internal static void RequireClosedCheckpoint(AgentRunState checkpoint, long revision, bool paused)
         {
             var summary = checkpoint?.Summary;
             var limits = checkpoint?.Limits;
@@ -221,6 +220,14 @@ namespace RNAssistant.Core.Agent
                 (!paused && summary.ExecutionHealth == ExecutionHealth.Unknown) || revision < 0 ||
                 (paused ? summary.IterationsUsed > limits.MaxIterations : summary.IterationsUsed >= limits.MaxIterations) || summary.ToolStepsUsed > limits.MaxToolSteps)
                 throw new InvalidOperationException("Continuation requires a stopped checkpoint, remaining iterations and no pending or uncertain effect.");
+        }
+
+        private static AgentRunContinuation RestoreClosed(AgentRunState checkpoint, long revision,
+            IEnumerable<AgentMessage> acceptedMessages, bool paused)
+        {
+            RequireClosedCheckpoint(checkpoint, revision, paused);
+            var summary = checkpoint.Summary;
+            var limits = checkpoint.Limits;
             var messages = (acceptedMessages ?? new AgentMessage[0]).ToArray();
             if (messages.Length == 0 || messages.Any(message => message == null))
                 throw new InvalidOperationException("Complete accepted history is required for continuation.");

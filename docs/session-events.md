@@ -2225,10 +2225,11 @@ message or run ID is generated; accepted history, call IDs, original limits,
 iterations, charged tool steps and known outcomes are retained. A request abandoned
 during model wait still consumed its iteration. Narrative/rejected-call progress
 guards are restored, so interruption cannot reset their allowance.
-The existing event store closes any abandoned model step with a synthetic
-`step.ended` before continuation. Reopening a terminal checkpoint appends another
-`turn.started`/`turn.ended` pair with the same logical turn ID; this records a new
-invocation segment, not another user input. Canonical history is never rewritten.
+The first kernel append records a new invocation ID and a resume checkpoint under
+the same run and turn. The journal checks the saved state and preserves limits,
+policy, model and effect counts. An interrupted HTTP request stays attached to its
+original invocation. The CLI takes the continuation and approval model from the
+accepted run configuration and projects the final model outcome on every path.
 
 Only an abandoned Running checkpoint, an eligible Cancelled checkpoint or the
 existing `runtime_interrupted` recovery result may continue. The accepted history

@@ -443,6 +443,13 @@ namespace RNAssistant.Runtime
         public TaskListStateProjection GetTaskList(ChatSession session)
         { return _storage.TaskLists(_conversationStore, session).Inspect(); }
 
+        private WorkspaceRunResult BuildRunResult(WorkspaceDescriptor workspace, ChatSession session, RunSummary summary,
+            WorkspaceRunAcceptance acceptance, WorkspaceInputReceipt receipt = null)
+        {
+            return new WorkspaceRunResult(session.Id, summary, acceptance, GetPendingQuestions(session),
+                receipt, ConversationEventFeed.Cursor(session), Presentation(workspace, session), RunViewStateProjector.Create(session));
+        }
+
         public WorkspaceUserInput GetPendingQuestions(ChatSession session)
         {
             var pending = UserQuestionAnswers.Pending(session, _storage.Payloads);
@@ -688,8 +695,7 @@ namespace RNAssistant.Runtime
                         ports, ports.Tools, ports, control.Token, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
                     ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return new WorkspaceRunResult(session.Id, result.Summary, acceptedContract, GetPendingQuestions(session),
-                        receipt, ConversationEventFeed.Cursor(session), Presentation(workspace, session), RunViewStateProjector.Create(session));
+                    return BuildRunResult(workspace, session, result.Summary, acceptedContract, receipt);
                 }
             }
         }
@@ -764,9 +770,7 @@ namespace RNAssistant.Runtime
                         rejectPending: !approve, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
                     ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return new WorkspaceRunResult(session.Id, result.Summary, acceptance, GetPendingQuestions(session),
-                        cursor: ConversationEventFeed.Cursor(session), presentation: Presentation(workspace, session),
-                        runViewState: RunViewStateProjector.Create(session));
+                    return BuildRunResult(workspace, session, result.Summary, acceptance);
                 }
             }
         }

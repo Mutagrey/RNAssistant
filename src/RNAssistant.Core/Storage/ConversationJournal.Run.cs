@@ -106,7 +106,7 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        private void ValidateRun(SqliteConnection db, string operation, ConversationRunCheckpoint fact)
+        private void ValidateRun(SqliteConnection db, string operation, ConversationRunCheckpoint fact, bool chatCommit = false)
         {
             if (string.IsNullOrWhiteSpace(operation) || OperationExists(db, operation) || Card(db, fact.ChatId) == null)
                 throw new InvalidOperationException("Run operation/chat identity conflicts.");
@@ -127,16 +127,22 @@ namespace RNAssistant.Core.Storage
             if (prior != null && prior.Fact.RunId == fact.RunId)
             {
                 var old = prior.Fact;
-                if (TerminalRun(old.Lifecycle) || fact.TurnId != old.TurnId || !SameRunValue(fact.Limits, old.Limits) ||
+                // Only the kernel chat commit can claim a stopped checkpoint. Preparation
+                // checks the saved reason, remaining budget and effects before publication.
+                var continued = chatCommit && fact.Resume && fact.Lifecycle == RunLifecycle.Running &&
+                    (old.Lifecycle == RunLifecycle.Running || old.Lifecycle == RunLifecycle.Cancelled || old.Lifecycle == RunLifecycle.Failed) &&
+                    fact.IterationsUsed == old.IterationsUsed && fact.ToolStepsUsed == old.ToolStepsUsed && SameRunValue(fact.Counts, old.Counts);
+                if ((TerminalRun(old.Lifecycle) && !continued) || fact.TurnId != old.TurnId || !SameRunValue(fact.Limits, old.Limits) ||
                     !SameRunValue(fact.Policy, old.Policy) || !SameRunValue(fact.Model, old.Model) ||
                     fact.IterationsUsed < old.IterationsUsed || fact.ToolStepsUsed < old.ToolStepsUsed ||
                     fact.Counts.ReadOk < old.Counts.ReadOk || fact.Counts.ReadError < old.Counts.ReadError ||
                     fact.Counts.WriteOk < old.Counts.WriteOk || fact.Counts.WriteError < old.Counts.WriteError || fact.Counts.WriteUnknown < old.Counts.WriteUnknown)
                     throw new InvalidOperationException("Run checkpoint cannot reset terminal state, budget, policy or effect counts.");
-                if (fact.Resume ? fact.InvocationId == old.InvocationId ||
-                    (fact.Lifecycle != RunLifecycle.Running && (old.Lifecycle != RunLifecycle.Waiting ||
-                        fact.Lifecycle != RunLifecycle.Waiting || fact.PauseId != old.PauseId)) ||
-                    old.Lifecycle != RunLifecycle.Waiting && old.Lifecycle != RunLifecycle.AwaitingConfirmation : fact.InvocationId != old.InvocationId)
+                var waiting = old.Lifecycle == RunLifecycle.Waiting;
+                var resumesPause = (waiting || old.Lifecycle == RunLifecycle.AwaitingConfirmation) &&
+                    (fact.Lifecycle == RunLifecycle.Running ||
+                        waiting && fact.Lifecycle == RunLifecycle.Waiting && fact.PauseId == old.PauseId);
+                if (fact.Resume != (fact.InvocationId != old.InvocationId) || fact.Resume && !continued && !resumesPause)
                     throw new InvalidOperationException("Run invocation changed without an explicit saved continuation.");
             }
             else

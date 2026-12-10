@@ -2,7 +2,8 @@
 
 This verifies runtime semantics, not real-model quality or Office delivery.
 """
-from conversation_transport import conversation_content
+from conversation_journal import MODEL_REQUEST, MODEL_RESPONSE, chat_commits
+from conversation_transport import conversation_content, evidence_ids, tool_pairs
 
 import json
 import os
@@ -25,18 +26,7 @@ def call(name, **arguments):
 
 
 def finish_response(request):
-    evidence = []
-    for item in request["messages"]:
-        content = item.get("content") or ""
-        if item.get("role") == "tool" and item.get("tool_call_id"):
-            reference = json.loads(content).get("evidence")
-            if reference:
-                evidence.append(reference)
-        elif isinstance(content, str) and content.startswith("TOOL_RESULT:\n"):
-            reference = json.loads(content.split("\n", 1)[1]).get("evidence")
-            if reference:
-                evidence.append(reference)
-    evidence = list(dict.fromkeys(evidence))
+    evidence = evidence_ids(request)
     return {"action": "finish", "outcome": "completed", "reason": "Report completed tool outcomes.",
             "results": [{"criterion": "Finished.", "evidence": evidence,
                          "assessment": "satisfied"}] if evidence else [],
@@ -112,11 +102,9 @@ def run_case(root):
         return cli("inspect", "--session", session)
 
     def history(session):
-        for path in (root / "state").rglob("*.events.jsonl"):
-            rows = [json.loads(line) for line in path.read_text().splitlines()]
-            if rows[0]["SessionId"] == session:
-                return rows
-        raise AssertionError("Canonical session events missing")
+        records = [data for _, data in chat_commits(root) if data["Card"]["ChatId"] == session]
+        assert records, "Canonical session events missing"
+        return records
 
     def control(snapshot):
         return ("--session", snapshot["Id"], "--run", snapshot["RunId"], "--cursor", snapshot["Cursor"])
@@ -134,7 +122,7 @@ def run_case(root):
         reply(call("core.write", target="note.txt", content="ONCE"))
         entered, released = reply(call("core.write", target="late.txt", content="MUST_NOT_RUN"), True)
         process = start("run", "--message", "Create and read note.txt.", "--min-writes", "1", "--min-reads", "1",
-                        "--max-iterations", "4", "--max-tool-steps", "4", "--tool-result-role", "tool", "--instruction-role", "system",
+                        "--max-iterations", "4", "--max-tool-steps", "4", "--instruction-role", "system",
                         "--auto-confirm", "on")
         assert entered.wait(12), "CLI did not reach the second model wait"
         session = cli("sessions")["sessions"][0]["Id"]
@@ -166,17 +154,19 @@ def run_case(root):
         final = finish(process, 0)["data"]; process = None
         assert final["RunId"] == running["RunId"] and final["IterationsUsed"] == 4 and final["ToolStepsUsed"] == 2
         assert final["verifiedFileChanges"] == 1 and final["acceptance"] == "passed" and final["completeFileReads"] == 1
-        assert final["ToolCounts"]["WriteOk"] == 1
+        assert final["ToolCounts"]["WriteOk"] == 1 and final["modelOutcome"] == "completed"
         assert inspect(session)["Limits"] == running["Limits"]
         cli("resume", "--continue", *control(stopped), code=5)
         cli("resume", "--continue", *control(inspect(session)), code=5)
         assert len(requests) == 4 and (workspace / "note.txt").read_text() == "ONCE"
         context = requests[2]["messages"]
-        assert sum(message["role"] == "assistant" and bool(message.get("tool_calls")) for message in context) == 1
-        assert any(message["role"] == "tool" for message in context), "Completed call/result lost on continuation"
+        assert len(tool_pairs(requests[2])) == 1, "Completed call/result lost on continuation"
         assert sum(message.get("content") == "Create and read note.txt." for message in context) == 1
-        transitions = [event["Type"] for event in history(session) if event["Type"] in ("turn.started", "turn.ended")]
-        assert transitions == ["turn.started", "turn.ended", "turn.started", "turn.ended"], transitions
+        checkpoints = [row["Checkpoint"] for row in history(session) if row.get("Checkpoint")]
+        resumed, = [i for i, item in enumerate(checkpoints) if item["Resume"]]
+        assert checkpoints[resumed - 1]["Lifecycle"] == "Cancelled"
+        assert checkpoints[resumed]["Lifecycle"] == "Running" and checkpoints[-1]["Lifecycle"] == "Completed"
+        assert checkpoints[resumed]["InvocationId"] != checkpoints[resumed - 1]["InvocationId"]
 
         # Process death while waiting on the model consumes its iteration. The
         # active run lease prevents concurrent continue; no cancelled input replay.
@@ -194,10 +184,12 @@ def run_case(root):
         result = cli("resume", "--continue", *control(checkpoint))
         assert result["RunId"] == checkpoint["RunId"] and result["IterationsUsed"] == 2
         facts = history(session2)
-        started = {event["StepId"] for event in facts if event["Type"] == "step.started"}
-        ended = [event for event in facts if event["Type"] == "step.ended"]
-        assert started == {event["StepId"] for event in ended} and len(ended) == len(started)
-        assert sum(event["Data"].get("Synthetic") is True and event["Data"].get("Status") == "interrupted" for event in ended) == 1
+        # The interrupted HTTP request stays in its original invocation.
+        attempts = [row["ModelEvent"] for row in facts if row.get("ModelEvent")]
+        started = [event["StepId"] for event in attempts if event["Kind"] == MODEL_REQUEST]
+        received = [event["StepId"] for event in attempts if event["Kind"] == MODEL_RESPONSE]
+        assert len(set(started)) == len(started) == 2 and received == started[1:]
+        assert sum(row.get("Checkpoint", {}).get("Resume", False) for row in facts) == 1
 
         entered, released = reply(DONE, True)
         process = start("run", "--message", "One iteration only.", "--max-iterations", "1")
@@ -213,9 +205,10 @@ def run_case(root):
         # A confirmed mutation completes once; cancelling the following model
         # wait and continuing must preserve its effect and reservation accounting.
         reply(call("core.read", target="note.txt"))
+        reply(call("core.tools.read", id="resources.delete"))
         reply(call("resources.delete", target="note.txt"))
-        pending = cli("run", "--message", "Delete note.txt after approval.", "--max-iterations", "4",
-                      "--tool-result-role", "tool", "--instruction-role", "system", code=3)
+        pending = cli("run", "--message", "Delete note.txt after approval.", "--max-iterations", "5",
+                      "--instruction-role", "system", code=3)
         approved_session = pending["SessionId"]
         pending_state = inspect(approved_session)
         assert cli("cancel", *control(pending_state))["Status"] == "AlreadyStopped"

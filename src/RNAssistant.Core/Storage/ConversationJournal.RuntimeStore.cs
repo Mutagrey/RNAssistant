@@ -75,10 +75,13 @@ namespace RNAssistant.Core.Storage
             var summary = state.Summary;
             if (commit.ClaimsContinuation && retry == null)
             {
-                if (prior?.Fact.RunId != run.RunId || prior.Fact.Lifecycle != RunLifecycle.Waiting ||
-                    summary.Lifecycle != RunLifecycle.Waiting || commit.FactKind != AgentRunEventKind.SummaryChanged)
-                    throw new InvalidOperationException("Continuation requires its saved waiting run.");
+                if (prior?.Fact.RunId != run.RunId || commit.FactKind != AgentRunEventKind.SummaryChanged)
+                    throw new InvalidOperationException("Continuation requires its saved run.");
                 var saved = JsonConvert.DeserializeObject<AgentRunState>(ReadChatBody(prior.Fact.Body));
+                if (summary.Lifecycle == RunLifecycle.Running)
+                    AgentRunContinuation.RequireClosedCheckpoint(saved, prior.Fact.Revision, false);
+                else if (prior.Fact.Lifecycle != RunLifecycle.Waiting || summary.Lifecycle != RunLifecycle.Waiting)
+                    throw new InvalidOperationException("Continuation requires its saved waiting run.");
                 if (!SameRunValue(saved.Summary.PendingWait, summary.PendingWait) || saved.Summary.PauseId != summary.PauseId ||
                     saved.Summary.IterationsUsed != summary.IterationsUsed || saved.Summary.ToolStepsUsed != summary.ToolStepsUsed)
                     throw new InvalidOperationException("Continuation cannot replace its saved condition, deadline or budget.");
@@ -101,7 +104,7 @@ namespace RNAssistant.Core.Storage
             var prior = CurrentRun(db, fact.Card.ChatId);
             if (fact.Checkpoint != null)
             {
-                ValidateRun(db, record.Operation, fact.Checkpoint);
+                ValidateRun(db, record.Operation, fact.Checkpoint, chatCommit: true);
                 if (fact.Run?.RunId != fact.Checkpoint.RunId || fact.Run.TurnId != fact.Checkpoint.TurnId ||
                     fact.RunState?.Sha256 != fact.Checkpoint.Body.Sha256) throw new InvalidDataException("Foreign run checkpoint.");
             }

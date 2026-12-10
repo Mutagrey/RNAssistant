@@ -99,8 +99,7 @@ namespace RNAssistant.Runtime
                         ports, ports.Tools, ports, control.Token, input, () => _titleLifetime.IsCancellationRequested, _executionAdmission).ConfigureAwait(false);
                     ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return new WorkspaceRunResult(session.Id, result.Summary, acceptance, GetPendingQuestions(session),
-                        cursor: ConversationEventFeed.Cursor(session), presentation: Presentation(workspace, session));
+                    return BuildRunResult(workspace, session, result.Summary, acceptance);
                 }
             }
         }

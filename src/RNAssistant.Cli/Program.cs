@@ -279,7 +279,7 @@ namespace RNAssistant.Cli
                     if (new[] { "message", "task-file", "mode", "max-iterations", "max-tool-steps", "max-reflections", "expect-files", "min-reads", "min-writes", "web-checks", "require-web-verify" }.Any(options.ContainsKey))
                         throw new ArgumentException("Continuation retains its original task, mode, limits and acceptance criteria.");
                     var config = current.LastRun.ModelConfiguration;
-                    var resumeSettings = Settings(options, current.Model, config?.AgentResponseMode, config?.SystemPromptRole, config?.ToolResultRole);
+                    var resumeSettings = Settings(options, config?.Model, config);
                     var resumeThinking = OptionalThinking(options);
                     if (resumeThinking.HasValue && resumeThinking.Value != current.ReasoningEnabled)
                         throw new ArgumentException("Continuation must keep the accepted thinking setting.");
@@ -353,15 +353,13 @@ namespace RNAssistant.Cli
                 string continuationDigest = null;
                 if (approve)
                 {
-                    continuationSettings = Settings(options, session.Model,
-                        session.LastRun?.ModelConfiguration?.AgentResponseMode,
-                        session.LastRun?.ModelConfiguration?.SystemPromptRole,
-                        session.LastRun?.ModelConfiguration?.ToolResultRole);
+                    var config = session.LastRun?.ModelConfiguration;
+                    continuationSettings = Settings(options, config?.Model, config);
                     if (!EndpointReady(continuationSettings, out continuationKey)) return 4;
                     if (!ModelReady(continuationSettings, out continuationDigest)) return 4;
                     var requestedThinking = OptionalThinking(options);
-                    if (requestedThinking.HasValue && session.LastRun.ModelConfiguration != null &&
-                        requestedThinking.Value != session.LastRun.ModelConfiguration.ReasoningEnabled)
+                    if (requestedThinking.HasValue && config != null &&
+                        requestedThinking.Value != config.ReasoningEnabled)
                         throw new ArgumentException("Approval must keep the accepted run's thinking setting.");
                 }
                 return ExecuteControlled(service, workspace, options, jsonl, (progress, token) => service.ResolvePendingAsync(workspace, sessionId, pendingId, approve,
@@ -413,9 +411,7 @@ namespace RNAssistant.Cli
                 return 4;
             }
             var settings = Settings(options, Environment.GetEnvironmentVariable("RNA_MODEL") ?? existingSession?.Model,
-                existingSession?.LastRun?.ModelConfiguration?.AgentResponseMode,
-                existingSession?.LastRun?.ModelConfiguration?.SystemPromptRole,
-                existingSession?.LastRun?.ModelConfiguration?.ToolResultRole);
+                existingSession?.LastRun?.ModelConfiguration);
             string key;
             if (!EndpointReady(settings, out key)) return 4;
             string modelDigest;
@@ -505,8 +501,7 @@ namespace RNAssistant.Cli
                         {
                             var session = service.GetSession(workspace, result.SessionId);
                             var config = session.LastRun?.ModelConfiguration;
-                            settings = Settings(options, session.Model, config?.AgentResponseMode,
-                                config?.SystemPromptRole, config?.ToolResultRole);
+                            settings = Settings(options, config?.Model, config);
                             var limits = session.LastRun?.KernelState?.Limits;
                             if (limits != null)
                             {
@@ -539,20 +534,20 @@ namespace RNAssistant.Cli
         }
 
         private static AppSettings Settings(Dictionary<string, string> options, string defaultModel,
-            string defaultResponseMode = null, string defaultInstructionRole = null, string defaultToolResultRole = null)
+            ModelRunMetadata config)
         {
             var instructionRole = Value(options, "instruction-role",
                 Environment.GetEnvironmentVariable("RNA_INSTRUCTION_ROLE") ??
-                defaultInstructionRole ?? "developer").ToLowerInvariant();
+                config?.SystemPromptRole ?? "developer").ToLowerInvariant();
             if (instructionRole != "system" && instructionRole != "developer")
                 throw new ArgumentException("--instruction-role/RNA_INSTRUCTION_ROLE must be system or developer.");
             var toolResultRole = Value(options, "tool-result-role",
-                Environment.GetEnvironmentVariable("RNA_TOOL_RESULT_ROLE") ?? defaultToolResultRole ?? ToolResultRoles.User).ToLowerInvariant();
+                Environment.GetEnvironmentVariable("RNA_TOOL_RESULT_ROLE") ?? config?.ToolResultRole ?? ToolResultRoles.User).ToLowerInvariant();
             if (toolResultRole != ToolResultRoles.User)
                 throw new ArgumentException("--tool-result-role/RNA_TOOL_RESULT_ROLE supports only user in the JSON profile.");
             var responseMode = Value(options, "response-mode",
                 Environment.GetEnvironmentVariable("RNA_RESPONSE_MODE") ??
-                defaultResponseMode ?? AgentResponseModes.JsonSchema);
+                config?.AgentResponseMode ?? AgentResponseModes.JsonSchema);
             var normalizedResponseMode = AgentResponseModes.Normalize(responseMode);
             if (!string.Equals(responseMode, normalizedResponseMode, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("--response-mode/RNA_RESPONSE_MODE must be json_schema or json_object.");
@@ -1011,7 +1006,7 @@ namespace RNAssistant.Cli
             Console.WriteLine("rna sessions --workspace <path> [--jsonl]");
             Console.WriteLine("rna session create --workspace <path> [--title <text>] [--jsonl]");
             Console.WriteLine("run/answer accept --request-id <1..128 characters> with an existing --session. Reuse the same ID and input to obtain its receipt without execution; changed input conflicts. Configuration is not reapplied by a duplicate.");
-            Console.WriteLine("rna run --workspace <path> (--message <text> | --task-file <file>) [--session <id>] [--mode agent|plan] [--mutation-policy ask|deny] [--auto-confirm on|off] [--profile development] [--model <name>] [--base-url <url>] [--context-tokens <n>] [--response-mode json_schema|json_object] [--instruction-role system|developer] [--tool-result-role user|developer|tool] [--reasoning-mode <mode>] [--thinking on|off] [--max-iterations <1..256>] [--max-tool-steps <1..4096>] [--max-reflections <0..20>] [--expect-files <comma-separated paths>] [--min-reads <n>] [--min-writes <n>] [--require-web-verify] [--web-checks <json-file>] [--jsonl]");
+            Console.WriteLine("rna run --workspace <path> (--message <text> | --task-file <file>) [--session <id>] [--mode agent|plan] [--mutation-policy ask|deny] [--auto-confirm on|off] [--profile development] [--model <name>] [--base-url <url>] [--context-tokens <n>] [--response-mode json_schema|json_object] [--instruction-role system|developer] [--tool-result-role user] [--reasoning-mode <mode>] [--thinking on|off] [--max-iterations <1..256>] [--max-tool-steps <1..4096>] [--max-reflections <0..20>] [--expect-files <comma-separated paths>] [--min-reads <n>] [--min-writes <n>] [--require-web-verify] [--web-checks <json-file>] [--jsonl]");
             Console.WriteLine("rna answer --workspace <path> --session <id> --answers-file <json-file> [--auto-confirm on|off] [LLM options] [--jsonl]  (validate answers and start the next turn)");
             Console.WriteLine("--auto-confirm defaults to off for each new run/answer. Plan/Deny still prohibit execution. Pending approval and same-run continuation retain the accepted value after restart.");
             Console.WriteLine("rna inspect --workspace <path> --session <id> [--jsonl]");
@@ -1028,7 +1023,7 @@ namespace RNAssistant.Cli
             Console.WriteLine("rna diagnostic --workspace <path> --id <verification-id> --kind screenshot|trace [--jsonl | --raw > output-file]  (exact retained bytes; --raw requires redirected stdout; no browser rerun)");
             Console.WriteLine("rna verifications --workspace <path> [--offset <n>] [--jsonl]  (up to 20 saved/pending results in resource order)");
             Console.WriteLine("rna resume --workspace <path> --session <id> [--jsonl]  (close an abandoned run, show pending action or request new input; never replay tools)");
-            Console.WriteLine("rna approve --workspace <path> --session <id> --pending <id> [--base-url <url>] [--model <name>] [--context-tokens <n>] [--response-mode json_schema|json_object] [--instruction-role system|developer] [--tool-result-role user|developer|tool] [--reasoning-mode <mode>] [--jsonl]");
+            Console.WriteLine("rna approve --workspace <path> --session <id> --pending <id> [--base-url <url>] [--model <name>] [--context-tokens <n>] [--response-mode json_schema|json_object] [--instruction-role system|developer] [--tool-result-role user] [--reasoning-mode <mode>] [--jsonl]");
             Console.WriteLine("rna deny --workspace <path> --session <id> --pending <id> [--jsonl]");
             Console.WriteLine("LLM settings: RNA_BASE_URL, RNA_MODEL, RNA_CONTEXT_TOKENS, RNA_RESPONSE_MODE, RNA_INSTRUCTION_ROLE, RNA_TOOL_RESULT_ROLE, RNA_REASONING_MODE, RNA_THINKING, RNA_MODEL_DIGEST, RNA_API_KEY or OPENAI_API_KEY; custom history secret: RNA_HISTORY_SECRET. Secrets are never command arguments.");
             Console.WriteLine("Optional state root: RNA_STATE_ROOT (default: user application data).");

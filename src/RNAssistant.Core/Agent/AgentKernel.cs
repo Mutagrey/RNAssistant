@@ -109,7 +109,7 @@ namespace RNAssistant.Core.Agent
                     continuation.ConsecutiveReflections, continuation.ReflectionFeedbackIssued, continuation.FinishCorrection),
                 continuation.Revision, continuation.AcceptedMessages);
             var state = new State(checkedContinuation.Summary.RunId, checkedContinuation);
-            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged, state.Summary())).ConfigureAwait(false);
+            await AppendAsync(state, new AgentRunEvent(AgentRunEventKind.SummaryChanged, state.Summary(), claimsContinuation: true)).ConfigureAwait(false);
             return await LoopAsync(state, cancellationToken).ConfigureAwait(false);
         }
 
