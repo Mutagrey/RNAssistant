@@ -1391,7 +1391,12 @@ The older audit below remains historical evidence, not a current defect list.
 
 ### R61 inventory reconciliation
 
-The current built-in inventory has 80 unique IDs/rows. Six added intents were
+The [reviewed inventory](stabilization/R61_TOOL_PROPERTY_INVENTORY.tsv) contains
+82 built-in IDs as of 2026-12-10. Comparison with `26bf8a2d` found 116 changes
+to descriptions across 24 tools. All schema constraints, safety fields, bindings,
+host and mode assignments and property paths matched.
+
+An earlier review covered 80 unique IDs/rows. Six added intents were
 reviewed individually: file create/copy/patch, indexed resource search/outline,
 and bounded Excel column summary. Five existing Common descriptors changed:
 HTML whole-file write, resource read (`partNumber` added), skill load, Task List
