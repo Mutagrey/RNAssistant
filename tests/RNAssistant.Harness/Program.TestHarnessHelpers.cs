@@ -77,6 +77,11 @@ namespace RNAssistant.Harness
             return new ChatConversationStoreAdapter(store);
         }
 
+        private static IConversationStore OpenDocumentJournal(AppDataPaths paths, ChatSession session)
+        {
+            return new ConversationJournal(paths, "document:" + session.DocumentAuthorityId);
+        }
+
         private static JObject SchemaTransport(JObject logical)
         { return new JObject { ["response"] = logical.DeepClone() }; }
 

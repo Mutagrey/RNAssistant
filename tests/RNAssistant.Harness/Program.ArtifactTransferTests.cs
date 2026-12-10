@@ -94,19 +94,20 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
                 var paths = FixturePaths.Value;
-                var chats = new ChatStore(paths);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
+                var artifacts = HtmlFixtureOwner(executor);
+                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
                 var registry = new DocumentAuthorityRegistry(paths);
                 var source = NewSession(adapter);
                 source.DocumentAuthorityId = registry.Resolve("excel", "source", Path.Combine(paths.Root, "source.xlsx")).Id;
                 var target = NewSession(adapter);
                 target.DocumentAuthorityId = registry.Resolve("excel", "target", Path.Combine(paths.Root, "target.xlsx")).Id;
-                var catalog = new ArtifactCatalogService(registry, chats.DocumentArtifacts, links, new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
+                var catalog = new ArtifactCatalogService(registry, artifacts, links, executor.ResourceAuthority.Store, executor.Payloads);
                 var fixture = TransferFixture();
                 fixture.Title = new string('Ж', 200);
                 fixture.Files[1].Content += "\n/*" + new string('x', 2100001) + "*/";
                 var first = catalog.Import(source, fixture.Export(), fixture.Title + ".rna-html.zip", "application/zip", Guid.NewGuid().ToString("N"));
-                links.Change(source, LinkRequest(source, ChatResourceUri.CreateArtifactRevisionUri(source, first), false), chats.Save);
+                links.Change(source, LinkRequest(source, ChatResourceUri.CreateArtifactRevisionUri(source, first), false),
+                    chat => OpenDocumentJournal(paths, chat).Commit(chat, new ConversationCommit()));
                 AssertEqual(2, source.HtmlWorkspace.Files.Count, "imported HTML restores files");
                 AssertEqual("index.html", source.HtmlWorkspace.ActiveFileId, "entry retained");
                 var listing = catalog.List(target, new ArtifactCatalogRequest { ChatId = target.Id, Scope = "all", Kind = "html_workspace" });
@@ -123,8 +124,9 @@ namespace RNAssistant.Harness
                 var operation = Guid.NewGuid().ToString("N");
                 var copied = catalog.Import(target, export.Bytes, export.FileName, export.ContentType, operation);
                 AssertEqual(ChatArtifactKinds.HtmlWorkspace, copied.Kind, "a long project name still copies as an editable workspace");
-                links.Change(target, LinkRequest(target, ChatResourceUri.CreateArtifactRevisionUri(target, copied), false), chats.Save);
-                var loaded = new ChatStore(paths).Load(target.Id);
+                links.Change(target, LinkRequest(target, ChatResourceUri.CreateArtifactRevisionUri(target, copied), false),
+                    chat => OpenDocumentJournal(paths, chat).Commit(chat, new ConversationCommit()));
+                var loaded = OpenDocumentJournal(paths, target).Load(target.Id);
                 AssertEqual(copied.Id, loaded.ActiveHtmlArtifactId, "copy survives restart");
                 AssertTrue(copied.Id != first.Id, "independent logical identity");
                 AssertTrue(loaded.HtmlWorkspace.DataSources.All(d => d.Binding.Policy == "exact" && DocumentArtifactStore.Owns(target, d.Binding.Resource)), "no original authority binding survives");
@@ -138,31 +140,40 @@ namespace RNAssistant.Harness
                     AssertEqual(12, (int)batch["rows"][0]["amount"], "saved records binding still reads transferred data");
                     plane.Close(loaded.Id, "workspace", opened.LeaseId);
                 }
-                var before = chats.DocumentArtifacts.List(ConversationMetadata.From(target)).Count;
+                var before = artifacts.List(ConversationMetadata.From(target)).Count;
                 var rejected = false;
                 try { catalog.Import(target, export.Bytes, export.FileName, export.ContentType, operation); } catch (InvalidOperationException) { rejected = true; }
-                AssertTrue(rejected && chats.DocumentArtifacts.List(ConversationMetadata.From(target)).Count == before, "repeated transfer does not create a duplicate");
+                AssertTrue(rejected && artifacts.List(ConversationMetadata.From(target)).Count == before, "repeated transfer does not create a duplicate");
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
-                AssertTrue(executor.ExecuteManual(Command("html.source.write", "path", "continued.css", "content", "h1 { color: green; }"),
-                    tools, new AppSettings(), false, false, loaded).Success, "imported project can be continued through normal tools");
+                var workspace = HtmlWorkspaceTargets.Workspace(artifacts, loaded, copied);
+                var file = "HTML file: continued.css in " + workspace;
+                const string css = "h1 { color: green; }";
+                var continued = executor.ExecuteManual(Command("core.write", "target", file, "content", css),
+                    tools, new AppSettings(), false, true, loaded);
+                AssertTrue(continued.Success, "imported project can be continued through normal tools: " + continued.Message);
+                var written = executor.ResourceGateway.ResolveIntentTarget(loaded, file, true).Reference;
+                AssertEqual(css, executor.ResourceGateway.ReadWhole(loaded, written, "source").Result.Text,
+                    "the copied project publishes the exact edit");
             });
         }
         private static void ArtifactTransferSavedOfficeData()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
-                var paths = FixturePaths.Value; var chats = new ChatStore(paths);
+                var paths = FixturePaths.Value;
+                var artifacts = HtmlFixtureOwner(executor);
                 var source = NewSession(adapter); executor.BindResourceAuthority(source);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
-                var authority = new ResourceAuthorityStore(paths); var blobs = new ChatBlobStore(paths);
-                var catalog = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), chats.DocumentArtifacts, links, authority, blobs);
+                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
+                var authority = executor.ResourceAuthority.Store; var blobs = executor.Payloads;
+                var catalog = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), artifacts, links, authority, blobs);
                 var first = catalog.Import(source, TransferFixture().Export(), "source.rna-html.zip", "application/zip", Guid.NewGuid().ToString("N"));
-                links.Change(source, LinkRequest(source, ChatResourceUri.CreateArtifactRevisionUri(source, first), false), chats.Save);
+                links.Change(source, LinkRequest(source, ChatResourceUri.CreateArtifactRevisionUri(source, first), false),
+                    chat => OpenDocumentJournal(paths, chat).Commit(chat, new ConversationCommit()));
                 var scope = ResourceAuthorityScopeId.Document(new DocumentAuthorityId(source.DocumentAuthorityId));
                 var exact = new ResourceRef(ResourceUri.Create("excel", source.DocumentAuthorityId, "range", "Sheet1", "A1:B2"), "saved-data-1");
                 var data = "[{\"month\":\"May\",\"amount\":321}]";
                 var payload = PayloadRef.FromBlob(blobs.StoreText(data, "application/json"));
-                authority.RegisterRevision(scope, new ResourceRevisionMetadata(exact, payload.Sha256, payload));
-                authority.RegisterView(scope, new ResourceRevisionView(exact, "text", payload.Sha256, payload, ResourceCoverage.Whole()));
+                executor.ResourceAuthority.Revisions.RegisterRevision(scope, new ResourceRevisionMetadata(exact, payload.Sha256, payload));
+                executor.ResourceAuthority.Revisions.RegisterView(scope, new ResourceRevisionView(exact, "text", payload.Sha256, payload, ResourceCoverage.Whole()));
                 var before = authority.Capture(scope);
                 authority.Publish(ResourceAuthorityCommit.Create(scope, before.Generation, null,
                     new[] { new ResourceHeadChange(exact.Identity, null, ResourceHeadState.Known(exact, before.Generation + 1, "test")) }, AuthorityCommitReason.InitialObservation));
@@ -204,10 +215,11 @@ namespace RNAssistant.Harness
         private static void ArtifactTransferFiles()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
-                var paths = FixturePaths.Value; var chats = new ChatStore(paths); var session = NewSession(adapter);
+                var paths = FixturePaths.Value; var session = NewSession(adapter);
                 session.DocumentAuthorityId = new DocumentAuthorityRegistry(paths).Resolve("excel", "files", Path.Combine(paths.Root, "files.xlsx")).Id;
-                var catalog = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), chats.DocumentArtifacts,
-                    new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths)), new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
+                var artifacts = HtmlFixtureOwner(executor);
+                var catalog = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), artifacts,
+                    new ArtifactWorkingSetService(artifacts, executor.ResourceMutations), executor.ResourceAuthority.Store, executor.Payloads);
                 foreach (var name in new[] { new string('m', 200) + ".md", new string('j', 200) + ".json", "raw.bin", "empty.bin" }) {
                     var binary = name.EndsWith(".bin");
                     var bytes = name == "empty.bin" ? new byte[0] : binary ? new byte[] { 0, 255, 3, 17 } : Encoding.UTF8.GetBytes(name.EndsWith(".md") ? "# Пример\n" : "{\"a\":1}");
@@ -243,14 +255,15 @@ namespace RNAssistant.Harness
         private static void ArtifactTransferOriginalRepresentations()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
-                var paths = FixturePaths.Value; var chats = new ChatStore(paths);
+                var paths = FixturePaths.Value;
+                var artifacts = HtmlFixtureOwner(executor);
                 var registry = new DocumentAuthorityRegistry(paths);
                 var source = NewSession(adapter); executor.BindResourceAuthority(source);
                 var target = NewSession(adapter);
                 target.DocumentAuthorityId = registry.Resolve("excel", "copies", Path.Combine(paths.Root, "copies.xlsx")).Id;
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
-                var catalog = new ArtifactCatalogService(registry, chats.DocumentArtifacts, links, new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), chats.DocumentArtifacts);
+                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
+                var catalog = new ArtifactCatalogService(registry, artifacts, links, executor.ResourceAuthority.Store, executor.Payloads);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), artifacts);
                 var pdf = new PdfDocumentBuilder();
                 pdf.AddPage(300, 300).AddText("Retained PDF attachment text", 12, new PdfPoint(20, 250), pdf.AddStandard14Font(Standard14Font.Helvetica));
                 pdf.AddPage(300, 300);
@@ -269,16 +282,19 @@ namespace RNAssistant.Harness
                     var draft = ingestion.Stage(ConversationMetadata.From(source), fixture.Key, fixture.Key.EndsWith(".txt") ? "text/plain" : "application/octet-stream", fixture.Value);
                     var message = new ChatMessage { Role = "user", Content = "Original", Attachments = ingestion.LoadDrafts(source, new[] { draft.Id }).ToList() };
                     source.Messages.Add(message); ingestion.CommitAndLink(source, message, source.Messages.Count - 1);
-                    var original = chats.DocumentArtifacts.Read(ConversationMetadata.From(source), message.ResourceRefs.Single());
+                    var original = artifacts.Read(ConversationMetadata.From(source), message.ResourceRefs.Single());
                     var exported = catalog.Export(source, new ArtifactTransferRequest { ChatId = source.Id, DocumentId = source.DocumentAuthorityId, ResourceUri = message.ResourceRefs.Single().Uri });
                     var copied = catalog.Import(target, exported.Bytes, exported.FileName, exported.ContentType, Guid.NewGuid().ToString("N"), exported.Origin);
-                    links.Change(target, LinkRequest(target, ChatResourceUri.CreateArtifactRevisionUri(target, copied), false), chats.Save);
-                    target = new ChatStore(paths).Load(target.Id);
+                    links.Change(target, LinkRequest(target, ChatResourceUri.CreateArtifactRevisionUri(target, copied), false),
+                        chat => OpenDocumentJournal(paths, chat).Commit(chat, new ConversationCommit()));
+                    target = OpenDocumentJournal(paths, target).Load(target.Id);
                     AssertTrue(target.Artifacts.All(item => item.InlineText == null), "opening the chat does not hydrate original bytes as UTF-8");
                     var exact = ChatResourceUri.CreateArtifactRevision(target, copied);
-                    var retained = new ChatStore(paths).DocumentArtifacts.Read(ConversationMetadata.From(target), exact);
+                    var reopened = new ResourceJournal(paths);
+                    var retainedArtifacts = new DocumentArtifactStore(reopened, reopened, new ChatBlobStore(paths));
+                    var retained = retainedArtifacts.Read(ConversationMetadata.From(target), exact);
                     AssertTrue(copied.Id != original.Id, "copy has independent identity: " + fixture.Key);
-                    AssertTrue(fixture.Value.SequenceEqual(chats.DocumentArtifacts.ExportBytes(target, exact)), "copy preserves original bytes: " + fixture.Key);
+                    AssertTrue(fixture.Value.SequenceEqual(retainedArtifacts.ExportBytes(target, exact)), "copy preserves original bytes: " + fixture.Key);
                     var expected = original.OriginalAttachment; var actual = retained.OriginalAttachment;
                     AssertEqual(expected.Kind, actual.Kind, "attachment kind survives copy and restart: " + fixture.Key);
                     AssertEqual(expected.ExtractedTextSha256, actual.ExtractedTextSha256, "extracted text survives copy: " + fixture.Key);
