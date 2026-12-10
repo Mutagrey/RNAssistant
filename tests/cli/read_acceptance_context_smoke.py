@@ -43,7 +43,8 @@ def run_case(root, ending):
         call("core.patch", targets=[{'target': 'app.txt', 'edits': [{'old': 'original', 'new': 'updated'}]}]),
     ]
     if ending != "early":
-        responses += [{"invalid_protocol": "Repair must preserve the frozen read assessment."},
+        # The repaired finish refreshes live files after the frozen model wait.
+        responses += [{"invalid_protocol": "Repair must preserve the frozen read assessment."}, DONE,
                       call("core.read", target="app.txt"),
                       call("core.read", target="other.txt")]
     responses.append(DONE)
@@ -91,7 +92,7 @@ def run_case(root, ending):
         return subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace),
             "--message", "Update and read both final files.",
             *([] if ending == "late_edit" else ["--expect-files", "app.txt,other.txt"]),
-            "--min-reads", "2", "--auto-confirm", "on", "--tool-result-role", "tool" if ending == "repair" else "user",
+            "--min-reads", "2", "--auto-confirm", "on",
             "--max-iterations", iterations, "--max-tool-steps", "12", "--jsonl", *extra],
             cwd=REPO, env=env, text=True, capture_output=True, timeout=45, check=False)
 
@@ -104,13 +105,15 @@ def run_case(root, ending):
         assert len(requests) == first_run_requests, "Only the existing kernel continues after unmet criteria"
         if ending != "repair":
             feedback = runtime_metadata(requests[first_done + 1]["messages"][1]["content"])["completionFeedback"]
-            assert "1/2" in feedback, feedback
+            assert feedback["code"] == "workspace_acceptance_unmet" and "1/2" in feedback["reason"], feedback
             assert not any(message["role"] == "assistant" and "Finished." in message.get("content", "")
                            for message in requests[first_done + 1]["messages"]), "Rejected done entered accepted history"
-            events = [json.loads(line) for path in (root / "state" / "chats").rglob("*.events.jsonl") for line in path.read_text().splitlines()]
-            assert "completion_requirements_unmet" in json.dumps(events), "Completion rejection was not saved"
-        expected = [0, 0, 0, 1, 1, 2, 1] + ([1, 1, 2] if ending != "early" else []) + ([1, 2] if ending != "repair" else [])
-        for index, (request, count) in enumerate(zip(requests, expected)):
+            streams = root / "state/storage-v2/conversation-streams"
+            assert any("completion_requirements_unmet" in path.read_text() for path in streams.rglob("*.jsonl")), \
+                "Completion rejection was not saved"
+        expected = [0, 0, 0, 1, 1, 2, 1] + ([1, 0, 1, 2] if ending != "early" else []) + ([1, 2] if ending != "repair" else [])
+        assert len(requests) == len(expected)
+        for request, count in zip(requests, expected):
             # Repair adds its notice after the same frozen request; all fresh
             # decisions see one required read-state block before chronological history.
             position = 1
@@ -124,8 +127,10 @@ def run_case(root, ending):
             assert read_progress(requests[6])["expectedFilesWithoutCurrentRead"] == ["app.txt"]
         if ending != "early":
             assert requests[7]["messages"][:-1] == requests[6]["messages"], "Format repair recomputed frozen authority"
-            assert read_progress(requests[8])["expectedFilesWithoutCurrentRead"] == (["other.txt"] if ending == "repair" else [])
-            assert read_progress(requests[9])["expectedFilesWithoutCurrentRead"] == []
+            feedback = runtime_metadata(requests[8]["messages"][1]["content"])["completionFeedback"]
+            assert feedback["code"] == "workspace_acceptance_unmet" and "0/2" in feedback["reason"], feedback
+            assert read_progress(requests[9])["expectedFilesWithoutCurrentRead"] == (["other.txt"] if ending == "repair" else [])
+            assert read_progress(requests[10])["expectedFilesWithoutCurrentRead"] == []
         if ending == "repair":
             # Accepted reads in the previous run remain history, not proof that
             # this new run performed the required final reads.
@@ -168,7 +173,9 @@ def run_completion_case(root, ending):
             request, repaired = scenario.requests[1:3]
             assert repaired["messages"][:-1] == request["messages"], "Format repair changed the frozen completion feedback"
             context = runtime_metadata(request["messages"][1]["content"])
-            assert "Missing required files" in context["completionFeedback"] and "0/1" in context["completionFeedback"]
+            feedback = context["completionFeedback"]
+            assert feedback["code"] == "workspace_acceptance_unmet"
+            assert "Missing required files" in feedback["reason"] and "0/1" in feedback["reason"]
             assert "readAcceptance" not in context and "webAcceptance" not in context
         else:
             assert len(scenario.requests) == 1, "Unfinished outcomes or a task without criteria started extra model work"

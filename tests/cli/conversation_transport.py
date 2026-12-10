@@ -16,35 +16,43 @@ def conversation_content(request, logical):
     return content
 
 
+def tool_receipts(request, historical=False):
+    """Read grouped v8 results and compacted operations in conversation order."""
+    receipts = []
+    for item in request["messages"]:
+        content = item.get("content")
+        if item.get("role") != "user" or not isinstance(content, str):
+            continue
+        try:
+            body = json.loads(content)
+        except ValueError:
+            if not historical and not content.startswith(("# RUNTIME_CONTEXT", "SELECTED_SKILL", "CONTEXT_REQUIREMENTS:")):
+                receipts.clear()
+            continue
+        if isinstance(body, dict):
+            if body.get("type") == "tool_results":
+                receipts.extend(body["results"])
+            elif body.get("type") == "completed_operation":
+                receipts.append(body)
+    return receipts
+
+
 def finish(request, message="Finished.", assessment="satisfied", direct=False, historical=False):
-    """Cite an actual terminal receipt, never the native transport call ID."""
+    """Cite the latest terminal receipt visible to the scripted model."""
     evidence = []
     last_outcome = None
     if not direct:
-        for item in request["messages"]:
-            content = item.get("content") or ""
-            if not isinstance(content, str):
-                continue
-            if content.startswith("TOOL_RESULT:\n") or content.startswith("TOOL_INTERACTION ("):
-                content = content.split("\n", 1)[1]
-            try:
-                receipt = json.loads(content)
-            except (ValueError, TypeError):
-                if not historical and item.get("role") == "user" and not content.startswith(("RUNTIME_", "SELECTED_SKILL", "FORMAT_REPAIR:", "TOOL_")):
-                    evidence.clear()
-                    last_outcome = None
-                continue
-            if not isinstance(receipt, dict):
-                continue
+        for receipt in reversed(tool_receipts(request, historical)):
             reference = receipt.get("evidence", "")
-            if str(receipt.get("status", receipt.get("outcome", ""))).lower() in ("ok", "error", "unknown") and re.fullmatch(r"E[1-9][0-9]*", reference):
-                evidence.append(reference)
-                last_outcome = str(receipt.get("status", receipt.get("outcome", ""))).lower()
+            if re.fullmatch(r"E[1-9][0-9]*", reference):
+                evidence = [reference]
+                last_outcome = receipt.get("status", receipt.get("outcome", "")).lower()
+                break
     if assessment == "satisfied" and last_outcome in ("error", "unknown"):
         assessment = "not_satisfied"
     return {"action": "finish", "reason": "Report the observed outcome.",
             "outcome": {"satisfied": "completed", "partially_satisfied": "partial", "unverified": "unable_to_complete", "not_satisfied": "unable_to_complete"}[assessment],
-            "results": [{"criterion": message, "evidence": [evidence[-1]] if evidence else [], "assessment": assessment}] if evidence or assessment != "satisfied" else [],
+            "results": [{"criterion": message, "evidence": evidence, "assessment": assessment}] if evidence or assessment != "satisfied" else [],
             "message": message}
 
 

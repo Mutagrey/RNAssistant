@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from conversation_transport import conversation_content, reply_to_title
 from read_acceptance_context_smoke import CLI, REPO, DONE, call
 
 
@@ -24,13 +25,16 @@ def run_case(root):
         def do_POST(self):
             try:
                 assert self.path == "/v1/chat/completions"
-                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if reply_to_title(self, request):
+                    return
+                requests.append(request)
                 assert responses, "Duplicate input started another model request"
                 response, pause = responses.pop(0)
                 if pause:
                     blocked.set()
                     assert release.wait(25), "Test did not release model wait"
-                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": json.dumps(response)}}]}).encode()
+                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": conversation_content(request, response)}}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -53,6 +57,10 @@ def run_case(root):
     for key in ("RNA_RESPONSE_MODE", "RNA_INSTRUCTION_ROLE", "RNA_TOOL_RESULT_ROLE", "RNA_THINKING"):
         env.pop(key, None)
     offline = {key: value for key, value in env.items() if key not in ("RNA_MODEL", "RNA_BASE_URL", "RNA_API_KEY", "OPENAI_API_KEY")}
+
+    def discard_index():
+        for path in (state / "storage-v2").glob("index.sqlite*"):
+            path.unlink()
 
     def command(action, *args):
         words = action.split()
@@ -91,7 +99,7 @@ def run_case(root):
         session, initial_cursor = initial["Id"], initial["Cursor"]
         assert sequence(initial_cursor) == initial["Revision"]
         args = ("--session", session, "--request-id", "create-once", "--message", "Create note.txt once.",
-                "--mode", "agent", "--auto-confirm", "on", "--min-writes", "1", "--instruction-role", "system", "--tool-result-role", "tool")
+                "--mode", "agent", "--auto-confirm", "on", "--min-writes", "1", "--instruction-role", "system")
         responses.extend([(call("core.write", target="note.txt", content="WRITTEN_ONCE"), True), (DONE, False)])
         process = start(args)
         assert blocked.wait(10), "Original run did not reach the controlled model wait"
@@ -131,7 +139,14 @@ def run_case(root):
         assert "Create note.txt" not in json.dumps(collected) and "Payload" not in json.dumps(collected)
         tail = events(session, high_water, limit="100")
         assert tail["Events"] and not tail["HasMore"] and tail["HighWater"] == result["Cursor"]
-        assert any("tool.result.recorded" in item["Operations"] for item in tail["Events"])
+        source, = (state / "storage-v2/conversation-streams").glob("*/00000001.jsonl")
+        frames = [json.loads(line) for line in source.read_text().splitlines()]
+        result_sequence, = [frame["Sequence"] for frame in frames
+                            if any(m["Header"].get("ToolName") == "core.write" and m["Header"]["Role"] == "user"
+                                   and m["Header"].get("ProtocolMessage")
+                                   for m in frame["Data"].get("Messages") or [])]
+        assert any(item["Sequence"] == result_sequence and "message.updated" in item["Operations"]
+                   for item in tail["Events"])
         assert not events(session, tail["NextCursor"])["Events"]
 
         # A later turn and an external edit cannot make a duplicate re-run or re-grade the old task.
@@ -144,8 +159,7 @@ def run_case(root):
         assert old == receipt and len(requests) == count
         assert data("inspect", "--session", session)["Cursor"] == before
         assert (workspace / "note.txt").read_text() == "EXTERNAL_EDIT"
-        for path in state.rglob("*.sqlite*"):
-            path.unlink()  # Disposable derived projection, never the event log.
+        discard_index()
         assert data("run", *args, environment=offline) == receipt
 
         # Reset/wrong-session/future/corrupt history gives explicit resync, never writes.
@@ -158,13 +172,13 @@ def run_case(root):
         forged = "events1." + base64.urlsafe_b64encode(":".join(raw).encode()).decode().rstrip("=")
         assert events(session, forged, code=3)["Reason"] == "HistoryChanged"
         cli("events", "--session", session, "--after", before, "--limit", "101", code=2)
-        source = next(path for path in state.rglob("*.events.jsonl")
-                      if json.loads(path.read_text().splitlines()[0])["SessionId"] == session)
         retained = source.read_bytes()
         # A crash immediately after acceptance leaves only the exact canonical
         # prefix. Receipt lookup must not deliver that input or reconstruct a run.
-        accepted_prefix = b"".join(retained.splitlines(keepends=True)[:receipt["AcceptedSequence"]])
+        # The segment starts with a header at sequence zero.
+        accepted_prefix = b"".join(retained.splitlines(keepends=True)[:receipt["AcceptedSequence"] + 1])
         source.write_bytes(accepted_prefix)
+        discard_index()  # The simulated crash predates all later index entries.
         undelivered = data("run", *args, environment=offline)
         assert undelivered == dict(receipt, DeliveryRecorded=False)
         assert source.read_bytes() == accepted_prefix and len(requests) == count
@@ -172,11 +186,12 @@ def run_case(root):
         source.write_bytes(retained)
         assert data("run", *args, environment=offline) == receipt
         source.write_bytes(retained + b'{"incomplete":')
-        assert events(session, before, code=3)["Reason"] == "HistoryUnavailable"
-        source.write_bytes(retained)
         assert not events(session, before)["ResyncRequired"]
-        source.write_bytes(b'{}\n')
+        assert source.read_bytes() == retained, "Recovery must trim only the uncommitted partial suffix"
+        damaged = retained + b'{}\n'
+        source.write_bytes(damaged)
         assert events(session, before, code=3)["Reason"] == "HistoryUnavailable"
+        assert source.read_bytes() == damaged
         source.write_bytes(retained)
 
         # A killed process retains its receipt. Duplicate intake does not resume it.

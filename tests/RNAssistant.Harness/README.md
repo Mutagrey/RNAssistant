@@ -2840,9 +2840,10 @@ After building the CLI, `python3 -B tests/cli/application_requests_smoke.py` che
 typed SubmitInput and snapshot/event reconnect through controlled HTTP waits:
 active/completed/older/pre-delivery/crashed duplicates, conflicting request IDs,
 offline receipt lookup, no extra model/file effects, canonical contiguous pages
-with pinned high-water, projection rebuild and explicit resync for invalid,
-cross-session, replaced or incomplete history. It verifies that duplicate intake
-does not close an abandoned run; explicit resume still owns that transition.
+with pinned high-water, projection rebuild and explicit resync for invalid
+or cross-session cursors. The crash fixture restores the accepted journal prefix
+and discards the later index. It checks recovery of a partial suffix, rejection
+of a corrupt complete frame and explicit resume of an abandoned run.
 `python3 -B tests/cli/mode_questions_smoke.py` also checks duplicate/conflicting
 typed answers. For shared input persistence, run the `inbox:` and
 `storage: typed event port preserves classified wire` harness filters. These are
@@ -2976,12 +2977,12 @@ restoration. `skill_packages_smoke.py` also rejects an oversized
 workspace procedure before activation and resumes the chat in a fresh process.
 Neither check changes product context defaults or silently removes selected skills.
 `python3 -B tests/cli/read_acceptance_context_smoke.py` checks the dynamic final-read
-projection: distinct counts, invalidation after edits, the single required block
-after current results, frozen JSON repair, native result transport and no credit
-from an earlier run. Its isolated writes explicitly use `--auto-confirm on`.
+projection, including distinct counts, invalidation after edits, frozen JSON
+repair and grouped v8 tool results. A new run starts its own count. The test
+uses `--auto-confirm on` for isolated writes.
 The focused `context continuity: preserves recent pair` Harness check also verifies
 trailing-context budgeting, receipt indices and frozen repair across result roles.
-Premature `done` with unmet explicit criteria stays out of accepted history and
+Premature `finish` with unmet explicit criteria stays out of accepted history and
 continues in the same run. Checks include refreshed reads after the final model
 wait without `--expect-files`, missing files/write counts, frozen completion
 feedback during format repair, exhaustion, and unchanged `blocked`/`needs_input`

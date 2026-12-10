@@ -2,7 +2,7 @@
 
 This checks orchestration/guards, not real-model reasoning quality.
 """
-from conversation_transport import runtime_metadata, conversation_content
+from conversation_transport import runtime_metadata, conversation_content, tool_receipts
 import json
 import os
 import shutil
@@ -98,7 +98,7 @@ def run_case(root, ending):
         run = subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace),
             "--task-file", str(REPO / "tests/cli/counter_repair_task.md"), "--web-checks", str(checks),
             "--min-reads", "1", "--min-writes", "1", "--expect-files", "index.html,styles.css,app.js",
-            "--auto-confirm", "on", "--tool-result-role", "tool" if ending == "reverified" else "user",
+            "--auto-confirm", "on",
             "--max-iterations", "12", "--max-tool-steps", "12", "--jsonl"],
             cwd=REPO, env=env, capture_output=True, text=True, timeout=90, check=False)
         assert run.stdout.strip(), run.stderr
@@ -107,7 +107,7 @@ def run_case(root, ending):
         assert result["acceptance"] == "passed" and result["webSnapshotVerified"], result
         if ending in ("late_edit", "stale"):
             feedback = runtime_metadata(requests[first_done + 1]["messages"][1]["content"])["completionFeedback"]
-            assert "Required browser checks" in feedback, feedback
+            assert feedback["code"] == "workspace_acceptance_unmet" and "Required browser checks" in feedback["reason"], feedback
         assert result["webCheckCount"] == 9 and len(requests) == len(responses), result
         initial_context = runtime_metadata(requests[0]["messages"][1]["content"])
         assert initial_context["webAcceptance"] == {"currentSnapshotVerified": False}
@@ -124,29 +124,22 @@ def run_case(root, ending):
             assert messages[1] == contexts[0]
         if ending == "late_edit":
             assert requests[6]["messages"][:-1] == requests[5]["messages"], "Repair must preserve frozen verification state"
-            assert requests[6]["messages"][-1]["content"].startswith("FORMAT_REPAIR:")
+            assert json.loads(requests[6]["messages"][-1]["content"])["type"] == "format_repair"
         assert "rna://" not in json.dumps(requests), "Runtime references leaked into the model context"
-        def receipts(request, tool):
-            return [body for message in request["messages"]
-                    if message.get("content", "").startswith("TOOL_INTERACTION")
-                    for body in [runtime_metadata(message["content"])]
-                    if body["tool"] == tool]
-
-        original_error = [message["content"] for message in requests[1]["messages"]
-                          if (message.get("role") == "tool" or message.get("content", "").startswith("TOOL_RESULT")) and '"name":"web.verify"' in message["content"]]
-        assert len(original_error) == 1 and "ReferenceError" in original_error[0], original_error
-        historical = receipts(requests[2], "web.verify")
+        original_error = [r for r in tool_receipts(requests[1]) if r.get("name") == "web.verify"]
+        assert len(original_error) == 1 and "ReferenceError" in original_error[0]["message"], original_error
+        # Once the older verification is compacted, it must carry the stale observation.
+        after_patch = tool_receipts(requests[3])
+        historical = [r for r in after_patch if r.get("tool") == "web.verify"]
         assert len(historical) == 1 and historical[0]["outcome"] == "Error", historical
         assert historical[0]["observation"]["state"] == "Superseded", historical
         assert historical[0]["targets"] == ["index.html"] and historical[0]["data"]["checks"], historical
-        writes = [json.loads(message["content"] if message.get("role") == "tool" else message["content"].split("\n", 1)[1])
-                  for message in requests[3]["messages"]
-                  if (message.get("role") == "tool" or message.get("content", "").startswith("TOOL_RESULT")) and '"name":"core.patch"' in message["content"]]
+        writes = [r for r in after_patch if r.get("name") == "core.patch"]
         assert len(writes) == 1 and writes[0]["data"]["targets"][0]["target"] == "app.js", writes
         assert writes[0]["status"] == "ok" and writes[0]["data"]["targets"][0]["status"] == "Changed", writes
-        assert not receipts(requests[3], "core.patch"), "a recent patch remains a call/result pair"
-        current_read = [message["content"] for message in requests[4]["messages"]
-                        if (message.get("role") == "tool" or message.get("content", "").startswith("TOOL_RESULT")) and '"target":"app.js"' in message["content"] and '"name":"core.read"' in message["content"]]
+        assert not any(r.get("tool") == "core.patch" for r in after_patch), "a recent patch remains a call/result pair"
+        current_read = [r["data"]["text"] for r in tool_receipts(requests[4]) if r.get("name") == "core.read"
+                        and r["data"]["target"] == "app.js" and "text" in r["data"]]
         assert len(current_read) == 1 and "count += 1" in current_read[0] and "count += increment" not in current_read[0], current_read
         saved = record(workspace, state)["Items"]
         assert len(saved) == (2 if ending == "passed" else 3) and {item["State"] for item in saved} == {"Passed", "Failed"}, saved
