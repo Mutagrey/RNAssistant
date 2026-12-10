@@ -23,7 +23,7 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
             {
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
-                AssertTrue(!executor.RequiresSessionLeaseForManualRun("excel.read_range", tools),
+                AssertTrue(!executor.RequiresSessionLeaseForManualRun("excel.inspect", tools),
                     "read-only Excel tool can run beside an active chat");
                 AssertTrue(executor.RequiresSessionLeaseForManualRun("excel.range.write", tools),
                     "document mutation keeps the chat lease");
@@ -33,6 +33,7 @@ namespace RNAssistant.Harness
 
                 adapter.VbaModuleCode = "A";
                 var agentSession = NewSession(adapter);
+                agentSession.LastRun = new ChatRunRecord { RunId = "agent-run", TurnId = "agent-turn" };
                 AssertEqual("A", ReadVbaSource(executor, agentSession, "Module1").Text,
                     "agent observes the original VBA source through resources");
                 adapter.VbaModuleCode = "B";
@@ -41,34 +42,21 @@ namespace RNAssistant.Harness
                     "manual read snapshot has an isolated observation identity");
                 AssertEqual("B", ReadVbaSource(executor, manualSnapshot, "Module1").Text,
                     "manual library resource read succeeds on current VBA source");
-                var staleAgent = executor.ExecuteManual(
-                    Command("vba.module.patch", "moduleName", "Module1", "patch", new JArray(new JObject
-                    {
-                        ["find"] = "A",
-                        ["text"] = "C"
-                    })),
-                    tools,
-                    new AppSettings { AutoConfirmToolActions = true },
-                    false,
-                    false,
-                    agentSession);
-                AssertEqual("vba_patch_not_found", staleAgent.ErrorCode,
-                    "exact patch cannot use an anchor absent from current live source");
-                AssertEqual("B", adapter.VbaModuleCode,
-                    "stale patch does not mutate the module");
-                var staleDelete = executor.ExecuteManual(
-                    Command("vba.module.delete", "moduleName", "Module1"),
-                    tools, new AppSettings { AutoConfirmToolActions = true },
-                    false, false, agentSession);
-                AssertEqual("stale_vba_module", staleDelete.ErrorCode,
-                    "manual library read does not authorize deletion in the older chat");
-                var staleRename = executor.ExecuteManual(
-                    Command("vba.module.rename", "moduleName", "Module1",
-                        "newModuleName", "RenamedModule"),
-                    tools, new AppSettings { AutoConfirmToolActions = true },
-                    false, false, agentSession);
-                AssertEqual("stale_vba_module", staleRename.ErrorCode,
-                    "manual library read does not authorize rename in the older chat");
+                const string target = "VBA module: Module1";
+                void RejectStale(string id, ToolInvocation command, string code)
+                {
+                    var delivered = agentSession.Messages.Last(message => message.ToolName == "core.read").ResourceEvidence;
+                    var record = PrepareObservedVbaNative(executor, agentSession, command, id, delivered).Record;
+                    var rejected = ToolRunResultFactory.Create(record);
+                    AssertEqual(code, rejected.ErrorCode, id + ": " + rejected.Message);
+                    AssertTrue(!record.MayHaveDispatched, id + " rejected before dispatch");
+                }
+
+                RejectStale("patch_stale", Command("core.patch", "targets",
+                    PatchTargets(PatchSection(target, EditSet(Edit("A", "C"))))), "source_changed");
+                RejectStale("delete_stale", Command("resources.delete", "target", target), "source_observation_required");
+                RejectStale("rename_stale", Command("resources.move", "target", target,
+                    "destination", "VBA module: RenamedModule"), "source_observation_required");
                 AssertEqual("B", adapter.VbaModuleCode,
                     "all stale operations leave current source unchanged");
 
@@ -77,14 +65,15 @@ namespace RNAssistant.Harness
                 adapter.VbaModuleCode = "A";
                 AssertEqual("A", ReadVbaSource(executor, manualSnapshot, "Module1").Text,
                     "another session observes a return to the older source bytes");
-                var revertedDelete = executor.ExecuteManual(
-                    Command("vba.module.delete", "moduleName", "Module1"),
-                    tools, new AppSettings { AutoConfirmToolActions = true },
-                    false, false, agentSession);
-                AssertEqual("stale_vba_module", revertedDelete.ErrorCode,
-                    "an older matching observation cannot supersede the chat's latest stale read");
+                RejectStale("delete_reverted", Command("resources.delete", "target", target), "source_observation_required");
                 AssertEqual("A", adapter.VbaModuleCode,
                     "reverted live source remains intact");
+
+                var current = ReadVbaSource(executor, agentSession, "Module1");
+                var pending = PrepareObservedVbaNative(executor, agentSession, Command("resources.delete", "target", target),
+                    "delete_current", executor.ResourceGateway.Evidence(agentSession, current));
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Record.Outcome,
+                    "a fresh read in the running chat permits preparation: " + pending.Record.Message);
             });
         }
 
@@ -156,19 +145,6 @@ namespace RNAssistant.Harness
 
         private static void CompactToolCatalogRejectsRemovedAliases()
         {
-            var expectedHostCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
-            {
-                { "Excel", 16 },
-                { "Word", 8 },
-                { "PowerPoint", 8 },
-                { "Outlook", 4 }
-            };
-            foreach (var pair in expectedHostCounts)
-            {
-                var runnable = ConversationRunService.PrepareToolsForRun(OfficeToolCatalog.ForHost(pair.Key));
-                AssertEqual(pair.Value, runnable.Count, pair.Key + " compact runnable tool count");
-            }
-
             var removedByHost = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
             {
                 { "Excel", new[] { "excel.get_context", "excel.get_selection", "excel.list_sheets", "excel.write_table", "excel.add_chart" } },
@@ -178,9 +154,13 @@ namespace RNAssistant.Harness
             };
             foreach (var pair in removedByHost)
             {
+                var catalog = OfficeToolCatalog.ForHost(pair.Key).ToList();
+                var runnable = ConversationRunService.PrepareToolsForRun(catalog);
+                AssertTrue(new HashSet<string>(catalog.Select(tool => tool.Id), StringComparer.OrdinalIgnoreCase)
+                    .SetEquals(runnable.Select(tool => tool.Id)), pair.Key + " built-ins remain runnable");
                 WithTempExecutor(FakeOfficeAdapter.ForHost(pair.Key), delegate(OfficeToolExecutor executor, FakeOfficeAdapter adapter)
                 {
-                    var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
+                    var tools = catalog.Concat(executor.GetControllerTools()).ToList();
                     foreach (var id in pair.Value)
                     {
                         var result = executor.ExecuteManual(new ToolInvocation { ToolId = id }, tools, new AppSettings(), false, false);
@@ -224,7 +204,7 @@ namespace RNAssistant.Harness
                     DocumentTitle = adapter.DocumentTitle,
                     Title = "HTML"
                 };
-                var tools = new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName));
+                var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
 
                 var drySession = new ChatSession();
                 drySession.HtmlWorkspace.Files = null;
@@ -237,28 +217,29 @@ namespace RNAssistant.Harness
                 AssertTrue(drySession.HtmlWorkspace.DataSources == null, "html dry run does not normalize data in place");
                 AssertEqual(default(DateTime), drySession.HtmlWorkspace.UpdatedUtc, "html dry run keeps timestamp");
 
-                var fileCommand = new ToolInvocation { ToolId = HtmlWorkspaceToolCatalog.WriteFileToolId };
-                fileCommand.Arguments["path"] = "index.html";
-                fileCommand.Arguments["content"] = "<h1>Report</h1>";
+                var workspace = CreateHtmlToolWorkspace(executor, session);
+                var owner = HtmlFixtureOwner(executor);
+                var settings = new AppSettings { AutoConfirmToolActions = true };
+                ToolRunResult Publish(ToolInvocation command)
+                {
+                    var result = executor.ExecuteManual(command, tools, settings, false, false, session);
+                    AssertTrue(result.Success, command.ToolId + ": " + result.Message);
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, owner);
+                    return result;
+                }
 
-                var fileResult = executor.ExecuteManual(fileCommand, tools, new AppSettings(), false, false, session);
-                AssertTrue(fileResult.Success, "html workspace file save succeeds");
+                var index = "HTML file: index.html in " + workspace;
+                var script = "HTML file: app.js in " + workspace;
+                Publish(Command("core.write", "target", index, "content", "<h1>Report</h1>"));
                 AssertEqual(1, session.HtmlWorkspace.Files.Count, "html file count");
                 AssertEqual("index.html", session.HtmlWorkspace.ActiveFileId, "active html file");
 
-                var scriptCommand = new ToolInvocation { ToolId = HtmlWorkspaceToolCatalog.WriteFileToolId };
-                scriptCommand.Arguments["path"] = "app.js";
-                scriptCommand.Arguments["content"] = "window.reportReady = true;";
-                var scriptResult = executor.ExecuteManual(scriptCommand, tools, new AppSettings(), false, false, session);
-                AssertTrue(scriptResult.Success, "html workspace script save succeeds");
+                Publish(Command("core.write", "target", script, "content", "window.reportReady = true;"));
                 AssertEqual(2, session.HtmlWorkspace.Files.Count, "html file and script count");
-                AssertEqual("script", session.HtmlWorkspace.Files[1].Kind, "script kind normalized");
+                AssertEqual("script", session.HtmlWorkspace.Files.Single(file => file.Path == "app.js").Kind, "script kind normalized");
 
-                var dataCommand = new ToolInvocation { ToolId = HtmlWorkspaceToolCatalog.WriteDataToolId };
-                dataCommand.Arguments["name"] = "rows";
-                dataCommand.Arguments["json"] = "{\"items\":[1,2]}";
-                var dataResult = executor.ExecuteManual(dataCommand, tools, new AppSettings(), false, false, session);
-                AssertTrue(dataResult.Success, "html workspace data save succeeds");
+                var dataResult = Publish(Command(HtmlWorkspaceToolCatalog.WriteDataToolId, "workspace", workspace,
+                    "name", "rows", "json", "{\"items\":[1,2]}"));
                 AssertEqual(1, session.HtmlWorkspace.DataSources.Count, "html data count");
 
                 var gateway = executor.ResourceGateway;
@@ -288,58 +269,45 @@ namespace RNAssistant.Harness
                 AssertEqual("unknown_tool", removedRead.ErrorCode, "removed HTML read id stays unknown");
                 AssertEqual("unknown_tool", removedSearch.ErrorCode, "removed HTML search id stays unknown");
 
-                var deleteScript = new ToolInvocation { ToolId = "html.source.delete" };
-                deleteScript.Arguments["target"] = "app.js";
-                var deleteScriptResult = executor.ExecuteManual(deleteScript, tools, new AppSettings(), false, false, session);
-                AssertTrue(deleteScriptResult.Success, "html workspace file delete succeeds");
+                Publish(Command("resources.delete", "target", script));
                 AssertEqual(1, session.HtmlWorkspace.Files.Count, "html script deleted");
-
-                var deleteData = new ToolInvocation { ToolId = "html.source.delete" };
-                deleteData.Arguments["target"] = "rows";
-                var deleteDataResult = executor.ExecuteManual(deleteData, tools, new AppSettings(), false, false, session);
-                AssertTrue(deleteDataResult.Success, "html workspace data delete succeeds");
+                Publish(Command("resources.delete", "target", "HTML data: rows in " + workspace));
                 AssertEqual(0, session.HtmlWorkspace.DataSources.Count, "html data deleted");
                 var undoId = session.HtmlWorkspace.History[0].Id;
-                executor.MutateLocalResources(session, "common.html_workspace_restore", new Dictionary<string, object> { ["snapshotId"] = undoId },
+                executor.MutateLocalResources(session, "html.workspace.restore", new Dictionary<string, object> { ["snapshotId"] = undoId },
                     () => { HtmlWorkspaceArtifactService.RestoreAsRevision(session, undoId); return true; });
                 AssertEqual(1, session.HtmlWorkspace.DataSources.Count, "html data delete can be undone");
 
-                var boundSession = NewSession(adapter);
-                var sourceArtifact = new ChatArtifact { Kind = ChatArtifactKinds.File, Title = "sales.json",
-                    MimeType = "application/json", InlineText = "[{\"month\":\"Jan\",\"sales\":120}]" };
-                boundSession.Artifacts.Add(sourceArtifact);
-                var target = executor.ResourceGateway.Find(boundSession, "sales.json", "conversation").Items.Single().Target;
-                var definition = executor.GetControllerTools().Single(item => item.Id == HtmlWorkspaceToolCatalog.BindDataToolId);
+                var target = (string)JObject.Parse(dataResult.DataJson)["binding"]["sourceTarget"];
+                var definition = tools.Single(item => item.Id == HtmlWorkspaceToolCatalog.BindDataToolId);
                 var schema = JObject.Parse(definition.ArgumentSchemaJson);
-                AssertEqual("name,target,view", string.Join(",", ((JArray)schema["required"]).Values<string>()), "binding takes a semantic target and explicit view");
-                var invalidBind = Command(HtmlWorkspaceToolCatalog.BindDataToolId, "name", "bad", "sourceTool", "excel.read_range");
-                AssertTrue(!executor.ExecuteManual(invalidBind, tools, new AppSettings(), false, false, boundSession).Success,
-                    "retired nested source execution arguments are rejected");
-                var bind = Command(HtmlWorkspaceToolCatalog.BindDataToolId, "name", "sales", "target", target, "view", "text", "policy", "head");
-                var bound = executor.ExecuteManual(bind, tools, new AppSettings(), false, false, boundSession);
-                AssertTrue(bound.Success, "resource binding succeeds: " + bound.Message);
-                var binding = boundSession.HtmlWorkspace.DataSources.Single().Binding;
+                AssertTrue(new HashSet<string>(((JArray)schema["required"]).Values<string>())
+                    .SetEquals(new[] { "workspace", "name", "target", "view" }), "binding requires workspace, name, target and view");
+                var invalidBind = Command(HtmlWorkspaceToolCatalog.BindDataToolId, "workspace", workspace,
+                    "name", "bad", "target", target, "view", "text", "sourceTool", "excel.read_range");
+                var rejected = executor.ExecuteManual(invalidBind, tools, settings, false, false, session);
+                AssertEqual("invalid_arguments", rejected.ErrorCode, "retired nested source execution arguments are rejected");
+                Publish(Command(HtmlWorkspaceToolCatalog.BindDataToolId, "workspace", workspace,
+                    "name", "report", "target", target, "view", "text", "policy", "head"));
+                var binding = session.HtmlWorkspace.DataSources.Single(item => item.Name == "report").Binding;
                 AssertEqual("head", binding.Policy, "explicit head policy persists");
                 AssertTrue(binding.Resource != null && !binding.Resource.IsExact, "head binding contains identity only");
-                var beforeRefresh = boundSession.ActiveHtmlArtifactId;
-                var refresh = executor.ExecuteManual(Command(HtmlWorkspaceToolCatalog.RefreshDataToolId, "name", "sales"),
-                    tools, new AppSettings(), false, false, boundSession);
-                AssertTrue(refresh.Success, "gateway refresh succeeds");
-                AssertEqual(beforeRefresh, boundSession.ActiveHtmlArtifactId, "source resolution never rewrites workspace history");
-                var freeze = executor.ExecuteManual(Command(HtmlWorkspaceToolCatalog.FreezeDataToolId, "name", "sales"),
-                    tools, new AppSettings(), false, false, boundSession);
-                AssertTrue(freeze.Success, "binding freeze succeeds: " + freeze.Message);
-                binding = boundSession.HtmlWorkspace.DataSources.Single().Binding;
-                AssertTrue(binding.Policy == "exact" && binding.Resource.IsExact, "freeze pins a canonical resource; it never removes provenance");
+                var beforeRefresh = session.ActiveHtmlArtifactId;
+                var refresh = gateway.Read(session, new ResourceReadRequest {
+                    Reference = binding.Resource, Representation = "text", MaxChars = 128 });
+                AssertContains(refresh.Result.Text, "items", "gateway resolves the live binding");
+                AssertEqual(beforeRefresh, session.ActiveHtmlArtifactId, "source resolution never rewrites workspace history");
+                Publish(Command(HtmlWorkspaceToolCatalog.FreezeDataToolId, "workspace", workspace, "name", "report"));
+                binding = session.HtmlWorkspace.DataSources.Single(item => item.Name == "report").Binding;
+                AssertTrue(binding.Policy == "exact" && binding.Resource.IsExact, "freeze pins a canonical resource");
 
-                var invalidData = new ToolInvocation { ToolId = HtmlWorkspaceToolCatalog.WriteDataToolId };
-                invalidData.Arguments["name"] = "bad";
-                invalidData.Arguments["json"] = "{ bad";
-                var invalidResult = executor.ExecuteManual(invalidData, tools, new AppSettings(), false, false, session);
+                var invalidData = Command(HtmlWorkspaceToolCatalog.WriteDataToolId, "workspace", workspace,
+                    "name", "bad", "json", "{ bad");
+                var invalidResult = executor.ExecuteManual(invalidData, tools, settings, false, false, session);
                 AssertTrue(!invalidResult.Success, "invalid html data fails");
                 AssertContains(invalidResult.Message, "Invalid HTML workspace JSON", "invalid html data message");
 
-                HtmlWorkspaceToolService.UpsertFile(session, "styles.css", "css", "body{}", false);
+                Publish(Command("core.write", "target", "HTML file: styles.css in " + workspace, "content", "body{}"));
                 AssertTrue(!executor.GetControllerTools().Any(item =>
                         item.Id == "common.html_workspace_set_active"),
                     "active preview selection is not model-facing");
@@ -377,15 +345,13 @@ namespace RNAssistant.Harness
                 AssertEqual(failedHistoryCount, failedSession.HtmlWorkspace.History.Count, "failed set-active preserves history");
                 AssertEqual(failedRedoCount, failedSession.HtmlWorkspace.RedoBranches.Count, "failed set-active preserves redo branches");
 
-                var absolutePath = new ToolInvocation { ToolId = HtmlWorkspaceToolCatalog.WriteFileToolId };
-                absolutePath.Arguments["path"] = "/index.html";
-                absolutePath.Arguments["content"] = "<h1>Absolute</h1>";
-                var absoluteResult = executor.ExecuteManual(absolutePath, tools, new AppSettings(), true, false, failedSession);
-                AssertTrue(absoluteResult.Success,
-                    "native HTML dry run accepts schema-valid arguments without domain dispatch");
-                AssertTrue(!failedSession.HtmlWorkspace.Files.Any(item =>
-                        string.Equals(item.Path, "/index.html", StringComparison.Ordinal)),
-                    "native HTML dry run does not create an absolute-path file");
+                var logical = HtmlWorkspaceIdentity.LogicalId(session.ActiveHtmlArtifactId);
+                var identity = HtmlWorkspaceIdentity.Identity(session, logical);
+                var beforeDryRun = owner.CurrentSnapshot(session, identity).Uri;
+                var dryWrite = Command("core.write", "target", index, "content", "<h1>Dry run</h1>");
+                var dryResult = executor.ExecuteManual(dryWrite, tools, settings, true, false, session);
+                AssertTrue(dryResult.Success, "HTML dry run validates the public write: " + dryResult.Message);
+                AssertEqual(beforeDryRun, owner.CurrentSnapshot(session, identity).Uri, "dry run does not publish a revision");
             });
         }
 

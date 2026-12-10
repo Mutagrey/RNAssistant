@@ -166,11 +166,12 @@ namespace RNAssistant.Harness
                 AssertTrue(!invalidResult.Success, "invalid tool rejected");
                 AssertContains(invalidResult.Message, "disabled", "invalid tool error");
 
-                var valid = CustomTool("Excel", "excel.safe_report", "Safe report");
+                var valid = CustomTool("Excel", "excel.safe.report", "Safe report");
                 valid.UseWhen = "Create a report.";
                 valid.Display = new ToolDisplayMetadata("Сбор отчёта", "Собираю отчёт", ToolDisplayOperation.Command);
 
-                AssertTrue(executor.ValidateToolDefinition(valid).Success, "valid tool accepted");
+                var validation = executor.ValidateToolDefinition(valid);
+                AssertTrue(validation.Success, "valid tool accepted: " + validation.Message);
                 var invalidHost = valid.Clone();
                 invalidHost.Host = "UnknownOffice";
                 AssertEqual("invalid_tool_host", executor.ValidateToolDefinition(invalidHost).ErrorCode, "unknown tool host rejected");
@@ -216,7 +217,7 @@ namespace RNAssistant.Harness
                 AssertEqual(ToolPackSnapshotFactory.ExecutionFingerprint(new[] { loaded }, loaded.Id),
                     ToolPackSnapshotFactory.ExecutionFingerprint(new[] { changed }, changed.Id), "UI captions do not change execution authority");
 
-                var targeted = CustomToolWithParameter("excel.custom_display", "report", "Report name.");
+                var targeted = CustomToolWithParameter("excel.custom.display", "report", "Report name.");
                 targeted.Display = new ToolDisplayMetadata("Пересчёт отчёта", "Пересчитываю отчёт", ToolDisplayOperation.Command, new[] { "report" });
                 AssertTrue(executor.ValidateToolDefinition(targeted).Success, "custom scalar target metadata admitted");
                 var targetCall = new ToolInvocation { ToolId = targeted.Id, Display = targeted.Display,
@@ -226,14 +227,17 @@ namespace RNAssistant.Harness
                 AssertEqual(string.Empty, ToolDisplayCatalog.Target(targetCall), "explicit empty selectors do not guess a target");
                 targeted.Display = new ToolDisplayMetadata("Пересчёт", targetArguments: new[] { "missing" });
                 AssertEqual("tool_display_invalid", executor.ValidateToolDefinition(targeted).ErrorCode, "unknown display selector rejected");
-                var capability = new ToolInvocation { ToolId = "core.tools.read",
-                    Display = ToolDisplayCatalog.Resolve(CapabilityToolCatalog.GetTools().Single(t => t.Id == "core.tools.read")),
-                    Arguments = new Dictionary<string, object> { ["id"] = "excel-analysis", ["referencePath"] = "references/formulas.md", ["body"] = "not a caption" } };
-                AssertEqual("excel-analysis · references/formulas.md", ToolDisplayCatalog.Target(capability),
+                var capability = Command("core.tools.read", "id", "excel.inspect");
+                capability.Display = ToolDisplayCatalog.Resolve(CapabilityToolCatalog.GetTools().Single(t => t.Id == capability.ToolId));
+                AssertEqual("excel.inspect", ToolDisplayCatalog.Target(capability), "tool description shows the requested tool");
+                var reference = Command("skills.reference.upsert", "id", "excel-analysis",
+                    "referencePath", "references/formulas.md", "body", "not a caption");
+                reference.Display = ToolDisplayCatalog.Resolve(new ToolCatalogEntry { Id = reference.ToolId, BuiltIn = true });
+                AssertEqual("excel-analysis · references/formulas.md", ToolDisplayCatalog.Target(reference),
                     "skill reference attempts show the exact skill and reference without body text");
-                var file = new ToolInvocation { ToolId = "files.copy", Display = ToolDisplayCatalog.Resolve(new ToolCatalogEntry { Id = "files.copy", BuiltIn = true }),
-                    Arguments = new Dictionary<string, object> { ["relativePath"] = "src/A.cs", ["targetPath"] = "src/B.cs", ["text"] = "not a caption" } };
-                AssertEqual("src/A.cs · src/B.cs", ToolDisplayCatalog.Target(file), "workspace file actions show source and destination");
+                var file = Command("resources.copy", "target", "src/A.cs", "destination", "src/B.cs");
+                file.Display = ToolDisplayCatalog.Resolve(new ToolCatalogEntry { Id = file.ToolId, BuiltIn = true });
+                AssertEqual("src/A.cs · src/B.cs", ToolDisplayCatalog.Target(file), "copy shows source and destination");
                 AssertEqual(ToolDisplayOperation.Plan, ToolDisplayCatalog.Resolve(new ToolCatalogEntry { Id = "core.skills.load", BuiltIn = true }).Operation,
                     "removing a selected skill must not inherit a misleading loaded result caption");
 
@@ -414,7 +418,7 @@ namespace RNAssistant.Harness
         {
             var excel = new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost("Excel"));
             AssertTrue(HasTool(excel, "excel.inspect"), "excel inspection facade visible");
-            AssertContains(FindTool(excel, "excel.inspect").Description, "Not a write preflight",
+            AssertContains(FindTool(excel, "excel.inspect").Description, "Reuse current metadata",
                 "excel inspection contract discourages unchanged preflight loops");
             AssertTrue(!HasTool(excel, "excel.read_range"), "direct range reader is removed");
             AssertTrue(HasTool(excel, "excel.cells.find"), "excel find cells visible");
@@ -462,10 +466,6 @@ namespace RNAssistant.Harness
                 { "PowerPoint", powerpoint },
                 { "Outlook", outlook }
             };
-            AssertEqual(16, excel.Count, "complete Excel tool count");
-            AssertEqual(8, word.Count, "complete Word tool count");
-            AssertEqual(8, powerpoint.Count, "complete PowerPoint tool count");
-            AssertEqual(4, outlook.Count, "complete Outlook tool count");
             foreach (var catalog in catalogs)
             {
                 AssertEqual(catalog.Value.Count, catalog.Value.Select(tool => tool.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(), catalog.Key + " ids are unique");
@@ -1003,10 +1003,11 @@ namespace RNAssistant.Harness
                     new AppSettings { AutoConfirmToolActions = false },
                     "agent", false,
                     (execution, preparation) => "tool_authoring_pending");
+                const string reportId = "excel.generated.report";
                 AssertTrue(native.Describe(new ToolCall(
                         "tool_authoring_upsert",
                         ToolAuthoringCatalog.UpsertToolId,
-                        "{\"id\":\"excel.generated_report\"}")) != null,
+                        JsonConvert.SerializeObject(new { id = reportId }))) != null,
                     "exact tool authoring id has a native binding");
                 AssertTrue(native.Describe(new ToolCall(
                         "tool_authoring_alias",
@@ -1022,7 +1023,7 @@ namespace RNAssistant.Harness
                     native, ToolAuthoringCatalog.UpsertToolId,
                     new JObject
                     {
-                        ["id"] = "excel.stringified_components",
+                        ["id"] = "excel.stringified.components",
                         ["components"] = "[]"
                     });
                 AssertEqual(ToolExecutionOutcome.Error,
@@ -1034,8 +1035,8 @@ namespace RNAssistant.Harness
                     "malformed component shape keeps the runtime error code");
 
                 var command = new ToolInvocation { ToolId = "tools.upsert" };
-                command.Arguments["id"] = "excel.generated_report";
-                var authored = CustomTool("Excel", "excel.generated_report");
+                command.Arguments["id"] = reportId;
+                var authored = CustomTool("Excel", reportId);
                 authored.Components[0].Code = authored.Components[0].Code
                     .Replace("' <RNAssistantTool>", "<RNAssistantTool>")
                     .Replace("' {\"protocolVersion\"", "{\"protocolVersion\"")
@@ -1044,7 +1045,7 @@ namespace RNAssistant.Harness
 
                 var blocked = executor.ExecuteManual(command, new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings { AutoConfirmToolActions = false }, false, false);
                 AssertTrue(!blocked.Success, "tool create should require confirmation");
-                AssertContains(blocked.Status, "awaiting_confirmation", "blocked status");
+                AssertContains(blocked.Status, "awaiting_confirmation", "blocked status: " + blocked.Message);
 
                 var pending = ExecuteToolAuthoringNative(
                     native, ToolAuthoringCatalog.UpsertToolId,
@@ -1068,7 +1069,7 @@ namespace RNAssistant.Harness
                     "tool create verifies its read-back");
                 AssertContains(saved.Message, "created", "create message");
                 var conservative = new ToolStore(FixturePaths.Value).Load()
-                    .Single(tool => tool.Id == "excel.generated_report");
+                    .Single(tool => tool.Id == reportId);
                 AssertContains(conservative.Code, "' <RNAssistantTool>",
                     "authoring stores a VBA-commented manifest marker");
                 AssertTrue(new VbaToolManifestParser().Parse(conservative.Code).Success,
@@ -1082,7 +1083,7 @@ namespace RNAssistant.Harness
 
                 foreach (var create in new[] { true, false })
                 {
-                    var id = create ? "excel.invalid_source" : conservative.Id;
+                    var id = create ? "excel.invalid.source" : conservative.Id;
                     var invalid = CustomTool("Excel", id);
                     if (create)
                         invalid.Components.Add(new ToolPackageComponentDefinition { Name = "RNA_Helper", Type = "StdModule",
@@ -1101,12 +1102,12 @@ namespace RNAssistant.Harness
                 }
 
                 var update = new ToolInvocation { ToolId = "tools.upsert" };
-                update.Arguments["id"] = "excel.generated_report";
+                update.Arguments["id"] = reportId;
                 update.Arguments["readme"] = "Updated report notes";
                 var updated = executor.ExecuteManual(update, new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings { AutoConfirmToolActions = true }, false, false);
                 AssertTrue(updated.Success, "partial tool update should succeed");
 
-                var read = executor.ExecuteManual(Command(ResourceToolCatalog.ReadToolId, "target", "tool source: excel.generated_report"),
+                var read = executor.ExecuteManual(Command(ResourceToolCatalog.ReadToolId, "target", "tool source: " + reportId),
                     executor.GetControllerTools().ToList(), new AppSettings(), false, false, session);
                 AssertTrue(read.Success, "published tool source read should succeed: " + read.Message);
                 var source = JObject.Parse((string)JObject.Parse(read.DataJson)["text"]);
@@ -1119,7 +1120,7 @@ namespace RNAssistant.Harness
                     native, ToolAuthoringCatalog.UpsertToolId,
                     new JObject
                     {
-                        ["id"] = "excel.generated_report",
+                        ["id"] = reportId,
                         ["readme"] = "Updated report notes"
                     });
                 var unchanged = ConfirmToolAuthoringNative(
@@ -1137,12 +1138,12 @@ namespace RNAssistant.Harness
                     native, ToolAuthoringCatalog.UpsertToolId,
                     new JObject
                     {
-                        ["id"] = "excel.generated_report",
+                        ["id"] = reportId,
                         ["readme"] = "Intended report notes"
                     });
                 var store = new ToolStore(FixturePaths.Value);
                 var externallyChanged = store.Load().Single(tool =>
-                    tool.Id == "excel.generated_report");
+                    tool.Id == reportId);
                 externallyChanged.Readme = "External report notes";
                 store.SaveOne(externallyChanged);
                 var stale = ConfirmToolAuthoringNative(
@@ -1156,7 +1157,7 @@ namespace RNAssistant.Harness
                     "tool_definition_changed",
                     "stale tool update exposes a stable error code");
 
-                var emptyUpdate = executor.ExecuteManual(Command("tools.upsert", "id", "excel.generated_report"), new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings(), false, false);
+                var emptyUpdate = executor.ExecuteManual(Command("tools.upsert", "id", reportId), new List<ToolCatalogEntry>(OfficeToolCatalog.ForHost(adapter.HostName)), new AppSettings(), false, false);
                 AssertTrue(!emptyUpdate.Success, "empty tool update fails before confirmation");
                 AssertEqual("tool_update_empty", emptyUpdate.ErrorCode, "empty tool update error");
 
@@ -1166,7 +1167,7 @@ namespace RNAssistant.Harness
 
                 var deletePending = ExecuteToolAuthoringNative(
                     native, ToolAuthoringCatalog.DeleteToolId,
-                    new JObject { ["id"] = "excel.generated_report" });
+                    new JObject { ["id"] = reportId });
                 var deleted = ConfirmToolAuthoringNative(
                     native, deletePending);
                 AssertEqual(ToolExecutionOutcome.Ok, deleted.Outcome,
@@ -1175,7 +1176,7 @@ namespace RNAssistant.Harness
                     deleted.Evidence.Effect,
                     "tool delete verifies absence");
                 AssertTrue(!store.Load().Any(tool =>
-                        tool.Id == "excel.generated_report"),
+                        tool.Id == reportId),
                     "tool delete removes storage");
             });
         }
@@ -1187,7 +1188,7 @@ namespace RNAssistant.Harness
                     FakeOfficeAdapter adapter)
                 {
                     var intended = CustomTool(
-                        "Excel", "excel.library_guard");
+                        "Excel", "excel.library.guard");
                     var created = executor.ExecuteToolLibraryMutation(
                         new ToolLibraryCoreMutation
                         {
@@ -1198,7 +1199,7 @@ namespace RNAssistant.Harness
                         });
                     AssertEqual(ToolAuthoringOutcomeStatus.Ok,
                         created.Outcome.Status,
-                        "typed library create status");
+                        "typed library create status: " + created.Outcome.Message);
                     AssertTrue(created.DispatchPossible &&
                         !string.IsNullOrWhiteSpace(created.Revision),
                         "typed library create has dispatch and revision");

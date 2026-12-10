@@ -1802,28 +1802,14 @@ namespace RNAssistant.Harness
 
                 adapter.SetVbaModule("Module2", "Sub BeforeRead()\nEnd Sub", "StdModule");
                 session.LastRun = new ChatRunRecord { RunId = "delete-run", TurnId = "delete-turn" };
-                VbaPendingExecution PrepareDelete(string id, IReadOnlyList<ResourceEvidence> evidence)
-                {
-                    var command = Command("resources.delete", "target", "VBA module: Module2");
-                    command.ToolCallId = id;
-                    command.RuntimeStepId = id;
-                    var accepted = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall
-                    {
-                        Id = id, Name = command.ToolId, Arguments = command.Arguments.ToDictionary(pair => pair.Key, pair => pair.Value)
-                    }, "Delete Module2.", "Remove the observed module.", null, ToolResultRoles.User, FixtureCallOrigin(id));
-                    accepted.RunId = session.LastRun.RunId;
-                    accepted.ResourceEvidence = evidence.ToList();
-                    session.Messages.Add(accepted);
-                    return PrepareVbaNative(executor, session, command);
-                }
-
+                var delete = Command("resources.delete", "target", "VBA module: Module2");
                 var prior = executor.ResourceGateway.Evidence(session, ReadVbaSource(executor, session, "Module2"));
                 adapter.SetVbaModule("Module2", "Sub ChangedAfterRead()\nEnd Sub", "StdModule");
-                var stale = ToolRunResultFactory.Create(PrepareDelete("delete_stale", prior).Record);
+                var stale = ToolRunResultFactory.Create(PrepareObservedVbaNative(executor, session, delete, "delete_stale", prior).Record);
                 AssertEqual("source_observation_required", stale.ErrorCode, "an accepted delete cannot use stale source");
                 AssertContains(adapter.GetVbaModuleCode("Module2"), "ChangedAfterRead", "stale delete keeps the changed module");
                 var current = executor.ResourceGateway.Evidence(session, ReadVbaSource(executor, session, "Module2"));
-                var pending = PrepareDelete("delete_current", current);
+                var pending = PrepareObservedVbaNative(executor, session, delete, "delete_current", current);
                 AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Record.Outcome, pending.Record.Message);
                 AssertEqual(ToolExecutionOutcome.Ok, ConfirmVbaNative(pending).Outcome,
                     "a newly accepted delete uses the current source");
@@ -3974,6 +3960,21 @@ namespace RNAssistant.Harness
                     errorCode,
                     message);
             }
+        }
+
+        private static VbaPendingExecution PrepareObservedVbaNative(OfficeToolExecutor executor,
+            ChatSession session, ToolInvocation command, string id, IReadOnlyList<ResourceEvidence> evidence)
+        {
+            command.ToolCallId = id;
+            command.RuntimeStepId = id;
+            var accepted = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall
+            {
+                Id = id, Name = command.ToolId, Arguments = command.Arguments.ToDictionary(pair => pair.Key, pair => pair.Value)
+            }, "Edit VBA.", "Change the observed module.", null, ToolResultRoles.User, FixtureCallOrigin(id));
+            accepted.RunId = session.LastRun.RunId;
+            accepted.ResourceEvidence = evidence.ToList();
+            session.Messages.Add(accepted);
+            return PrepareVbaNative(executor, session, command);
         }
 
         private static VbaPendingExecution PrepareVbaNative(
