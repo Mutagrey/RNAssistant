@@ -65,7 +65,11 @@ namespace RNAssistant.Harness
                 scope.Remove("unknown");
             }
             AssertEqual("invalid_edit", RuntimeThrows<TextPatternException>(() => ResourcePatch.ReadPreparation(arguments.ToString(), "{\"Version\":2}")).ErrorCode, "previous structured approvals cannot execute");
-            AssertContains(entry.Description, "TOOL_RESULT", "receipt does not prove effect");
+            AssertContains(entry.Description, "Check each result", "a batch receipt alone cannot establish each effect");
+            AssertContains(entry.Description, "Changed/Unchanged are verified", "verified outcomes are explicit");
+            AssertContains(entry.Description, "Rejected/NotStarted unapplied", "unapplied targets are explicit");
+            AssertContains(entry.Description, "Inspect Unknown", "uncertain effects require inspection");
+            AssertContains(entry.Description, "Never replay partial or uncertain writes", "partial writes cannot be blindly retried");
             AssertEqual("invalid_edit", RuntimeThrows<TextPatternException>(() => ResourcePatch.ReadPreparation(arguments.ToString(), "{\"Version\":1}")).ErrorCode, "old approvals cannot execute");
         }
 

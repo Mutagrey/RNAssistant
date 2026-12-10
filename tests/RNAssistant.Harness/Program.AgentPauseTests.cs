@@ -78,7 +78,9 @@ namespace RNAssistant.Harness
                 f.Tools.OnExecute = (context, token) => {
                     if (boundary == "during-tool" || boundary == "during-batch") input.PauseId = "pause-1";
                     AssertTrue(!token.IsCancellationRequested, "peer pause never cancels an in-flight tool/read-back");
-                    return Task.FromResult(KernelRecord(context, boundary == "during-tool" ? ToolExecutionOutcome.Unknown : ToolExecutionOutcome.Ok));
+                    return Task.FromResult(boundary == "during-tool"
+                        ? InspectedKernelRecord(context, ToolExecutionOutcome.Unknown)
+                        : KernelRecord(context));
                 };
                 var scheduler = new ConversationExecutionScheduler(() => 1);
                 var kernel = new AgentKernel(f.Model, f.Tools, f.Store, input: input, admission: scheduler);
@@ -102,7 +104,12 @@ namespace RNAssistant.Harness
                 var result = await kernel.ResumeWaitAsync(restored, CancellationToken.None);
                 AssertEqual(boundary == "during-tool" ? RunLifecycle.Failed : RunLifecycle.Completed, result.Summary.Lifecycle,
                     "resumed run retains the inspection guard: " + boundary + " " + result.Summary.Reason);
-                if (boundary == "during-tool") AssertEqual("repeated_finish_no_progress", result.Summary.Reason, "pause does not waive investigation of unknown effects");
+                if (boundary == "during-tool")
+                {
+                    AssertEqual(ModelProtocolWire.UnknownEffectGuidance, f.Model.Requests[1].CompletionFeedback,
+                        "the first request after resume requires inspection of the affected resource");
+                    AssertEqual("repeated_finish_no_progress", result.Summary.Reason, "pause does not waive investigation of unknown effects");
+                }
                 AssertEqual("run", result.Summary.RunId, "same identity");
                 AssertEqual(boundary == "during-tool" ? 4 : paused.Summary.IterationsUsed + 1, result.Summary.IterationsUsed, "spent model budget retained");
                 AssertEqual(paused.Summary.ToolStepsUsed, result.Summary.ToolStepsUsed, "no redispatch or tool budget reset");
