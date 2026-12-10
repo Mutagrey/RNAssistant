@@ -96,11 +96,15 @@ namespace RNAssistant.Core.Persistence
                         "Cite a result that verifies the requested condition, or report the observed limitation.", index);
                 var invalid = claim.Evidence.FirstOrDefault(id => byAlias[id].Message.ExecutionProgress.Outcome != ToolExecutionOutcome.Ok);
                 if (invalid != null)
+                {
+                    var progress = byAlias[invalid].Message.ExecutionProgress;
+                    var guidance = progress.OpaqueActionCompleted
+                        ? "A normal opaque return proves invocation only. Report the effect as unverified or partially_satisfied, or cite an observation that verifies it."
+                        : "Only successful results can support satisfied. Describe earlier failures in message. If later evidence verifies the requested outcome, cite only that evidence for the outcome. Otherwise report the limitation.";
                     return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "].assessment=satisfied cites " +
-                        invalid + " (" + byAlias[invalid].Message.ExecutionProgress.Outcome + "). " +
-                        "A normal opaque return proves invocation, not a satisfied effect. Report that limitation as unverified or partially_satisfied, " +
-                        "or inspect the expected state and cite that observation before marking the effect satisfied. " +
-                        "Do not repeat an accepted operation merely to change its citation.", index);
+                        invalid + " (" + progress.Outcome + "). " + guidance +
+                        " Do not repeat an accepted operation merely to change its citation.", index);
+                }
             }
             return FinishAdmission.Allow();
         }

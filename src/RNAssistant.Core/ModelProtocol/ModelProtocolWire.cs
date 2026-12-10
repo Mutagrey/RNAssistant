@@ -49,7 +49,7 @@ namespace RNAssistant.Core.ModelProtocol
             "or unable_to_complete (no satisfied/partially_satisfied task results). Assess requested outcomes, not incidental successful discovery steps. " +
             "reason briefly explains why finishing is justified now; message must be nonblank and give the actual answer/result, a concise explanation and any unfinished work or verification limits. " +
             "A normally returned opaque call proves invocation completion, not a satisfied effect: report it as unverified or partially_satisfied with that limit, and read the affected state before claiming a result. " +
-            "For a simple direct answer, one clear sentence is enough. Use the user's language. " +
+            "Cite only successful results for satisfied. Describe earlier failed checks in message. Use the user's language. " +
             "Outcome and result assessments are model claims; runtime checks evidence independently. " +
             "If indispensable user input is needed, choose execute with the available question tool. " +
             "After finding a fixable defect, take the next authorized action and continue feasible work before finishing. " +

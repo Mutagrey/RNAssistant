@@ -126,6 +126,8 @@ namespace RNAssistant.Harness
                     "a successful result cannot hide a cited failed result");
                 AssertEqual(0, rejectedClaim.ClaimIndex.Value, "rejection locates the specific claim");
                 AssertContains(rejectedClaim.Message, "E1 (Error)", "rejection names the actual incompatible evidence");
+                AssertContains(rejectedClaim.Message, "earlier failures in message", "failed checks belong in the explanation");
+                AssertTrue(!rejectedClaim.Message.Contains("opaque"), "an error is distinct from an opaque return");
                 var reopened = new ChatStore(paths).Load(session.Id);
                 AssertEqual(4L, reopened.ToolCallReferenceSequence, "call high water survives SQLite/replay");
                 AssertEqual(3L, reopened.EvidenceReferenceSequence, "evidence high water is independent");

@@ -98,6 +98,9 @@ Reference lookup is case-insensitive; duplicate `E1`/`e1` within one claim is in
 With no eligible terminal results, including service-only calls, evidence/results
 may be empty. Otherwise at least one delivered eligible reference is required.
 Every `satisfied` claim requires its cited terminal evidence to have `Outcome=Ok`.
+If a check failed before a successful repair, describe the earlier failure in
+`message` and cite the successful result that verifies the requested condition.
+Correction feedback distinguishes failed checks from opaque invocations.
 A normally returned opaque call has `Outcome=Unknown`; it proves invocation
 completion, not a satisfied effect. Use `unverified` or `partially_satisfied` with
 that limitation, or read the affected state and cite the observation before claiming
