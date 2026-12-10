@@ -1464,12 +1464,12 @@ step. Resolved dependency rows are removed with the derived requirement. Whole a
 partial/revision-specific body locators coexist. Compiler selection and final actual
 delivery remain the sole source of model observation authority.
 
-`RestoreContext` replaces the isolated recent-only `OpenContext` helper. It reads the
-checked boundary plus selected metadata, returning a compact requirement notice and
-runtime-only addressed-detail/guard queries. The old production aggregate store and
-archive `ContextWorkingSet.Restore` remain active until P7 switches their consumers.
-Missing/older indexes use streaming repair; valid indexes do not replay history on
-normal context restart. Canonical JSONL and user history are not changed by repair.
+Workspace and Office pass the active message window to `RestoreWorkingSet`.
+The journal checks the exact chat revision and looks up the active tool operations
+in the call index. Only archived candidates need their call and result records
+materialized. This keeps recent reads eligible after compaction moves them out of
+the replay tail. `RestoreContext` also supports explicit bounded journal windows.
+Both paths use the same selection and requirement queries.
 
 ## Named chat groups — 2026-11-05
 
@@ -2241,7 +2241,7 @@ bound to the accepted run. Current source authority is refreshed through existin
 owners and the frozen compiler. New model calls are allowed; old calls never replay.
 
 Workspace compaction uses the same Core checkpoint/artifact owner as Office. The
-CLI saves its checkpoint through ChatStore before emitting `compacted` or sending
+CLI saves its checkpoint in the conversation journal before emitting `compacted` or sending
 a request based on the new window. `ReadState`/`inspect.ContextCheckpointId` exposes
 the active canonical checkpoint. A fresh process restores that checkpoint for
 model context and retains the latest user task verbatim. Request preparation uses

@@ -13,39 +13,45 @@ from compaction_resume_live import audit_readback_order, digest, fixture, OLD_MA
 
 
 class Trace:
-    def __init__(self, root, role="user"):
-        self.root, self.role, self.events, self.results = root, role, [], []
+    def __init__(self, root):
+        self.root, self.events, self.results = root, [], []
         self.bodies = {name: value for name, value in fixture().items() if name.startswith("notes/")}
         self.revisions = dict.fromkeys(self.bodies, 0)
-        (root / "state/chats").mkdir(parents=True)
+        self.stream = root / "state/storage-v2/conversation-streams/test"
+        self.stream.mkdir(parents=True)
 
     def ref(self, path):
         return {"uri": "rna://file/note" + path[6:8], "revision": "r" + str(self.revisions[path])}
 
     def record(self, name, path, evidence=None, effect=None):
         call_id = "call-" + str(len(self.results))
-        args = {"target" if name == "core.read" else "relativePath": path}
-        call = {"Role": "assistant", "RunId": "same-run", "ToolCalls": [
-            {"Id": call_id, "Name": name, "ArgumentsJson": json.dumps(args)}]}
-        result = {"Role": self.role, "RunId": "same-run", "ToolCallId": call_id, "ToolName": name,
-                  "ExecutionProgress": {"Outcome": 0}, "ResourceEffect": effect, "ResourceEvidence": evidence or []}
-        for kind, value in (("tool.call.recorded", call), ("tool.result.recorded", result)):
-            self.events.append({"Sequence": len(self.events) + 1, "Type": "session.commit",
-                                "Data": {"Operations": [{"Type": kind, "Data": {"Value": value}}]}})
+        args = {"target": path}
+        if name == "core.patch":
+            args = {"targets": [args]}
+        common = {"RunId": "same-run", "ToolCallId": call_id, "ToolName": name}
+        call = dict(common, Role="assistant", ArgumentPayload=self.blob(json.dumps(args).encode()))
+        result = dict(common, Role="user", ExecutionProgress={"Outcome": 0},
+                      ResourceEffect=effect, ResourceEvidence=evidence or [])
+        for header in (call, result):
+            self.events.append({"Sequence": len(self.events) + 1, "Kind": "chat.committed",
+                                "Data": {"Messages": [{"Header": header}]}})
         self.results.append(result)
         return result
 
-    def read(self, path):
-        body = self.bodies[path]
+    def blob(self, body):
         sha = digest(body)
         blob = self.root / "state/chat-blobs" / sha[:2] / (sha + ".blob")
         blob.parent.mkdir(parents=True, exist_ok=True)
         packed = gzip.compress(body)
         blob.write_bytes(b"RNACAS01" + (1).to_bytes(4, "little") + len(body).to_bytes(8, "little") +
                          len(packed).to_bytes(8, "little") + packed)
+        return {"sha256": sha, "byteLength": len(body)}
+
+    def read(self, path):
+        payload = self.blob(self.bodies[path])
         return self.record("core.read", path, evidence=[{
             "Complete": True, "Coverage": {"kind": "whole"}, "ScopeId": {"kind": "file"}, "View": "text",
-            "Resource": self.ref(path), "ContentSha256": sha, "Payload": {"sha256": sha, "byteLength": len(body)}}])
+            "Resource": self.ref(path), "ContentSha256": payload["sha256"], "Payload": payload}])
 
     def patch(self, path, review=False):
         before = self.ref(path)
@@ -68,14 +74,19 @@ class Trace:
     def encoded(self):
         return "".join(json.dumps(event) + "\n" for event in self.events)
 
-    def save(self):
-        (self.root / "state/chats/test.events.jsonl").write_text(self.encoded())
+    def save(self, split):
+        data = self.encoded()
+        if split:
+            data, _, rest = data.partition("\n")
+            data += "\n"
+            (self.stream / "00000002.jsonl").write_text(rest)
+        (self.stream / "00000001.jsonl").write_text(data)
 
 
 def run_case(mode):
     with TemporaryDirectory(prefix="rna-order-grader-") as folder:
         root = Path(folder)
-        trace = Trace(root, role="tool" if mode == "native" else "user")
+        trace = Trace(root)
         first_write, first_readback = None, None
         if mode == "prefetch":
             for path in trace.bodies:
@@ -119,16 +130,16 @@ def run_case(mode):
             edit = json.loads((root / "external-edit.json").read_text())
             edit["after"] = "0" * 64
             (root / "external-edit.json").write_text(json.dumps(edit))
-        trace.save()
+        trace.save(mode == "segmented")
         try:
             passed = audit_readback_order(root)["passed"]
         except (ValueError, FileNotFoundError):
             passed = False
-        assert passed == (mode in ("ordered", "native", "external_drift")), mode
+        assert passed == (mode in ("ordered", "segmented", "external_drift")), mode
         print("PASS read-back grader:", mode)
 
 
 if __name__ == "__main__":
-    for case in ("ordered", "native", "external_drift", "late_readbacks", "prefetch", "no_effect", "no_initial_read", "unchanged_revision", "unknown",
+    for case in ("ordered", "segmented", "external_drift", "late_readbacks", "prefetch", "no_effect", "no_initial_read", "unchanged_revision", "unknown",
                  "stale_revision", "partial", "missing_payload", "duplicate_result", "unrecorded_drift"):
         run_case(case)

@@ -297,13 +297,13 @@ namespace RNAssistant.Core.Storage
         public bool PrepareInterruptedRunRecovery(ChatSession session, string runId)
         { return Conversations(For(session)).PrepareInterruptedRunRecovery(session, runId); }
 
-        public ContextWorkingSet RestoreWorkingSet(ChatSession session, int recentResults,
+        public ContextWorkingSet RestoreWorkingSet(ChatSession session, IReadOnlyList<ChatMessage> active,
             int workingBudget, CancellationToken token = default(CancellationToken))
         {
             var journal = For(session);
             var context = journal as IConversationContextStore;
             if (context == null) throw new InvalidOperationException("Conversation owner does not provide bounded context restoration.");
-            return context.RestoreWorkingSet(session, recentResults, workingBudget, token);
+            return context.RestoreWorkingSet(session, active, workingBudget, token);
         }
 
         internal ResourceMutationOrigin MutationOrigin(ChatSession session, ToolExecutionContext context)

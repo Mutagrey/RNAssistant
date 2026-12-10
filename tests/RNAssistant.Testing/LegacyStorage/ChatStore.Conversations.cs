@@ -57,12 +57,11 @@ namespace RNAssistant.Core.Storage
             return openToolExecution;
         }
 
-        public ContextWorkingSet RestoreWorkingSet(ChatSession session, int recentResults,
+        public ContextWorkingSet RestoreWorkingSet(ChatSession session, IReadOnlyList<ChatMessage> active,
             int workingBudget, System.Threading.CancellationToken token = default(System.Threading.CancellationToken))
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
             token.ThrowIfCancellationRequested();
-            var active = ContextCompactionRuntime.BuildActiveWindow(session);
             return ContextWorkingSet.Restore(session, active, workingBudget);
         }
     }

@@ -23,78 +23,105 @@ namespace RNAssistant.Core.Storage
         // The checked stream cursor and all selections belong to one index admission.
         internal ConversationContextWindow RestoreContext(string chat, string run, int recentResults, int workingBudget,
             CancellationToken token = default(CancellationToken))
-        { return RestoreContext(chat, run, recentResults, workingBudget, null, token); }
-
-        ContextWorkingSet IConversationContextStore.RestoreWorkingSet(ChatSession session, int recentResults,
-            int workingBudget, CancellationToken token)
-        {
-            if (session == null || session.LastRun == null || string.IsNullOrWhiteSpace(session.LastRun.RunId))
-                throw new ArgumentException("A persisted current run is required for context restoration.", nameof(session));
-            return RestoreContext(session.Id, session.LastRun.RunId, recentResults, workingBudget,
-                ConversationMetadata.From(session), token).WorkingSet;
-        }
-
-        private ConversationContextWindow RestoreContext(string chat, string run, int recentResults, int workingBudget,
-            ConversationMetadata exact, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(chat) || string.IsNullOrWhiteSpace(run) || recentResults < 0 || recentResults > ContextCandidateLimit)
                 throw new ArgumentException("An exact context scope and bounded recent window are required.");
             return Access((db, cursor) => {
-                if (exact != null) RequireChatRevision(exact, TextChat(db, exact.Id));
                 var recent = recentResults == 0 ? new ConversationResultReceipt[0]
-                    : ReadWindow(db, chat, long.MaxValue, recentResults).ToArray();
+                    : ReadWindow(db, chat, long.MaxValue, recentResults);
+                var messages = new List<ChatMessage>();
+                foreach (var item in recent)
+                {
+                    token.ThrowIfCancellationRequested();
+                    messages.Add(ContextCall(db, chat, item.Fact.Result));
+                    messages.Add(item.Fact.Result);
+                }
                 var active = new HashSet<string>(recent.Select(item => item.OperationId), StringComparer.Ordinal);
-                var summary = new ContextRequirementSummary(
-                    ContextOperations(db, chat, "SELECT operation FROM context_required WHERE stream=$stream AND chat=$chat AND unknown_effect=1 LIMIT $limit", 1).Count != 0,
-                    ContextOperations(db, chat, "SELECT operation FROM context_required WHERE stream=$stream AND chat=$chat AND run=$run AND retry<>0 LIMIT $limit", 1, run).Count != 0);
-                // Only the latest terminal is pinned. Unbounded obligations remain
-                // addressable in the index, independently of prompt membership.
-                var required = new HashSet<string>(ContextOperations(db, chat,
-                    "SELECT operation FROM result_fact WHERE stream=$stream AND chat=$chat AND run=$run ORDER BY sequence DESC LIMIT $limit", 1, run), StringComparer.Ordinal);
-                required.ExceptWith(active);
-
-                var operations = new HashSet<string>(required, StringComparer.Ordinal);
-                var bodies = new HashSet<string>(StringComparer.Ordinal);
-                if (workingBudget > 0)
-                {
-                    operations.UnionWith(ContextOperations(db, chat,
-                        "SELECT operation FROM result_fact WHERE stream=$stream AND chat=$chat AND context_optional=1 AND sequence<$before ORDER BY sequence DESC LIMIT $limit",
-                        ContextCandidateLimit, before: recent.Length == 0 ? long.MaxValue : recent[0].Position.Sequence));
-                    bodies.UnionWith(ContextOperations(db, chat,
-                        "SELECT DISTINCT operation,sequence FROM context_body WHERE stream=$stream AND chat=$chat ORDER BY sequence DESC LIMIT $limit",
-                        ContextCandidateLimit + active.Count).Where(operation => !active.Contains(operation)).Take(ContextCandidateLimit));
-                }
-                var loaded = recent.ToDictionary(item => item.OperationId, StringComparer.Ordinal);
-                foreach (var operation in operations.Concat(bodies).Distinct(StringComparer.Ordinal))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (loaded.ContainsKey(operation)) continue;
-                    var receipt = Find(db, operation);
-                    if (receipt == null || receipt.Fact.ChatId != chat)
-                        throw new InvalidDataException("Context locator belongs to another conversation or has no result.");
-                    loaded.Add(operation, receipt);
-                }
-                var calls = new Dictionary<string, ChatMessage>(StringComparer.Ordinal);
-                foreach (var item in loaded.Values)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var result = item.Fact.Result;
-                    var call = FindCall(db, chat, result.RunId, result.ToolCallId);
-                    if (call == null) throw new InvalidDataException("Context result has no accepted call.");
-                    calls.Add(item.OperationId, call.Call);
-                }
-                var working = new ContextWorkingSet { Budget = Math.Max(0, workingBudget), Requirements = summary };
-                foreach (var item in loaded.Values.OrderBy(item => item.Position.Sequence))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (active.Contains(item.OperationId)) continue;
-                    var candidate = new ContextWorkingSet.Candidate(calls[item.OperationId], item.Fact.Result, required.Contains(item.OperationId));
-                    if (operations.Contains(item.OperationId)) working.Operations.Add(candidate);
-                    if (bodies.Contains(item.OperationId)) working.Bodies.Add(candidate);
-                }
-                var messages = recent.SelectMany(item => new[] { calls[item.OperationId], item.Fact.Result }).ToArray();
+                var working = RestoreArchived(db, chat, run, workingBudget, active, null, token);
                 return new ConversationContextWindow(messages, working, cursor);
             }, token);
+        }
+
+        ContextWorkingSet IConversationContextStore.RestoreWorkingSet(ChatSession session, IReadOnlyList<ChatMessage> active,
+            int workingBudget, CancellationToken token)
+        {
+            if (session?.LastRun == null || string.IsNullOrWhiteSpace(session.LastRun.RunId))
+                throw new ArgumentException("A persisted current run is required for context restoration.", nameof(session));
+            var exact = ConversationMetadata.From(session);
+            return Access((db, cursor) => {
+                RequireChatRevision(exact, TextChat(db, exact.Id));
+                // The compiler already has these results. Compaction can archive even
+                // a very recent result, so journal position cannot determine membership.
+                var operations = new HashSet<string>(StringComparer.Ordinal);
+                int remaining = ContextCandidateLimit;
+                for (var i = active.Count - 1; i >= 0 && remaining > 0; i--)
+                {
+                    var result = active[i];
+                    if (!ToolProtocolMessages.IsResult(result) || string.IsNullOrEmpty(result.RunId)) continue;
+                    token.ThrowIfCancellationRequested();
+                    remaining--;
+                    var operation = TerminalOperation(db, session.Id, result.RunId, result.ToolCallId) as string;
+                    if (operation != null) operations.Add(operation);
+                }
+                return RestoreArchived(db, session.Id, session.LastRun.RunId, workingBudget, operations, active, token);
+            }, token);
+        }
+
+        private ChatMessage ContextCall(SqliteConnection db, string chat, ChatMessage result)
+        {
+            var call = FindCall(db, chat, result.RunId, result.ToolCallId);
+            if (call == null) throw new InvalidDataException("Context result has no accepted call.");
+            return call.Call;
+        }
+
+        private ContextWorkingSet RestoreArchived(SqliteConnection db, string chat, string run, int workingBudget,
+            HashSet<string> active, IReadOnlyList<ChatMessage> messages, CancellationToken token)
+        {
+            var summary = new ContextRequirementSummary(
+                ContextOperations(db, chat, "SELECT operation FROM context_required WHERE stream=$stream AND chat=$chat AND unknown_effect=1 LIMIT $limit", 1).Count != 0,
+                ContextOperations(db, chat, "SELECT operation FROM context_required WHERE stream=$stream AND chat=$chat AND run=$run AND retry<>0 LIMIT $limit", 1, run).Count != 0);
+            // Only the latest terminal is pinned. Unbounded obligations remain
+            // addressable in the index, independently of prompt membership.
+            var required = new HashSet<string>(ContextOperations(db, chat,
+                "SELECT operation FROM result_fact WHERE stream=$stream AND chat=$chat AND run=$run ORDER BY sequence DESC LIMIT $limit", 1, run), StringComparer.Ordinal);
+            required.ExceptWith(active);
+
+            var operations = new HashSet<string>(required, StringComparer.Ordinal);
+            var bodies = new HashSet<string>(StringComparer.Ordinal);
+            if (workingBudget > 0)
+            {
+                operations.UnionWith(ContextOperations(db, chat,
+                    "SELECT operation FROM result_fact WHERE stream=$stream AND chat=$chat AND context_optional=1 ORDER BY sequence DESC LIMIT $limit",
+                    ContextCandidateLimit + active.Count).Where(operation => !active.Contains(operation)).Take(ContextCandidateLimit));
+                bodies.UnionWith(ContextOperations(db, chat,
+                    "SELECT DISTINCT operation,sequence FROM context_body WHERE stream=$stream AND chat=$chat ORDER BY sequence DESC LIMIT $limit",
+                    ContextCandidateLimit + active.Count).Where(operation => !active.Contains(operation)).Take(ContextCandidateLimit));
+            }
+            var loaded = new Dictionary<string, ConversationResultReceipt>(StringComparer.Ordinal);
+            foreach (var operation in operations.Union(bodies))
+            {
+                token.ThrowIfCancellationRequested();
+                var receipt = Find(db, operation);
+                if (receipt == null || receipt.Fact.ChatId != chat)
+                    throw new InvalidDataException("Context locator belongs to another conversation or has no result.");
+                loaded.Add(receipt.Fact.Result.Id, receipt);
+            }
+            // An older active result can still own a selected body. Keep the
+            // exclusion set bounded by the candidates, even for a long transcript.
+            if (messages != null && loaded.Count != 0)
+                foreach (var message in messages)
+                    if (message.Id != null && ToolProtocolMessages.IsResult(message)) loaded.Remove(message.Id);
+
+            var working = new ContextWorkingSet { Budget = Math.Max(0, workingBudget), Requirements = summary };
+            foreach (var item in loaded.Values.OrderBy(item => item.Position.Sequence))
+            {
+                token.ThrowIfCancellationRequested();
+                var result = item.Fact.Result;
+                var candidate = new ContextWorkingSet.Candidate(ContextCall(db, chat, result), result, required.Contains(item.OperationId));
+                if (operations.Contains(item.OperationId)) working.Operations.Add(candidate);
+                if (bodies.Contains(item.OperationId)) working.Bodies.Add(candidate);
+            }
+            return working;
         }
 
         // Runtime-only addresses. Model-facing discovery/read will use the shared
@@ -208,14 +235,13 @@ namespace RNAssistant.Core.Storage
             var receipt = Find(db, operation);
             if (receipt == null || !InheritedFact(db, chat, receipt.Fact.ChatId, receipt.Position.Sequence)) return null;
             var result = receipt.Fact.Result;
-            var call = FindCall(db, receipt.Fact.ChatId, result.RunId, result.ToolCallId);
-            if (call == null) throw new InvalidDataException("Context result has no accepted call.");
+            var call = ContextCall(db, receipt.Fact.ChatId, result);
             using (var command = Command(db, "SELECT unknown_effect,retry FROM context_required WHERE stream=$stream AND chat=$chat AND operation=$operation"))
             {
                 command.Parameters.AddWithValue("$chat", chat); command.Parameters.AddWithValue("$operation", operation);
                 using (var reader = command.ExecuteReader())
-                    return reader.Read() ? new ConversationContextOperation(call.Call, receipt, reader.GetInt32(0) != 0, reader.GetInt32(1) != 0)
-                        : new ConversationContextOperation(call.Call, receipt);
+                    return reader.Read() ? new ConversationContextOperation(call, receipt, reader.GetInt32(0) != 0, reader.GetInt32(1) != 0)
+                        : new ConversationContextOperation(call, receipt);
             }
         }
 

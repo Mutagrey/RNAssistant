@@ -1323,9 +1323,10 @@ namespace RNAssistant.Runtime
             private ModelWindow RestoreModelWindow(CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var facts = ContextCompactionRuntime.BuildActiveWindow(_session);
                 return new ModelWindow {
-                    Facts = ContextCompactionRuntime.BuildActiveWindow(_session).ToList(),
-                    Restored = _contextStore.RestoreWorkingSet(_session, 64,
+                    Facts = facts,
+                    Restored = _contextStore.RestoreWorkingSet(_session, facts,
                         Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings)), cancellationToken)
                 };
             }
@@ -1379,7 +1380,7 @@ namespace RNAssistant.Runtime
                 var facts = window?.Facts ?? ContextCompactionRuntime.BuildActiveWindow(_session).ToList();
                 if (previewResult != null) facts = facts.Concat(new[] { previewResult }).ToList();
                 var workingSet = window == null
-                    ? _contextStore.RestoreWorkingSet(_session, 64, budget / 3, token)
+                    ? _contextStore.RestoreWorkingSet(_session, facts, budget / 3, token)
                     : window.Restored.ForBudget(budget / 3);
                 return _compiler.Compile(authority, required, facts, _session.Context?.Notes, _catalog, _settings,
                     budget, skillSurface: surface, workingSet: workingSet, token: token);

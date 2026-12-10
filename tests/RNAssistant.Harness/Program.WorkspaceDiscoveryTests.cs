@@ -228,12 +228,12 @@ namespace RNAssistant.Harness
             internal int Restores;
             internal Action BeforeRestore;
             internal CountingContextStore(IConversationContextStore inner) { _inner = inner; }
-            public ContextWorkingSet RestoreWorkingSet(ChatSession session, int recentResults, int workingBudget, CancellationToken token)
+            public ContextWorkingSet RestoreWorkingSet(ChatSession session, IReadOnlyList<ChatMessage> active, int workingBudget, CancellationToken token)
             {
                 AssertTrue(token.CanBeCanceled, "Stop reaches context restoration");
                 Restores++;
                 BeforeRestore?.Invoke();
-                return _inner.RestoreWorkingSet(session, recentResults, workingBudget, token);
+                return _inner.RestoreWorkingSet(session, active, workingBudget, token);
             }
         }
 

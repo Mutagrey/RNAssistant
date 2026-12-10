@@ -5,6 +5,8 @@ request before upstream dispatch, so the test can kill its own CLI at model wait
 It never manufactures a model response, checkpoint, accepted history or hint.
 The independent byte grader and task are outside the writable workspace.
 """
+from conversation_journal import MODEL_REQUEST, MODEL_RESPONSE, chat_commits, segments
+from conversation_transport import message_body, tool_pairs, tool_receipts
 import argparse
 import gzip
 import hashlib
@@ -59,6 +61,18 @@ def read_blob(root, sha256, byte_length):
     return raw
 
 
+def journal_prefix(root):
+    return b"".join(path.read_bytes() for path in segments(root))
+
+
+def read_json(root, ref):
+    return json.loads(read_blob(root, ref["sha256"], ref["byteLength"]))
+
+
+def has_checkpoint(request):
+    return any(message_body(m).get("type") == "context_claims" for m in request["messages"])
+
+
 def audit_readback_order(root):
     """Grade this fixture's prescribed sequence, independently of context/counters.
 
@@ -66,30 +80,28 @@ def audit_readback_order(root):
     internal read-back is not the separate resource read requested by the task.
     """
     paths = sorted(name for name in fixture() if name.startswith("notes/"))
-    streams = list((root / "state/chats").rglob("*.events.jsonl"))
-    if len(streams) != 1:
-        raise ValueError("Read-back grading requires exactly one canonical chat")
-    events = [json.loads(line) for line in streams[0].read_text().splitlines()]
     calls, errors = {}, []
-    for event in events:
-        if event["Type"] != "session.commit":
-            continue
-        for index, operation in enumerate(event["Data"]["Operations"]):
-            value = operation["Data"].get("Value", {})
-            position = (event["Sequence"], index)
-            if operation["Type"] == "tool.call.recorded":
-                for call_index, call in enumerate(value["ToolCalls"]):
-                    if call["Id"] in calls:
-                        raise ValueError("Duplicate accepted call")
-                    args = json.loads(call["ArgumentsJson"])
-                    calls[call["Id"]] = {"id": call["Id"], "name": call["Name"],
-                        "path": args.get("target", args.get("relativePath")),
-                        "accepted": (*position, call_index), "run": value["RunId"]}
-            elif operation["Type"] == "tool.result.recorded" and value.get("ToolCallId"):
-                call = calls.get(value.get("ToolCallId"))
-                if call is None or "result" in call or value.get("ToolName") != call["name"] or value.get("RunId") != call["run"]:
+    for sequence, data in chat_commits(root):
+        for index, message in enumerate(data["Messages"]):
+            value = message["Header"]
+            call_id = value.get("ToolCallId")
+            if not call_id:
+                continue
+            position = (sequence, index, 0)
+            name = value["ToolName"]
+            if value["Role"] == "assistant":
+                if call_id in calls:
+                    raise ValueError("Duplicate accepted call")
+                args = read_json(root, value["ArgumentPayload"])
+                if name == "core.patch":
+                    args, = args["targets"]
+                calls[call_id] = {"id": call_id, "name": name, "path": args.get("target"),
+                                  "accepted": position, "run": value["RunId"]}
+            else:
+                call = calls.get(call_id)
+                if call is None or "result" in call or name != call["name"] or value["RunId"] != call["run"]:
                     raise ValueError("Missing, duplicate or mismatched terminal call/result")
-                call.update(result=value, ended=(*position, 0))
+                call.update(result=value, ended=position)
 
     # The runner's external edit is outside chat history. Admit only its exact
     # recorded marker-only transition at the saved interruption boundary.
@@ -97,7 +109,7 @@ def audit_readback_order(root):
     if (root / "external-edit.json").is_file():
         external = json.loads((root / "external-edit.json").read_text())
         prefix = (root / "events-before-resume.jsonl").read_bytes()
-        if not streams[0].read_bytes().startswith(prefix):
+        if not journal_prefix(root).startswith(prefix):
             raise ValueError("Interrupted canonical prefix changed")
         boundary = (json.loads(prefix.splitlines()[-1])["Sequence"], float("inf"), 0)
         if external["path"] != paths[0]:
@@ -128,7 +140,7 @@ def audit_readback_order(root):
             if evidence.get("ContentSha256") != digest(body):
                 raise ValueError("Read evidence and exact body disagree")
             observations.append(dict(call, reference=reference, body=body))
-        elif call["name"].startswith("files."):
+        elif call["name"] in ("core.patch", "core.write", "core.replace"):
             if effect.get("outcome") == "VerifiedNoChange":
                 continue
             impacts = effect.get("impacts") or []
@@ -205,74 +217,67 @@ def audit_readback_order(root):
 
 
 def audit_canonical(root, before=None, final=None, prefix_sequence=0):
-    events = [json.loads(line) for path in (root / "state/chats").rglob("*.events.jsonl")
-              for line in path.read_text().splitlines()]
-    events.sort(key=lambda event: event["Sequence"])
-    errors, bodies, call_ids, result_ids, steps = [], {}, [], [], set()
-    pair_checks, new_calls, uncharged_calls, summaries, latest_result = 0, 0, 0, 0, None
-    task = (root / "task.md").read_text()
-
-    def body(ref):
-        return json.loads(read_blob(root, ref["Sha256"], ref["ByteLength"]))
-
-    for event in events:
-        if event["Type"] == "llm.request":
-            wire = body(event["Payload"])
-            bodies[event["Sequence"]] = wire
-            if event["Data"].get("Purpose") == "context_compaction":
+    errors, call_ids, result_ids, steps = [], [], [], set()
+    pair_checks, new_calls, uncharged_calls, summaries = 0, 0, 0, 0
+    latest_result = None
+    task = (root / "task.md").read_text().strip()
+    # Title generation is forwarded by the proxy but has no conversation manifest.
+    requests = [path for path in sorted(root.glob("request-*.json"))
+                if "response_format" in json.loads(path.read_bytes())]
+    count = 0
+    for sequence, data in chat_commits(root):
+        event = data.get("ModelEvent")
+        if event and event["Kind"] == MODEL_RESPONSE:
+            read_json(root, event["Body"])
+        if event and event["Kind"] == MODEL_REQUEST:
+            manifest = read_json(root, event["Body"])
+            if count >= len(requests):
+                raise ValueError(f"Missing proxy request for journal sequence {sequence}")
+            raw = requests[count].read_bytes()
+            count += 1
+            if digest(raw) != manifest["WireSha256"] or len(raw) != manifest["WireBytes"]:
+                errors.append(f"Proxy request differs from journal at {sequence}")
+            if manifest["Purpose"] == "context_compaction":
                 summaries += 1
                 continue
-            if event["Sequence"] > prefix_sequence:
-                steps.add(event["Data"]["StepId"])
+            if sequence > prefix_sequence:
+                steps.add(manifest["StepId"])
+            wire = json.loads(raw)
             text = "\n".join(m.get("content") or "" for m in wire["messages"])
             if task not in text:
-                errors.append("Missing exact task at request " + str(event["Sequence"]))
-            if latest_result and latest_result not in text:
-                errors.append("Missing latest tool result at request " + str(event["Sequence"]))
+                errors.append(f"Missing exact task at request {sequence}")
+            if latest_result and not any(r.get("evidence") == latest_result for r in tool_receipts(wire, historical=True)):
+                errors.append(f"Missing latest tool result at request {sequence}")
             if "rna://" in text:
-                errors.append("Runtime resource URI reached the model at " + str(event["Sequence"]))
-            for index, message in enumerate(wire["messages"]):
-                content = message.get("content") or ""
-                if not content.startswith("TOOL_RESULT:\n"):
-                    continue
-                result = json.loads(content.split("\n", 1)[1])
-                previous = wire["messages"][index - 1] if index else {}
-                try:
-                    call = json.loads(previous.get("content") or "{}")
-                except ValueError:
-                    call = {}
-                if previous.get("role") != "assistant" or [c["name"] for c in call.get("tool_calls", [])] != [result["name"]]:
-                    errors.append("Broken call/result pair at " + str(event["Sequence"]))
-                pair_checks += 1
-        elif event["Type"] == "llm.response":
-            body(event["Payload"])
-        elif event["Type"] == "session.commit":
-            for operation in event["Data"]["Operations"]:
-                value = operation["Data"].get("Value", {})
-                if operation["Type"] == "tool.call.recorded":
-                    ids = [c["Id"] for c in value.get("ToolCalls", [])]
-                    call_ids.extend(ids)
-                    if event["Sequence"] > prefix_sequence:
-                        new_calls += len(ids)
-                if operation["Type"] == "tool.result.recorded" and value.get("Role") != "assistant" and value.get("ToolCallId"):
-                    result_ids.append(value["ToolCallId"])
-                    latest_result = value["ToolCallId"]
-                    # This fixture uses one-step workspace tools. Kernel-denied
-                    # repeats close the accepted exchange without spending a step.
-                    # 4 is the durable ToolExecutionOutcome.NotDispatched value.
-                    if event["Sequence"] > prefix_sequence and (value.get("ExecutionProgress") or {}).get("Outcome") == 4:
-                        uncharged_calls += 1
+                errors.append(f"Runtime resource URI reached the model at {sequence}")
+            try:
+                pair_checks += len(tool_pairs(wire))
+            except (AssertionError, KeyError, TypeError) as exc:
+                errors.append(f"Broken call/result pair at {sequence}: {exc}")
+        for message in data["Messages"]:
+            value = message["Header"]
+            if not value.get("ToolCallId"):
+                continue
+            if value["Role"] == "assistant":
+                call_ids.append(value["ToolCallId"])
+                if sequence > prefix_sequence:
+                    new_calls += 1
+            else:
+                result_ids.append(value["ToolCallId"])
+                latest_result = (value.get("EvidenceReference") or {}).get("Alias")
+                # Kernel refusals close the exchange without spending a tool step.
+                if sequence > prefix_sequence and value["ExecutionProgress"]["Outcome"] == 4:
+                    uncharged_calls += 1
     if len(set(call_ids)) != len(call_ids) or sorted(call_ids) != sorted(result_ids):
         errors.append("Accepted calls/results are not unique and complete")
-    raw_requests = [json.loads(p.read_bytes()) for p in sorted(root.glob("request-*.json"))]
-    if list(bodies.values()) != raw_requests:
-        errors.append("Proxy request bodies differ from canonical HTTP evidence")
+    if count != len(requests):
+        errors.append("Proxy request count differs from canonical HTTP evidence")
     if before is not None and final is not None:
         if final["IterationsUsed"] != before["IterationsUsed"] + len(steps):
             errors.append("Resumed iteration accounting differs from dispatched kernel steps")
         if final["ToolStepsUsed"] != before["ToolStepsUsed"] + new_calls - uncharged_calls:
             errors.append("Resumed tool accounting differs from charged workspace calls")
-    return {"errors": errors, "requests": len(bodies), "summaryRequests": summaries,
+    return {"errors": errors, "requests": count, "summaryRequests": summaries,
             "pairChecks": pair_checks, "acceptedCalls": len(call_ids), "stepsAfterBoundary": len(steps),
             "newCalls": new_calls, "unchargedCalls": uncharged_calls}
 
@@ -284,7 +289,7 @@ def main():
     parser.add_argument("--digest", required=True)
     parser.add_argument("--cli", type=Path, default=CLI, help="Pinned production CLI binary for comparisons")
     parser.add_argument("--source-root", type=Path, default=REPO, help="Source checkout used for the pinned build")
-    parser.add_argument("--context-tokens", type=int, default=24576)
+    parser.add_argument("--context-tokens", type=int, default=32768)
     parser.add_argument("--instruction-role", choices=("system", "developer"), default="system")
     parser.add_argument("--response-mode", choices=("json_schema", "json_object"), default="json_schema")
     parser.add_argument("--thinking", choices=("on", "off"), default="off")
@@ -353,10 +358,10 @@ def main():
                 content = "\n".join(m.get("content") or "" for m in request["messages"])
                 summary = "CONVERSATION_PREFIX (data to summarize" in content
                 record = {"index": len(requests), "resumed": phase["resumed"], "summary": summary,
-                          "sha256": digest(raw), "forwarded": False, "completed": False}
+                          "title": "response_format" not in request, "sha256": digest(raw), "forwarded": False, "completed": False}
                 requests.append(record)
                 (root / ("request-%03d.json" % record["index"])).write_bytes(raw)
-                if not summary and not phase["resumed"] and phase["summaries"] and not phase["held"] and "STRUCTURED_CONTEXT_CLAIMS" in content:
+                if not summary and not phase["resumed"] and phase["summaries"] and not phase["held"] and has_checkpoint(request):
                     phase["held"] = True
                     record["held"] = True
                     entered.set()
@@ -460,8 +465,7 @@ def main():
         process.kill()
         process.wait(timeout=10)
         result["interrupted"] = True
-        event_path = next((state / "chats").rglob("*.events.jsonl"))
-        prefix = event_path.read_bytes()
+        prefix = journal_prefix(root)
         (root / "events-before-resume.jsonl").write_bytes(prefix)
         anchor = workspace / "notes/01.md"
         current = anchor.read_bytes()
@@ -498,16 +502,29 @@ def main():
         runtime_files = {WORKSPACE_MANIFEST} if result["runtimeMetadataUnchanged"] else set()
         result["extraFiles"] = sorted(actual_names - set(expected) - runtime_files)
         result["receiptUnchangedAfterRestart"] = receipt.stat().st_mtime_ns == receipt_stamp
-        result["canonicalPrefixUnchanged"] = event_path.read_bytes().startswith(prefix)
+        result["canonicalPrefixUnchanged"] = journal_prefix(root).startswith(prefix)
         result["sameRun"] = final.get("RunId") == before["RunId"]
         result["limitsUnchanged"] = final_state["Limits"] == before["Limits"]
         result["countersPreserved"] = final["IterationsUsed"] > before["IterationsUsed"] and final["ToolStepsUsed"] >= before["ToolStepsUsed"]
-        resumed = next(r for r in requests if r["resumed"] and not r["summary"])
+        resumed = next(r for r in requests if r["resumed"] and not r["summary"] and not r["title"])
         wire = json.loads((root / ("request-%03d.json" % resumed["index"])).read_bytes())
         content = "\n".join(m.get("content") or "" for m in wire["messages"])
-        result["exactTaskRetained"] = task in content
-        result["staleMarkerExcluded"] = OLD_MARKER not in content
-        result["checkpointDeliveredAfterRestart"] = "STRUCTURED_CONTEXT_CLAIMS" in content
+        result["exactTaskRetained"] = task.strip() in content
+        result["checkpointDeliveredAfterRestart"] = has_checkpoint(wire)
+        # The external revision becomes known when the runtime observes the edit.
+        observed = False
+        stale = False
+        for record in requests:
+            if not record["resumed"] or record["summary"] or record["title"]:
+                continue
+            request = json.loads((root / ("request-%03d.json" % record["index"])).read_bytes())
+            views = [body for body in map(message_body, request["messages"])
+                     if body.get("type") in ("resource_observation", "context_claims")]
+            reads = [receipt.get("data") or {} for receipt in tool_receipts(request, historical=True)]
+            observed = observed or any(NEW_MARKER in body.get("text", "") for body in views + reads)
+            if observed and OLD_MARKER in json.dumps(views):
+                stale = True
+        result["staleMarkerExcluded"] = observed and not stale
         result["checkpointId"] = before["ContextCheckpointId"]
         result["summaries"] = phase["summaries"]
         audit = audit_canonical(root, before, final, json.loads(prefix.splitlines()[-1])["Sequence"])

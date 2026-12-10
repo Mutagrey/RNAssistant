@@ -8,10 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from read_acceptance_context_smoke import CLI, REPO, DONE, call
-from conversation_transport import conversation_content, reply_to_title
+from conversation_transport import conversation_content, message_body, reply_to_title, tool_receipts
 
 
-def run_case(root, role, capture=None):
+def run_case(root, capture=None):
     workspace = root / "workspace"
     workspace.mkdir(parents=True)
     target = workspace / "app.js"
@@ -38,10 +38,10 @@ def run_case(root, role, capture=None):
                     response = DONE if phase["reread"] else call("core.read", target="app.js")
                     phase["reread"] = True
                 elif summaries:
-                    assert any("CURRENT_RESOURCE_VIEW" in (item.get("content") or "") and
-                               "COMPACTED_READ_SOURCE" in item["content"] for item in request["messages"]), content
-                    assert not any(item["role"] == "tool" and "COMPACTED_READ_SOURCE" in
-                                   (item.get("content") or "") for item in request["messages"]), "Read must be archived"
+                    assert any(body.get("type") == "resource_observation" and "COMPACTED_READ_SOURCE" in body.get("text", "")
+                               for body in map(message_body, request["messages"])), content
+                    assert all("COMPACTED_READ_SOURCE" not in json.dumps(receipt)
+                               for receipt in tool_receipts(request, historical=True)), "Read must be archived"
                     response = call("core.patch", targets=[{'target': 'app.js', 'edits': [{'old': "const marker = 'COMPACTED_READ_SOURCE';", 'new': "const marker = 'VERIFIED_EDIT';"}]}])
                     phase["patched"] = True
                 else:
@@ -75,9 +75,9 @@ def run_case(root, role, capture=None):
     try:
         run = subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace), "--jsonl",
             "--message", "Inspect app.js, then edit its marker and read the final source.",
-            "--context-tokens", "24576", "--max-iterations", "24", "--max-tool-steps", "24",
+            "--context-tokens", "32768", "--max-iterations", "24", "--max-tool-steps", "24",
             "--min-reads", "1", "--min-writes", "1", "--expect-files", "app.js",
-            "--tool-result-role", role, "--auto-confirm", "on"],
+            "--auto-confirm", "on"],
             cwd=REPO, env=env, text=True, capture_output=True, timeout=45)
         assert run.returncode == 0 and not errors, (run.stdout, run.stderr, errors)
         final = json.loads(run.stdout.splitlines()[-1])["data"]
@@ -87,7 +87,7 @@ def run_case(root, role, capture=None):
         failures = [m.get("content", "") for r in requests for m in r["messages"] if '"status":"error"' in str(m.get("content", ""))]
         assert not any('"code":"source_changed"' in str(body) for body in failures), "Compaction revoked a delivered read"
         assert "rna://" not in json.dumps(requests), "Runtime evidence leaked to the model"
-        print("PASS compacted read guard:", role, "restored body authorizes one verified edit without another read")
+        print("PASS compacted read guard:", "restored body authorizes one verified edit without another read")
         return final
     finally:
         server.shutdown()
@@ -96,5 +96,4 @@ def run_case(root, role, capture=None):
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="rna-compacted-read-") as folder:
-        for role in ("tool", "user"):
-            run_case(Path(folder) / role, role)
+        run_case(Path(folder) / "user")

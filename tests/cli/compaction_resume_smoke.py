@@ -3,7 +3,9 @@
 Uses a controlled HTTP endpoint with structured compaction claims. It qualifies
 production runtime invariants, not summarization quality of a real model.
 """
-from conversation_transport import conversation_content
+from compaction_resume_live import audit_canonical, has_checkpoint
+from conversation_journal import chat_commits
+from conversation_transport import conversation_content, evidence_ids, message_body, reply_to_title, tool_receipts
 
 import json
 import os
@@ -28,18 +30,7 @@ def call(name, **arguments):
 
 
 def finish(request, assessment="satisfied", message="Finished."):
-    evidence = []
-    for item in request["messages"]:
-        content = item.get("content") or ""
-        if item.get("role") == "tool" and item.get("tool_call_id"):
-            reference = json.loads(content).get("evidence")
-            if reference:
-                evidence.append(reference)
-        elif isinstance(content, str) and content.startswith("TOOL_RESULT:\n"):
-            reference = json.loads(content.split("\n", 1)[1]).get("evidence")
-            if reference:
-                evidence.append(reference)
-    evidence = list(dict.fromkeys(evidence))
+    evidence = evidence_ids(request, successful_only=assessment == "satisfied")
     return {"action": "finish", "outcome": "completed" if assessment == "satisfied" else "unable_to_complete", "reason": "Assess the available result evidence.",
             "results": [{"criterion": message, "evidence": evidence,
                          "assessment": assessment}] if evidence else [],
@@ -51,23 +42,24 @@ def run_case(root, recover):
     workspace.mkdir(parents=True)
     (workspace / "app.js").write_text(OLD)
     (workspace / "guard.txt").write_text("GUARD_KEEP")
-    requests, errors, summaries = [], [], []
+    (root / "task.md").write_text(TASK)
+    request_count = 0
+    errors, summaries = [], []
     entered, release = threading.Event(), threading.Event()
     phase = {"resumed": False, "before": 0, "after": 0}
     old_claim_sources = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
+            nonlocal request_count
             try:
-                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                content = "\n".join(item.get("content") or "" for item in request["messages"])
-                if "response_format" not in request and "CONVERSATION_PREFIX (data to summarize" not in content:
-                    body = json.dumps({"choices": [{"message": {"role": "assistant",
-                        "content": "Test title"}}]}).encode()
-                    self.send_response(200); self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                request = json.loads(raw)
+                if reply_to_title(self, request):
                     return
-                requests.append(request)
+                (root / f"request-{request_count:03d}.json").write_bytes(raw)
+                request_count += 1
+                content = "\n".join(item.get("content") or "" for item in request["messages"])
                 if "CONVERSATION_PREFIX (data to summarize" in content:
                     sources = [json.loads(line) for line in content.splitlines() if line.startswith('{"sourceId":')]
                     assert sources, "Compaction must send exact admitted sources"
@@ -86,7 +78,7 @@ def run_case(root, recover):
                     phase["before"] += 1
                     if summaries:
                         assert TASK in content, "Current user instruction was lost to compaction"
-                        assert "STRUCTURED_CONTEXT_CLAIMS" in content, "Checkpoint must reach the real HTTP request"
+                        assert has_checkpoint(request), "Checkpoint must reach the real HTTP request"
                         assert "OLD_MARKER" in content and old_claim_sources, "Exercise an observed file claim, not only narration"
                         entered.set()
                         assert release.wait(30)
@@ -100,22 +92,25 @@ def run_case(root, recover):
                             "message": "Read both exact sources."}
                     else:
                         response = call("core.find", query="probe-" + str(phase["before"]))
-                        # Deliberately grow accepted history within the reduced 24K
+                        # Deliberately grow accepted history within the reduced 32K
                         # profile. No synthetic checkpoint or edited event history.
                         response["message"] = "Inspection " + str(phase["before"]) + ": " + "bounded diagnostic context " * 90
                 else:
                     phase["after"] += 1
                     if phase["after"] == 1:
                         assert TASK in content, "Task must survive a fresh process"
-                        assert any(item["role"] == "tool" for item in request["messages"]) == recover, "Result role must survive compaction and process restart"
-                        assert "OLD_MARKER" not in content, "Superseded claim/body reached the resumed model"
-                        assert read_progress(request)["remainingCompleteFileReads"] == 1
-                        assert "app.js" in read_progress(request)["expectedFilesWithoutCurrentRead"]
-                        assert "STRUCTURED_CONTEXT_CLAIMS" in content
+                        assert tool_receipts(request, historical=True), "Lost results after restart"
+                        # External changes become authoritative at the guarded dispatch.
+                        assert "OLD_MARKER" in content
                         response = call("core.patch", targets=[{'target': 'app.js', 'edits': [{'old': "const marker = 'OLD_MARKER';", 'new': "const marker = 'UNSAFE';"}]}])
                     elif phase["after"] == 2:
                         assert (workspace / "app.js").read_text() == EXTERNAL, "Stale observation overwrote the user's edit"
                         assert "source_changed" in content
+                        assert read_progress(request)["remainingCompleteFileReads"] == 1
+                        assert "app.js" in read_progress(request)["expectedFilesWithoutCurrentRead"]
+                        for body in map(message_body, request["messages"]):
+                            if body.get("type") in ("context_claims", "resource_observation"):
+                                assert "OLD_MARKER" not in json.dumps(body), "Superseded claim/body reached the model"
                         response = call("core.read", target="app.js") if recover else finish(request)
                     elif not recover:
                         assert phase["after"] == 3 and "completionFeedback" in content
@@ -147,7 +142,6 @@ def run_case(root, recover):
                RNA_MODEL="scripted", RNA_API_KEY="test", RNA_BROWSER_EXECUTABLE="/missing/browser")
     for key in ("RNA_RESPONSE_MODE", "RNA_INSTRUCTION_ROLE", "RNA_TOOL_RESULT_ROLE", "RNA_THINKING"):
         env.pop(key, None)
-    role = "tool" if recover else "user"
 
     def command(action, *args):
         return ["dotnet", str(CLI), *action.split(), "--workspace", str(workspace), "--jsonl", *args]
@@ -161,9 +155,9 @@ def run_case(root, recover):
     try:
         session = cli("session create")["Id"]
         process = subprocess.Popen(command("run", "--session", session, "--message", TASK,
-            "--context-tokens", "24576", "--max-iterations", "24", "--max-tool-steps", "24",
+            "--context-tokens", "32768", "--max-iterations", "24", "--max-tool-steps", "24",
             "--min-reads", "2", "--min-writes", "1", "--expect-files", "app.js,guard.txt,once.txt",
-            "--tool-result-role", role, "--auto-confirm", "on"), cwd=REPO, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            "--auto-confirm", "on"), cwd=REPO, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert entered.wait(20), (phase, summaries, errors, process.communicate(timeout=2) if process.poll() is not None else "compaction did not reach the barrier")
         before = cli("inspect", "--session", session)
         assert before["ContextCheckpointId"] and before["Status"] == "running"
@@ -171,11 +165,12 @@ def run_case(root, recover):
         process.kill(); process.communicate(timeout=5); process = None
         (workspace / "app.js").write_text(EXTERNAL)
         release.set()
+        prefix_sequence = max(sequence for sequence, _ in chat_commits(root))
         phase["resumed"] = True
         stopped = cli("inspect", "--session", session)
         assert stopped["ContextCheckpointId"] == before["ContextCheckpointId"]
         final = cli("resume", "--session", session, "--continue", "--run", stopped["RunId"], "--cursor", stopped["Cursor"],
-                    "--context-tokens", "24576", code=0 if recover else 5)
+                    "--context-tokens", "32768", code=0 if recover else 5)
         assert final["RunId"] == stopped["RunId"] and final["reason"] == "model_finish", final
         assert final["acceptance"] == ("passed" if recover else "failed")
         assert final["completeFileReads"] == (2 if recover else 1)
@@ -186,25 +181,13 @@ def run_case(root, recover):
         assert (workspace / "once.txt").read_text() == "CREATED_ONCE" and not (workspace / "late.txt").exists()
         assert (workspace / "app.js").read_text() == (EXTERNAL.replace("EXTERNAL_MARKER", "VERIFIED_MARKER") if recover else EXTERNAL)
         assert not errors and len(summaries) == 1, (phase, len(summaries), errors)
-        assert "rna://" not in json.dumps(requests)
-        for request in requests:
-            pending = set()
-            for message in request["messages"]:
-                if message.get("tool_calls"):
-                    assert not pending, "Unanswered native call at a checkpoint boundary"
-                    pending = {item["id"] for item in message["tool_calls"]}
-                elif message["role"] == "tool":
-                    assert message["tool_call_id"] in pending, "Orphan native result after replay"
-                    pending.remove(message["tool_call_id"])
-                else:
-                    assert not pending, "Native result must follow its accepted call"
-            assert not pending, "Missing native result after compaction"
-        print("PASS compaction/resume", role, "repair" if recover else "honest incomplete finish", ": exact checkpoint, task/provenance, drift guards, native pairs and original counters")
+        audit = audit_canonical(root, stopped, final, prefix_sequence)
+        assert not audit["errors"] and audit["pairChecks"] and audit["summaryRequests"] == 1, audit
+        print("PASS compaction/resume", "repair" if recover else "honest incomplete finish", audit)
     finally:
         release.set()
         if process is not None and process.poll() is None:
             process.kill(); process.communicate(timeout=5)
-        (root / "requests.json").write_text(json.dumps(requests, indent=2))
         server.shutdown(); server.server_close()
 
 

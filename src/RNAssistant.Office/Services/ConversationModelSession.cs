@@ -497,7 +497,7 @@ namespace RNAssistant.Office.Services
             var workingBudget = Math.Max(1, ModelContextBudget.InputBudgetTokens(_settings));
             var workingSet = _contextStore == null
                 ? ContextWorkingSet.Restore(_session, facts, workingBudget)
-                : _contextStore.RestoreWorkingSet(_session, 64, workingBudget, token);
+                : _contextStore.RestoreWorkingSet(_session, facts, workingBudget, token);
             var archivedEvidence = workingSet.Operations.Concat(workingSet.Bodies)
                 .SelectMany(item => item.Source.ResourceEvidence ?? new List<ResourceEvidence>())
                 .Where(item => item != null);

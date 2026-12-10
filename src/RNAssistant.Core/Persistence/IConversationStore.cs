@@ -53,7 +53,7 @@ namespace RNAssistant.Core.Persistence
     // a read port on the existing Store owner, not another cache or prompt store.
     public interface IConversationContextStore
     {
-        ContextWorkingSet RestoreWorkingSet(ChatSession session, int recentResults,
+        ContextWorkingSet RestoreWorkingSet(ChatSession session, IReadOnlyList<ChatMessage> active,
             int workingBudget, CancellationToken token = default(CancellationToken));
     }
 
