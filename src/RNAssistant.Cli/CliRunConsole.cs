@@ -71,6 +71,7 @@ namespace RNAssistant.Cli
             Console.WriteLine("Acceptance: " + acceptance.State +
                 (acceptance.Requested ? "; current complete reads: " + acceptance.AcceptedCompleteFileReads +
                     "; verified writes: " + acceptance.VerifiedFileChanges : " (no independent task checks requested)"));
+            if (acceptance.BeforeChangeIssue != null) Console.WriteLine(Text(acceptance.BeforeChangeIssue));
             if (acceptance.RequireChangedFileReads)
             {
                 Console.WriteLine("Required after changes: " + acceptance.AfterChange);

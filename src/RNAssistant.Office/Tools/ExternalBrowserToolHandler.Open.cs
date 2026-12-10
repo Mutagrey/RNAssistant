@@ -102,11 +102,19 @@ namespace RNAssistant.Office.Tools
                     catch (Exception error) when (error is ResourceRequestException || error is InvalidOperationException)
                     { inspectionError = error.Message; }
                 }
+                // Only a newly loaded and inspected working page can establish the original state.
+                var project = page.Target;
+                var workingPage = observation != null && prepared.Open.ExistingPage == null &&
+                    project.Kind == BrowserTargetKind.WorkspaceHtmlProject && project.SavedVersionId == null &&
+                    target.SavedVersionId == null && !string.IsNullOrEmpty(target.ContentRevision) &&
+                    target.ContentRevision == project.ContentRevision
+                    ? new WorkspacePageSource(project.WorkspaceId, project.RelativePath ?? project.EntryPath, target.ContentRevision)
+                    : null;
                 var result = new ToolHandlerResult(RuntimeResult.Ok(ready ? "The exact Browser tab is attached." :
                     "The exact source tab is attached. Page execution, semantic page reads, media and input are unavailable in the current host.",
                     JsonConvert.SerializeObject(new OpenResult { Status = ready ? "ready" : "source_only", ExecutionAvailable = ready,
-                        Target = target?.Target, Observation = ProjectInspection(observation, target), InspectionError = inspectionError }), observation?.ResourceRefs),
-                    ToolEffectEvidence.VerifiedChange, resourceEvidence: ObservationEvidence(observation, context.Execution.Call.Id),
+                        EntryPath = workingPage?.EntryPath, Target = target?.Target, Observation = ProjectInspection(observation, target), InspectionError = inspectionError }), observation?.ResourceRefs),
+                    ToolEffectEvidence.VerifiedChange, resourceEvidence: ObservationEvidence(observation, context.Execution.Call.Id, workingPage),
                     resourceReadBack: LiveReadBack(observation));
                 return context.Complete(result);
             }
@@ -139,6 +147,7 @@ namespace RNAssistant.Office.Tools
         private sealed class OpenResult
         {
             [JsonProperty("status")] public string Status { get; set; }
+            [JsonProperty("entryPath", NullValueHandling = NullValueHandling.Ignore)] public string EntryPath { get; set; }
             [JsonProperty("executionAvailable")] public bool ExecutionAvailable { get; set; }
             [JsonProperty("target", NullValueHandling = NullValueHandling.Ignore)] public string Target { get; set; }
             [JsonProperty("observation", NullValueHandling = NullValueHandling.Ignore)] public ResourceReadProjection Observation { get; set; }

@@ -12,6 +12,18 @@ namespace RNAssistant.Core.Models
     [JsonConverter(typeof(StringEnumConverter))]
     public enum BrowserObservationOrigin { ExplicitRead, AfterAction }
 
+    // Native Browser provenance. The content fingerprint is private to the runtime.
+    public sealed class WorkspacePageSource
+    {
+        public string WorkspaceId { get; }
+        public string EntryPath { get; }
+        public string ContentRevision { get; }
+
+        [JsonConstructor]
+        public WorkspacePageSource(string workspaceId, string entryPath, string contentRevision)
+        { WorkspaceId = workspaceId; EntryPath = entryPath; ContentRevision = contentRevision; }
+    }
+
     // Immutable observation. Currentness is a projection of authority, never a stored flag.
     public sealed class ResourceEvidence
     {
@@ -34,6 +46,8 @@ namespace RNAssistant.Core.Models
         public ToolOperationObservation OperationObservation { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public BrowserObservationOrigin? BrowserOrigin { get; private set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public WorkspacePageSource WorkingPage { get; private set; }
 
         [JsonConstructor]
         public ResourceEvidence(string evidenceId, ResourceAuthorityScopeId scopeId,
@@ -42,7 +56,7 @@ namespace RNAssistant.Core.Models
             IEnumerable<ResourceDependency> dependencies = null, DateTime? observedAt = null,
             string sourceEventId = null, bool immutable = false, string contentSha256 = null,
             ResourceReadMetadata readMetadata = null, ToolOperationObservation operationObservation = null,
-            BrowserObservationOrigin? browserOrigin = null)
+            BrowserObservationOrigin? browserOrigin = null, WorkspacePageSource workingPage = null)
         {
             if (string.IsNullOrWhiteSpace(evidenceId) || scopeId == null || resource == null || !resource.IsExact)
                 throw new ArgumentException("Evidence requires an id, authority scope and exact resource revision.");
@@ -71,6 +85,7 @@ namespace RNAssistant.Core.Models
                 view != "text" && view != "media" || payload == null || contentSha256 != payload.Sha256))
                 throw new ArgumentException("Browser origin requires an exact native observation view.", nameof(browserOrigin));
             BrowserOrigin = browserOrigin;
+            WorkingPage = workingPage;
         }
     }
 

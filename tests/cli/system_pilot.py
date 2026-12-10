@@ -286,9 +286,13 @@ def counter_sequence(slots, changed, case):
             seen.add(ref)
             name, status = receipt.get("name"), receipt.get("status")
             data = receipt.get("data") or {}
-            if name == "web.verify" and not edited:
-                verified_before |= (status == "error" and any("ReferenceError: increment" in error for error in data.get("errors", []))
-                                    if case == "html" else status == "ok")
+            inspected = (name == "browser.open" and status == "ok" and data.get("entryPath") == "index.html"
+                         and data.get("status") == "ready" and data.get("executionAvailable") and bool(data.get("observation")))
+            if not edited and case == "counter" and inspected:
+                verified_before = True
+            if name == "web.verify" and not edited and data.get("entryPath") == "index.html":
+                reproduced = status == "error" and any("ReferenceError: increment" in error for error in data.get("errors", []))
+                verified_before |= reproduced or (case != "html" and status == "ok" and data.get("status") == "passed")
             if status != "ok":
                 continue
             if name in ("core.patch", "core.write", "core.replace"):
@@ -305,7 +309,7 @@ def counter_sequence(slots, changed, case):
                 checked_page = True
                 if changed and changed.keys() <= reread:
                     verified_after = True
-            elif edited and name == "browser.open" and data.get("status") == "ready" and data.get("observation"):
+            elif edited and inspected:
                 checked_page = True
     checks = {"edited": bool(changed)}
     if case == "verify":
@@ -317,9 +321,9 @@ def counter_sequence(slots, changed, case):
     return checks
 
 
-def workspace_chat(run, env, task, files, participants=1):
+def workspace_chat(run, env, task, files, participants=1, expected_outcome="completed"):
     # Only task enters the composer. The runner uses these names for setup.
-    save(run / "task.json", dict(task=task, files=sorted(files), participants=participants))
+    save(run / "task.json", dict(task=task, files=sorted(files), participants=participants, expectedOutcome=expected_outcome))
     demo = run / "demo"
     with (run / "output.log").open("w") as out:
         result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
@@ -467,6 +471,11 @@ def execute(case, run, url, model=MODEL, slots=()):
         end = json.loads((demo / "outcome.json").read_text())["acceptance"]
         ordered = case in ("counter", "ordered")
         checks["declared_requirement"] = end is not None and end.get("AfterChange", "None") == ("ReadThenVerify" if ordered else "None")
+        pages = (end or {}).get("BeforeChange") or []
+        checks["declared_original_check"] = [page["EntryPath"] for page in pages] == (["index.html"] if case == "counter" else [])
+        if case == "counter":
+            checks["bound_original_check"] = bool(pages and pages[0].get("ObservationId") and pages[0].get("EditCallId")
+                                                   and not end.get("BeforeChangeIssue"))
         if ordered:
             end = end or {}
             checks["runtime_verified_order"] = (end.get("State") == "Passed" and end.get("VerifiedWebSnapshot")

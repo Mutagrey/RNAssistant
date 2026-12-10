@@ -338,10 +338,11 @@ namespace RNAssistant.Office.Tools
             return projection;
         }
 
-        private IEnumerable<ResourceEvidence> ObservationEvidence(ResourceReadSelection selection, string callId)
+        private IEnumerable<ResourceEvidence> ObservationEvidence(ResourceReadSelection selection, string callId,
+            WorkspacePageSource workingPage = null)
         {
             if (selection == null) return new ResourceEvidence[0];
-            var text = _provider.BrowserEvidence(_session, selection.Result, BrowserObservationOrigin.AfterAction);
+            var text = _provider.BrowserEvidence(_session, selection.Result, BrowserObservationOrigin.AfterAction, workingPage);
             if (selection.BrowserMediaEvidence == null) return new[] { text };
             _captureMedia?.Invoke(callId, selection.ModelAttachments);
             return new[] { text, selection.BrowserMediaEvidence };

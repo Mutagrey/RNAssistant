@@ -824,8 +824,9 @@ is still necessary; the runtime cannot guarantee that a model's conclusion is tr
 
 Workspace Agent supports [ordered file checks](protocols/CONVERSATION_RESPONSE_V8.md#ordered-checks-for-changed-workspace-files)
 from ordinary user requests. The model declares the requirement on an execute
-decision. The shared application port checks the ordered terminal facts, current
-file identity and revision, coverage and browser snapshot. This works through
+decision. For a requested original page check, the Workspace file handler validates
+the observation before editing and again after confirmation. Completion checks
+ordered terminal facts, file identity and revision, coverage and browser snapshots. This works through
 project chat admission and CLI submission. Undeclared prose remains a model
 judgment. Acceptance exposes the active requirement separately from the outcome.
 

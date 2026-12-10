@@ -183,6 +183,9 @@ namespace RNAssistant.Runtime
             var previous = session.LastRun.WorkspaceAcceptance;
             var acceptance = WorkspaceAcceptanceEvaluator.Prepare(previous);
             acceptance.AfterChange = previous?.AfterChange ?? ChangedFileCheck.None;
+            acceptance.BeforeChange = previous?.BeforeChange?.Select(page => new WorkspaceBeforeChange {
+                EntryPath = page.EntryPath, ObservationId = page.ObservationId, EditRunId = page.EditRunId, EditCallId = page.EditCallId
+            }).ToList();
             var prior = previous?.PriorQuestionRunIds ?? new List<string>();
             if (prior.Count >= 256 || prior.Any(string.IsNullOrWhiteSpace) || prior.Contains(pending.RunId) ||
                 prior.Distinct(StringComparer.Ordinal).Count() != prior.Count)

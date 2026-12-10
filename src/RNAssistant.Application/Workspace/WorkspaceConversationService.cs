@@ -640,6 +640,7 @@ namespace RNAssistant.Runtime
 
         private sealed class WorkspaceModelContext
         {
+            [JsonProperty("beforeChange", NullValueHandling = NullValueHandling.Ignore)] public WorkspacePageCheck[] BeforeChange { get; set; }
             [JsonProperty("readAcceptance", NullValueHandling = NullValueHandling.Ignore)] public WorkspaceReadAcceptance ReadAcceptance { get; set; }
             [JsonProperty("webAcceptance", NullValueHandling = NullValueHandling.Ignore)] public WorkspaceWebAcceptance WebAcceptance { get; set; }
             [JsonProperty("active_plan", NullValueHandling = NullValueHandling.Ignore)] public WorkspacePlanState ActivePlan { get; set; }
@@ -819,8 +820,8 @@ namespace RNAssistant.Runtime
                 _events = events; _payloads = payloads; _workspace = workspace; _session = session;
                 _agentInbox = agentInbox;
                 _webSnapshots = storage.WebSnapshots;
-                _evaluator = new WorkspaceAcceptanceEvaluator(files, _webSnapshots, workspace, session);
-                _settings = settings.Clone(); _progress = progress; _modelProgress = modelProgress; _acceptance = acceptance; _office = office;
+                _evaluator = new WorkspaceAcceptanceEvaluator(files, _webSnapshots, workspace, session, new WorkspaceStore(paths));
+                _settings = settings.Clone(); _progress = progress; _modelProgress = modelProgress; _acceptance = acceptance ?? new WorkspaceRunAcceptance(); _office = office;
                 _pluginSource = pluginSource;
                 _directProfile = toolProfile ?? CallableToolProfile.Core();
                 var acceptedPolicy = runPolicy ?? ConversationRunPolicy.ForAcceptedRun(session);
@@ -866,7 +867,8 @@ namespace RNAssistant.Runtime
                 if (webHost?.IsAvailable == true)
                     registration.AddWebVerification(new WebVerifierHandler(webHost.Create(providers, _webSnapshots, workspace),
                         session?.Id, acceptance?.WebChecks));
-                registration.AddMutations(files, workspace, _delivered, _plans.Handler(_delivered), mutationOrigin);
+                registration.AddMutations(files, workspace, _delivered, _plans.Handler(_delivered), mutationOrigin,
+                    (execution, dispatch, token) => _evaluator.CheckBeforeEdit(execution, _acceptance, dispatch, token));
                 registration.AddConversationTools(session, chats, agentCommunication, agentInbox,
                     _settings.MaxCollaborationAgents, mutationOrigin != null);
                 _toolPack = registration.Complete(extraTools, _skillCatalog, skills);
@@ -888,7 +890,15 @@ namespace RNAssistant.Runtime
                             return SkillTaskService.CheckPublishedBindings(_session, context, _toolPack,
                                 VisibleSkills(_skillPublications.Capture()));
                         return null;
-                    }, admissionRevision: call => SkillTaskService.AdmissionRevision(_session, call, _toolPack));
+                    }, admissionRevision: call => {
+                        var revision = SkillTaskService.AdmissionRevision(_session, call, _toolPack);
+                        if (_acceptance?.BeforeChange == null || !ResourceMutationToolCatalog.Owns(call.Name)) return revision;
+                        // A new observation permits re-evaluating the same refused edit.
+                        // The handler still validates the page and its current sources.
+                        var observation = _session.Messages.FindLast(item => item.RunId == _session.LastRun.RunId &&
+                            (item.ToolName == "web.verify" || item.ToolName == "browser.open") && ToolProtocolMessages.IsResult(item));
+                        return revision + ":" + observation?.Id;
+                    });
                 if (restorePendingObservation) RestorePendingObservation();
             }
 
@@ -1016,7 +1026,7 @@ namespace RNAssistant.Runtime
                     result.Response.Action == ConversationResponse.ExecuteAction
                         ? result.Response.ToolCalls.Select(call => new ToolCallDraft(call.Name,
                             call.Arguments.ToString(Formatting.None))) : null,
-                    result.Response.Decision, result.Response.Results, result.Response.Outcome, result.Response.AfterChange);
+                    result.Response.Decision, result.Response.Results, result.Response.Outcome, result.Response.AfterChange, result.Response.BeforeChange);
                 if (result.Response.Action == ConversationResponse.FinishAction &&
                     result.Response.Outcome == ConversationOutcome.Completed && _pluginSource &&
                     _catalog.Any(item => item.Id == "plugins.check") &&
@@ -1143,23 +1153,33 @@ namespace RNAssistant.Runtime
 
             private string FileCheckGuidance()
             {
-                if (_mode.Mode != ChatModes.Agent || _acceptance?.AfterChange == ChangedFileCheck.ReadThenVerify) return null;
-
-                // Show the decision example when taking a task or new instructions.
-                // A peer's progress or result does not restart that choice.
+                if (_mode.Mode != ChatModes.Agent) return null;
                 var latest = _session.Messages.FindLast(item => item.RunId == _session.LastRun.RunId &&
                     (item.AcceptedCallOrigin != null || ConversationInputMessage.IsUserInput(item) &&
                         (item.AgentCommunication == null || item.AgentCommunication.Assignment)));
-                if (_acceptance?.RequireChangedFileReads == true)
-                    return latest?.AcceptedCallOrigin != null ? null :
-                        "A separate read is already required. If the user now requires a browser check after it, add \"after_change\":\"read_then_verify\" beside tool_calls.";
                 if (latest?.AcceptedCallOrigin != null)
-                    return "No separate read has been declared. For ordinary verification, omit after_change and check the result directly. " +
-                        "If a user-required reread is still undeclared, set after_change to read, or read_then_verify for a required browser check after that reread.";
+                {
+                    var before = _acceptance?.BeforeChange == null ?
+                        "If the user requires checking the original page in a browser, declare before_change (actual HTML path) beside tool_calls before editing. " : "";
+                    if (_acceptance.AfterChange == ChangedFileCheck.ReadThenVerify)
+                    {
+                        if (_acceptance.BeforeChange != null) return null;
+                        return "The saved-file reread and subsequent browser check are already recorded. For that order, omit before_change. " +
+                            "Add it beside tool_calls only for a separate explicit user instruction to check the original page before editing.";
+                    }
+                    if (_acceptance?.RequireChangedFileReads == true)
+                        return before + "A separate read is already required. If browser testing must follow that read, set after_change to read_then_verify beside tool_calls.";
+                    return before + "No separate read has been declared. For ordinary edits or browser verification, omit after_change and check the result directly. " +
+                        "Only if the user explicitly asks to read the saved files again, declare after_change beside tool_calls: read_then_verify if browser testing must follow that reread, otherwise read.";
+                }
 
-                return "Workspace first execute. Does the user require a separate reading of the saved file contents? " +
-                    "If so, identify that instruction in reason and declare after_change now. It commits the task to core.read after the final edit of every changed file. " +
-                    "Use the matching shape with your actual next calls and reason:\n" +
+                return "Workspace first execute. Declare only ordering requirements from the user's words. Identify the instruction in reason. " +
+                    "Put declarations at the root beside tool_calls. They persist.\n" +
+                    "If the user requires checking the original page in a browser BEFORE editing, add \"before_change\":\"index.html\" using the actual entry path. " +
+                    "Discover the path first if needed. Check the original with web.verify before editing. A browser-reported defect counts as diagnosis.\n" +
+                    "Independently, does the user explicitly require a separate reading of the saved file contents? " +
+                    "If so, declare after_change now. It commits the task to core.read after the final edit of every changed file. " +
+                    "Use the matching shape with your actual calls and reason:\n" +
                     "{\"action\":\"execute\",\"reason\":\"The user asks to reread saved files.\",\"after_change\":\"read\",\"tool_calls\":[{\"name\":\"TOOL_NAME\",\"arguments\":{}}]}\n" +
                     "{\"action\":\"execute\",\"reason\":\"The user asks to reread saved files and only then test the page.\",\"after_change\":\"read_then_verify\",\"tool_calls\":[{\"name\":\"TOOL_NAME\",\"arguments\":{}}]}\n" +
                     "The second order requires web.verify after the reads. For ordinary edits, checking results, or testing in a browser, omit after_change. " +
@@ -1174,6 +1194,7 @@ namespace RNAssistant.Runtime
                 {
                     ActiveTaskList = _taskLists.Project(frozen),
                     ActivePlan = _plans.Project(frozen),
+                    BeforeChange = _evaluator.ProjectBefore(request.RunId, _acceptance, frozen),
                     ReadAcceptance = _evaluator.ProjectReads(request.RunId, _acceptance, frozen),
                     WebAcceptance = _evaluator.ProjectWeb(request.RunId, _acceptance, frozen)
                 };
@@ -1252,6 +1273,9 @@ namespace RNAssistant.Runtime
                             after_change = _acceptance.AfterChange == ChangedFileCheck.ReadThenVerify ? "read_then_verify" : _acceptance.RequireChangedFileReads ? "read" : null,
                             requireWebVerification = _acceptance.NeedsWebVerification,
                             webChecks = _acceptance.WebChecks }) + ". " : string.Empty) +
+                    (_acceptance?.BeforeChange != null ? "RUNTIME_CONTEXT.beforeChange tracks each required original browser check. " +
+                        "For pending use web.verify before any file edit. Observed records a check whose sources will be revalidated at edit time. Historical records the pre-edit observation only. " +
+                        "Missed requires an incomplete outcome. Keep original errors distinct from evidence of the fix. " : string.Empty) +
                     (_acceptance?.MinimumVerifiedReads > 0 ? "RUNTIME_CONTEXT.readAcceptance reports accepted complete file reads at the frozen current authority for this run. " +
                         "The minimum counts distinct files read with core.read at their final revision; a later edit invalidates that read. " +
                         "Creation, mutation read-back and web.verify do not count as these reads. Before finish, satisfy remainingCompleteFileReads by reading the final files. " +
@@ -1363,9 +1387,16 @@ namespace RNAssistant.Runtime
                     _session.Messages.Add(ConversationRunProjection.CreateRetainedAttempt(fact));
                 if (fact.Kind == AgentRunEventKind.ResponseAccepted) {
                     // Omission on a later decision cannot cancel a task requirement.
-                    if (fact.Response.AfterChange != ChangedFileCheck.None && fact.Response.AfterChange > _acceptance.AfterChange)
+                    var page = fact.Response.BeforeChange;
+                    var addPage = page != null && _acceptance?.BeforeChange?.Any(item => item.EntryPath == page) != true;
+                    if (addPage || fact.Response.AfterChange > _acceptance.AfterChange)
                     {
-                        _acceptance.AfterChange = fact.Response.AfterChange;
+                        if (addPage)
+                        {
+                            if (_acceptance.BeforeChange == null) _acceptance.BeforeChange = new List<WorkspaceBeforeChange>();
+                            _acceptance.BeforeChange.Add(new WorkspaceBeforeChange { EntryPath = page });
+                        }
+                        if (fact.Response.AfterChange > _acceptance.AfterChange) _acceptance.AfterChange = fact.Response.AfterChange;
                         _acceptance.State = WorkspaceAcceptanceState.Pending;
                         _session.LastRun.WorkspaceAcceptance = _acceptance;
                     }

@@ -231,12 +231,29 @@ namespace RNAssistant.Application
         }
         private void Capture(string workspaceId, CancellationToken token, Action<HtmlProjectSnapshotV1, Action> publish, bool readOnlyPreview = false)
         {
-            var workspace = _workspaces.OpenConnected(workspaceId);
+            Capture(_workspaces, _files, workspaceId, token, publish, readOnlyPreview);
+        }
+
+        internal static string WorkingFingerprint(WorkspaceStore workspaces, WorkspaceFileService files,
+            string workspaceId, CancellationToken token)
+        {
+            string fingerprint = null;
+            Capture(workspaces, files, workspaceId, token, (snapshot, validate) => {
+                fingerprint = DocumentArtifactStore.WorkspaceHtmlFingerprint(snapshot);
+                validate();
+            }, true);
+            return fingerprint;
+        }
+
+        private static void Capture(WorkspaceStore workspaces, WorkspaceFileService fileService, string workspaceId,
+            CancellationToken token, Action<HtmlProjectSnapshotV1, Action> publish, bool readOnlyPreview)
+        {
+            var workspace = workspaces.OpenConnected(workspaceId);
             if (workspace.ReadOnly && !readOnlyPreview) throw new InvalidOperationException("Проект доступен только для чтения.");
-            using (var definition = _workspaces.PinHtmlProjectDefinition(workspace, token))
+            using (var definition = workspaces.PinHtmlProjectDefinition(workspace, token))
             {
                 if (definition.State.Definition == null) throw new WorkspaceFileException("project_definition_required", "Укажите состав HTML-проекта.");
-                using (var files = _files.CaptureSet(workspace, definition.State.Definition.Members, token: token))
+                using (var files = fileService.CaptureSet(workspace, definition.State.Definition.Members, token: token))
                 {
                     Action validate = () => { definition.Validate(); files.Validate(); };
                     validate();

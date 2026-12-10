@@ -70,14 +70,15 @@ namespace RNAssistant.Runtime
 
         internal void AddMutations(WorkspaceFileService files, WorkspaceDescriptor workspace,
             IReadOnlyDictionary<string, ResourceEvidence> delivered, PlanResourceToolHandler plan,
-            Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin)
+            Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin,
+            Func<ToolExecutionContext, bool, System.Threading.CancellationToken, string> checkBeforeEdit)
         {
             var maximumTargets = mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets;
             foreach (var entry in ResourceMutationToolCatalog.GetTools(maximumTargets))
             {
                 var officeHandler = _office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler;
                 var handler = new WorkspaceFileMutationHandler(files, workspace, entry.Id, _searchObservation,
-                    officeHandler, delivered, plan, mutationOrigin);
+                    officeHandler, delivered, plan, mutationOrigin, checkBeforeEdit);
                 Add(entry, entry.Id == ResourceMutationToolCatalog.Patch
                     ? (IToolHandler)new ResourcePatchBatchHandler(handler, maximumTargets) : handler);
             }

@@ -249,7 +249,8 @@ namespace RNAssistant.Office.Services
             }
         }
 
-        internal ResourceEvidence BrowserEvidence(ChatSession session, ResourceReadResult result, BrowserObservationOrigin origin)
+        internal ResourceEvidence BrowserEvidence(ChatSession session, ResourceReadResult result, BrowserObservationOrigin origin,
+            WorkspacePageSource workingPage = null)
         {
             var observed = _authority.Observe(session, result, false).Single();
             return new ResourceEvidence(observed.EvidenceId, observed.ScopeId, observed.Resource, observed.View,
@@ -258,7 +259,7 @@ namespace RNAssistant.Office.Services
                 observed.ObservedAt, observed.SourceEventId, observed.Immutable, observed.ContentSha256,
                 new ResourceReadMetadata(ResourceCoverage.Whole(), sourceCoverage: observed.Coverage,
                     selectionComplete: result.Complete, representationComplete: result.Complete, sourceComplete: false,
-                    descriptorAtRead: ResourceReadDescriptorSnapshot.From(result.Resource)), browserOrigin: origin);
+                    descriptorAtRead: ResourceReadDescriptorSnapshot.From(result.Resource)), browserOrigin: origin, workingPage: workingPage);
         }
 
         private ResourceReadSelection RetainText(ChatSession session, BrowserPageHandle target, BrowserObservation content, ResourceReadRequest request)

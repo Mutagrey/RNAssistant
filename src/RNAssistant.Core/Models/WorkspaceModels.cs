@@ -76,7 +76,17 @@ namespace RNAssistant.Core.Models
     [JsonConverter(typeof(StringEnumConverter))]
     public enum ChangedFileCheck { None, Read, ReadThenVerify }
 
-    // The accepted CLI task contract is part of the run record, not a model claim.
+    // Bind a checked observation to the attempted first edit. Only its terminal
+    // journal result can turn that binding into proof of the original order.
+    public sealed class WorkspaceBeforeChange
+    {
+        public string EntryPath { get; set; }
+        public string ObservationId { get; set; }
+        public string EditRunId { get; set; }
+        public string EditCallId { get; set; }
+    }
+
+    // The accepted task contract is part of the run record.
     // Assessment is separate from the kernel's lifecycle and tool effect evidence.
     public sealed class WorkspaceRunAcceptance
     {
@@ -85,6 +95,10 @@ namespace RNAssistant.Core.Models
         public int MinimumVerifiedWrites { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public ChangedFileCheck AfterChange { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<WorkspaceBeforeChange> BeforeChange { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string BeforeChangeIssue { get; set; }
         [JsonIgnore] public bool RequireChangedFileReads => AfterChange != ChangedFileCheck.None;
         [JsonIgnore] public bool NeedsWebVerification => RequireWebVerification || AfterChange == ChangedFileCheck.ReadThenVerify;
         public bool RequireWebVerification { get; set; }
@@ -105,6 +119,6 @@ namespace RNAssistant.Core.Models
 
         [JsonIgnore]
         public bool Requested { get { return ExpectedFiles.Count > 0 || MinimumVerifiedReads > 0 ||
-            MinimumVerifiedWrites > 0 || RequireChangedFileReads || RequireWebVerification; } }
+            MinimumVerifiedWrites > 0 || BeforeChange?.Count > 0 || RequireChangedFileReads || RequireWebVerification; } }
     }
 }

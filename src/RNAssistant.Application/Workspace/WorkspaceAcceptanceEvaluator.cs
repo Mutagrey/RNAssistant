@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using RNAssistant.Application;
 using Newtonsoft.Json;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.ModelProtocol;
@@ -19,14 +21,16 @@ namespace RNAssistant.Runtime
         private readonly WorkspaceWebSnapshotStore _snapshots;
         private readonly WorkspaceDescriptor _workspace;
         private readonly ChatSession _session;
+        private readonly WorkspaceStore _workspaces;
 
         internal WorkspaceAcceptanceEvaluator(WorkspaceFileService files, WorkspaceWebSnapshotStore snapshots,
-            WorkspaceDescriptor workspace, ChatSession session)
+            WorkspaceDescriptor workspace, ChatSession session, WorkspaceStore workspaces)
         {
             _files = files;
             _snapshots = snapshots;
             _workspace = workspace;
             _session = session;
+            _workspaces = workspaces;
         }
 
         internal static WorkspaceRunAcceptance Prepare(WorkspaceRunAcceptance requested)
@@ -68,6 +72,7 @@ namespace RNAssistant.Runtime
         private void Refresh(string runId, WorkspaceRunAcceptance acceptance, bool waiting)
         {
             acceptance.Error = null;
+            acceptance.BeforeChangeIssue = BeforeIssue(ProjectBefore(runId, acceptance, null));
             acceptance.AcceptedCompleteFileReads = 0;
             acceptance.VerifiedWebSnapshot = false;
             acceptance.PendingChangedFileReads = null;
@@ -108,6 +113,7 @@ namespace RNAssistant.Runtime
         {
             if (acceptance.Error != null) return "Could not refresh acceptance evidence: " + acceptance.Error;
             var unmet = new List<string>();
+            if (acceptance.BeforeChangeIssue != null) unmet.Add(acceptance.BeforeChangeIssue);
             if (acceptance.MissingFiles.Count > 0)
                 unmet.Add("Missing required files: " + JsonConvert.SerializeObject(acceptance.MissingFiles));
             if (acceptance.AcceptedCompleteFileReads < acceptance.MinimumVerifiedReads)
@@ -268,6 +274,102 @@ namespace RNAssistant.Runtime
             return reads;
         }
 
+        private static string BeforeIssue(WorkspacePageCheck[] checks)
+        {
+            var missed = checks?.FirstOrDefault(check => check.State == WorkspacePageState.Missed);
+            if (missed != null)
+                return "The first edit already occurred without a proven original browser check of " + missed.EntryPath +
+                    ". A later check cannot recover that order. Report the gap with an incomplete outcome.";
+            var pending = checks?.FirstOrDefault(check => check.State == WorkspacePageState.Pending);
+            return pending == null ? null : "Before editing, inspect the current original page " + pending.EntryPath +
+                " with web.verify or open and inspect its working Browser source. A recorded page error counts as diagnosis.";
+        }
+
+        internal string CheckBeforeEdit(ToolExecutionContext execution, WorkspaceRunAcceptance acceptance,
+            bool dispatch, CancellationToken token)
+        {
+            if (acceptance?.BeforeChange == null) return null;
+            var checks = ProjectBefore(execution.RunId, acceptance, null, token);
+            var issue = BeforeIssue(checks);
+            if (issue != null || !dispatch) return issue;
+            // Recheck after confirmation. A refused or no-op edit leaves no terminal
+            // change, so the next attempt must independently validate currentness.
+            foreach (var check in checks.Where(item => item.State == WorkspacePageState.Observed))
+            {
+                var page = acceptance.BeforeChange.Single(item => item.EntryPath == check.EntryPath);
+                page.ObservationId = check.ObservationId;
+                page.EditRunId = execution.RunId;
+                page.EditCallId = execution.Call.Id;
+            }
+            return null;
+        }
+
+        private static bool IsEditBoundary(ChatMessage fact)
+        {
+            if (!ResourceMutationToolCatalog.Owns(fact.ToolName)) return false;
+            return FileChanges(fact).Any() || fact.ResourceEffect?.Outcome == ResourceEffectOutcome.UnknownAfterDispatch ||
+                ReadResult(fact)?.Result.Status == ToolResultStatus.Unknown;
+        }
+
+        internal WorkspacePageCheck[] ProjectBefore(string runId, WorkspaceRunAcceptance acceptance,
+            ResourceAuthoritySnapshotSet frozen, CancellationToken token = default(CancellationToken))
+        {
+            if (acceptance?.BeforeChange == null) return null;
+            var runs = TaskRuns(runId, acceptance);
+            var observations = new List<ChatMessage>();
+            ChatMessage firstEdit = null;
+            foreach (var fact in _session.Messages.Where(item => runs.Contains(item.RunId) && ToolProtocolMessages.IsResult(item)))
+            {
+                if (IsEditBoundary(fact)) { firstEdit = fact; break; }
+                if (fact.ToolName == "web.verify" || fact.ToolName == "browser.open") observations.Add(fact);
+            }
+            observations.Reverse();
+            return acceptance.BeforeChange.Select(page => {
+                ChatMessage observed = null;
+                if (firstEdit == null)
+                    observed = observations.FirstOrDefault(fact => CurrentPage(fact, page.EntryPath, frozen, token));
+                else if (firstEdit.RunId == page.EditRunId && firstEdit.ToolCallId == page.EditCallId)
+                    observed = observations.FirstOrDefault(fact => fact.Id == page.ObservationId);
+                if (observed == null)
+                    return new WorkspacePageCheck {
+                        EntryPath = page.EntryPath,
+                        State = firstEdit == null ? WorkspacePageState.Pending : WorkspacePageState.Missed
+                    };
+                return new WorkspacePageCheck {
+                    EntryPath = page.EntryPath,
+                    State = firstEdit == null ? WorkspacePageState.Observed : WorkspacePageState.Historical,
+                    ObservationId = observed.Id,
+                    Evidence = observed.EvidenceReference?.Alias,
+                    Result = ReadResult(observed)?.Result.Status == ToolResultStatus.Ok ? "ok" : "page_error"
+                };
+            }).ToArray();
+        }
+
+        private bool CurrentPage(ChatMessage fact, string entryPath, ResourceAuthoritySnapshotSet frozen, CancellationToken token)
+        {
+            try
+            {
+                if (fact.ToolName == "browser.open")
+                {
+                    var page = fact.ResourceEvidence?.FirstOrDefault(item => item.WorkingPage != null)?.WorkingPage;
+                    return page?.WorkspaceId == _workspace.WorkspaceId && page.EntryPath == entryPath &&
+                        ReadResult(fact)?.Result.Status == ToolResultStatus.Ok &&
+                        page.ContentRevision == WorkspaceHtmlVersionService.WorkingFingerprint(_workspaces, _files, _workspace.WorkspaceId, token);
+                }
+                var wire = ReadResult(fact);
+                var record = Verification(fact, wire);
+                if (record == null || record.EntryPath != entryPath || string.IsNullOrWhiteSpace(record.Browser)) return false;
+                var observed = record.State == WebVerificationState.Passed && wire.Result.Status == ToolResultStatus.Ok ||
+                    record.State == WebVerificationState.Failed && wire.Result.Status == ToolResultStatus.Error;
+                return observed && CurrentSnapshot(fact, record, frozen);
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException)
+            {
+                // Missing artifacts or a disconnected project cannot authorize the first edit.
+                return false;
+            }
+        }
+
         internal WorkspaceWebAcceptance ProjectWeb(string runId, WorkspaceRunAcceptance acceptance,
             ResourceAuthoritySnapshotSet frozen)
         {
@@ -284,15 +386,26 @@ namespace RNAssistant.Runtime
             if (fact == null) return false;
             var wire = ReadResult(fact);
             if (wire?.Result.Status != ToolResultStatus.Ok) return false;
-            if (wire.Result.Resources.Count != 1) return false;
+            var record = Verification(fact, wire);
+            return record?.State == WebVerificationState.Passed && record.Checks?.Sha256 == acceptance.WebChecks?.Sha256 &&
+                acceptance.ExpectedFiles.All(path => record.CheckedFiles.Contains(path, StringComparer.Ordinal)) &&
+                CurrentSnapshot(fact, record, frozen);
+        }
+
+        private WebVerificationRecord Verification(ChatMessage fact, ToolResultWireReadResult wire)
+        {
+            if (wire?.Result.Resources.Count != 1) return null;
             var record = _snapshots.ReadVerification(_workspace, wire.Result.Resources.Single());
-            if (record.State != WebVerificationState.Passed || record.Historical ||
-                record.Origin?.SessionId != _session.Id || record.Origin.RunId != runId ||
-                record.Origin.ToolCallId != fact.ToolCallId || record.Checks?.Sha256 != acceptance.WebChecks?.Sha256 ||
-                record.CheckedFiles.Count != (fact.ResourceEvidence?.Count ?? 0) ||
-                acceptance.ExpectedFiles.Any(path => !record.CheckedFiles.Contains(path, StringComparer.Ordinal))) return false;
+            if (record.Historical || record.Origin?.SessionId != _session.Id || record.Origin.RunId != fact.RunId ||
+                record.Origin.ToolCallId != fact.ToolCallId || record.SnapshotId == null ||
+                record.CheckedFiles.Count != (fact.ResourceEvidence?.Count ?? 0)) return null;
+            return record;
+        }
+
+        private bool CurrentSnapshot(ChatMessage fact, WebVerificationRecord record, ResourceAuthoritySnapshotSet frozen)
+        {
             var snapshot = _snapshots.ReadSnapshot(_workspace, record.SnapshotId);
-            if (snapshot.Files.Any(file => !fact.ResourceEvidence.Any(evidence =>
+            if (snapshot.EntryPath != record.EntryPath || snapshot.Files.Count != record.CheckedFiles.Count || snapshot.Files.Any(file => !fact.ResourceEvidence.Any(evidence =>
                 evidence?.Resource?.Uri == file.Reference.Uri && evidence.Resource.Revision == file.Reference.Revision &&
                 evidence.Payload?.Sha256 == file.Payload.Sha256))) return false;
             // Model projection uses the exact request authority. Final assessment
@@ -320,6 +433,18 @@ namespace RNAssistant.Runtime
         [JsonProperty("minimumCompleteFileReads")] public int MinimumCompleteFileReads { get; set; }
         [JsonProperty("remainingCompleteFileReads")] public int RemainingCompleteFileReads { get; set; }
         [JsonProperty("expectedFilesWithoutCurrentRead")] public IReadOnlyList<string> ExpectedFilesWithoutCurrentRead { get; set; }
+    }
+
+    internal enum WorkspacePageState { Pending, Observed, Historical, Missed }
+
+    internal sealed class WorkspacePageCheck
+    {
+        [JsonProperty("entryPath")] public string EntryPath { get; set; }
+        [JsonIgnore] public WorkspacePageState State { get; set; }
+        [JsonProperty("state")] public string StateName => State.ToString().ToLowerInvariant();
+        [JsonProperty("result", NullValueHandling = NullValueHandling.Ignore)] public string Result { get; set; }
+        [JsonProperty("evidence", NullValueHandling = NullValueHandling.Ignore)] public string Evidence { get; set; }
+        [JsonIgnore] public string ObservationId { get; set; }
     }
 
     internal sealed class WorkspaceWebAcceptance

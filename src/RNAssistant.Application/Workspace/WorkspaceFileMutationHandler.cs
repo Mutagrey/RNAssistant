@@ -73,10 +73,13 @@ namespace RNAssistant.Runtime
         private readonly PlanResourceToolHandler _plan;
         private readonly Func<ToolExecutionContext, ResourceMutationOrigin> _mutationOrigin;
 
+        private readonly Func<ToolExecutionContext, bool, CancellationToken, string> _checkBeforeEdit;
+
         internal WorkspaceFileMutationHandler(WorkspaceFileService files, WorkspaceDescriptor workspace,
             string operation, ResourceSearchObservation search, IToolHandler office = null,
             IReadOnlyDictionary<string, ResourceEvidence> delivered = null, PlanResourceToolHandler plan = null,
-            Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin = null)
+            Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin = null,
+            Func<ToolExecutionContext, bool, CancellationToken, string> checkBeforeEdit = null)
         {
             _files = files;
             _workspace = workspace;
@@ -86,6 +89,7 @@ namespace RNAssistant.Runtime
             _delivered = delivered ?? throw new ArgumentNullException(nameof(delivered));
             _plan = plan;
             _mutationOrigin = mutationOrigin;
+            _checkBeforeEdit = checkBeforeEdit;
         }
 
         internal static bool IsOffice(string target) => target.Contains(": ");
@@ -130,6 +134,9 @@ namespace RNAssistant.Runtime
                 var searchPin = requested.HasValue ? _search.Require(path, Value(context, "query"),
                     Mode(context), Flag(context, "matchCase"), requested.Value,
                     context.Execution.RunId + ":" + context.Execution.StepId) : null;
+                var blocked = _checkBeforeEdit?.Invoke(context.Execution, false, token);
+                if (blocked != null) return Task.FromResult(new ToolPreparationResult(ToolResult.Error(blocked),
+                    recovery: new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan)));
                 var prepared = new PreparedFileState { Version = 2, ToolId = _operation, Path = path,
                     ArgumentsHash = TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson) };
                 WorkspaceFileSnapshot current = null;
@@ -211,6 +218,9 @@ namespace RNAssistant.Runtime
             {
                 token.ThrowIfCancellationRequested();
                 var path = Value(context, "target");
+                var blocked = _checkBeforeEdit?.Invoke(context.Execution, true, token);
+                if (blocked != null) return Task.FromResult(new ToolHandlerResult(ToolResult.Error(blocked), ToolEffectEvidence.None,
+                    recovery: new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan)));
                 var state = ReadPreparation(context.PreparedStateJson, path, _operation, context.Execution.Call.ArgumentsJson);
                 if (state == null)
                     throw new WorkspaceFileException("preparation_invalid", "Resource preparation is missing or incompatible.");

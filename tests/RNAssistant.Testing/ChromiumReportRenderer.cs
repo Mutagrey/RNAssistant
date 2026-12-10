@@ -84,6 +84,7 @@ namespace RNAssistant.Harness
             internal Page(BrowserPageStateDto state, BrowserContentSession content)
             {
                 Content = content;
+                state.Target.ContentRevision = content.Target.ContentRevision;
                 Handle = new BrowserPageHandle(state.OwnerScope.ChatId, state.SessionId, state.DocumentGeneration,
                     state.Title, false, state.BrowserTabId, state.OwnerScope, state.Target.ContentRevision, state.Target.SavedVersionId);
             }
@@ -224,6 +225,7 @@ namespace RNAssistant.Harness
                             page.Height = height;
                         }
                     }
+                    state.Target.ContentRevision = page.Handle.ContentRevision;
                     state.ManualControl = page.Manual;
                     command.NativeAttachmentVisible = page.Visible;
                     state.Status = BrowserPageStatus.Ready;

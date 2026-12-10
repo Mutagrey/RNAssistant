@@ -23,6 +23,15 @@ namespace RNAssistant.Core.ModelProtocol
         public string Decision { get; private set; }
         public ConversationOutcome? Outcome { get; private set; }
         public string OutcomeName { get { return Outcome.HasValue ? ConversationFinishContract.Name(Outcome.Value) : null; } }
+        internal static bool IsPagePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path.Length > 512 || path.Contains("\\") ||
+                !(path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))) return false;
+            try { Storage.WorkspaceFileService.ValidateWritePath(path); return true; }
+            catch (Exception error) when (error is Storage.WorkspaceFileException || error is ArgumentException) { return false; }
+        }
+
+        public string BeforeChange { get; private set; }
         public ChangedFileCheck AfterChange { get; private set; }
         public bool Final { get { return Action == FinishAction; } }
         public IReadOnlyList<ConversationToolCall> ToolCalls { get { return Array.AsReadOnly(_calls.Select(CloneCall).ToArray()); } }
@@ -31,7 +40,7 @@ namespace RNAssistant.Core.ModelProtocol
         internal ConversationResponse(string action, string reason, string message,
             IEnumerable<ConversationToolCall> calls = null, string decision = null,
             IEnumerable<ConversationResultClaim> results = null, ConversationOutcome? outcome = null,
-            ChangedFileCheck afterChange = ChangedFileCheck.None)
+            ChangedFileCheck afterChange = ChangedFileCheck.None, string beforeChange = null)
         {
             var snapshot = (calls ?? new ConversationToolCall[0]).ToArray();
             if (!IsValidAction(action, snapshot.Length)) throw new ArgumentException("Action and tool calls disagree.", nameof(action));
@@ -48,6 +57,9 @@ namespace RNAssistant.Core.ModelProtocol
             ConversationFinishContract.Validate(action, message, outcome, claims);
             if (afterChange != ChangedFileCheck.None && (action != ExecuteAction || !Enum.IsDefined(typeof(ChangedFileCheck), afterChange)))
                 throw new ArgumentException("A file check requires an execute decision.", nameof(afterChange));
+            if (beforeChange != null && (action != ExecuteAction || !IsPagePath(beforeChange)))
+                throw new ArgumentException("A pre-edit browser check requires an execute decision and a relative HTML path.", nameof(beforeChange));
+            BeforeChange = beforeChange;
             AfterChange = afterChange;
             Action = action;
             Reason = reason;
@@ -86,6 +98,7 @@ namespace RNAssistant.Core.ModelProtocol
                     ["assessment"] = claim.AssessmentName
                 }));
             }
+            if (BeforeChange != null) root["before_change"] = BeforeChange;
             if (AfterChange != ChangedFileCheck.None) root["after_change"] = AfterChange == ChangedFileCheck.Read ? "read" : "read_then_verify";
             if (Message != null) root["message"] = Message;
             return root.ToString(Formatting.None);

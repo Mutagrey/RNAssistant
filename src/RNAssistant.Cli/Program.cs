@@ -726,6 +726,8 @@ namespace RNAssistant.Cli
                     missingFiles = checkedAcceptance.MissingFiles,
                     minReads = checkedAcceptance.MinimumVerifiedReads,
                     minWrites = checkedAcceptance.MinimumVerifiedWrites,
+                    beforeChange = checkedAcceptance.BeforeChange?.Select(page => page.EntryPath).ToArray(),
+                    beforeChangeIssue = checkedAcceptance.BeforeChangeIssue,
                     afterChange = checkedAcceptance.AfterChange.ToString(),
                     pendingChangedFileReads = checkedAcceptance.PendingChangedFileReads,
                     needsOrderedWebVerification = checkedAcceptance.NeedsOrderedWebVerification,

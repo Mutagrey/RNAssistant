@@ -19,9 +19,9 @@ namespace RNAssistant.Core.ModelProtocol
                 return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidContext, "v8 parsing requires explicit callable/catalog and sequential-batch context.");
             var parsed = ConversationResponseJson.Read(content, schemaTransport, context.ReflectionEnabled);
             if (!parsed.Success) return parsed;
-            if (parsed.Response.AfterChange != Models.ChangedFileCheck.None && !context.WorkspaceFileChecks)
+            if ((parsed.Response.AfterChange != Models.ChangedFileCheck.None || parsed.Response.BeforeChange != null) && !context.WorkspaceFileChecks)
                 return ConversationResponseParseResult.Fail(ConversationResponseError.WrongActionFields,
-                    "after_change is available only for Workspace files.");
+                    "before_change and after_change are available only for Workspace files.");
 
             var knownTools = callableTools.Where(tool => tool != null && !string.IsNullOrWhiteSpace(tool.Id))
                 .GroupBy(tool => tool.Id, StringComparer.Ordinal)
@@ -52,6 +52,8 @@ namespace RNAssistant.Core.ModelProtocol
                     return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidBatch,
                         ModelProtocolWire.BatchGuidance + "Independent agent messages cannot be mixed with other tools in one batch.");
             }
+            var beforeChange = parsed.Response.BeforeChange;
+            var afterChange = parsed.Response.AfterChange;
             var validatedCalls = new List<ConversationToolCall>();
             foreach (var call in calls)
             {
@@ -84,6 +86,21 @@ namespace RNAssistant.Core.ModelProtocol
                     return ConversationResponseParseResult.Fail(ConversationResponseError.InvalidToolSchema, "Invalid callable tool schema for " + tool.Id + ": " + error);
                 if (!schemaTransport) call.Arguments = ToolSchemaSupport.UnwrapModelArguments(call.Arguments, schema);
                 var arguments = call.Arguments;
+                // json_object providers sometimes put decision fields inside arguments.
+                // Lift only reserved names outside the tool contract. Conflicts reject the whole decision.
+                if (!schemaTransport && context.WorkspaceFileChecks && schema["properties"] is JObject properties &&
+                    (arguments["before_change"] != null || arguments["after_change"] != null))
+                {
+                    var fields = new JObject();
+                    foreach (var name in new[] { "before_change", "after_change" })
+                    {
+                        if (properties[name] != null || arguments[name] == null) continue;
+                        fields[name] = arguments[name];
+                        arguments.Remove(name);
+                    }
+                    error = ConversationResponseJson.ReadFileChecks(fields, ref beforeChange, ref afterChange);
+                    if (error != null) return ConversationResponseParseResult.Fail(ConversationResponseError.WrongActionFields, error);
+                }
                 ToolSchemaSupport.RemoveOptionalNulls(arguments, schema);
                 ToolSchemaSupport.NormalizeSingletonArrays(arguments, schema);
                 if (!ToolSchemaSupport.ValidateArguments(arguments, schema, false, out error))
@@ -92,7 +109,7 @@ namespace RNAssistant.Core.ModelProtocol
             }
             return parsed.Response.Action == ConversationResponse.ExecuteAction
                 ? ConversationResponseParseResult.Ok(new ConversationResponse(ConversationResponse.ExecuteAction,
-                    parsed.Response.Reason, parsed.Response.Message, calls: validatedCalls, afterChange: parsed.Response.AfterChange))
+                    parsed.Response.Reason, parsed.Response.Message, calls: validatedCalls, afterChange: afterChange, beforeChange: beforeChange))
                 : parsed;
         }
     }

@@ -179,11 +179,11 @@ namespace RNAssistant.Core.ModelProtocol
         // Runtime splits a validated batch into per-call history records. Keep the
         // same v8 shape and reason without making call IDs model-owned fields.
         public static string WriteAcceptedCall(string reason, string message, ConversationToolCall call,
-            Models.ChangedFileCheck afterChange = Models.ChangedFileCheck.None)
+            Models.ChangedFileCheck afterChange = Models.ChangedFileCheck.None, string beforeChange = null)
         {
             if (call == null) throw new ArgumentNullException(nameof(call));
             return new ConversationResponse(ConversationResponse.ExecuteAction, reason,
-                message, calls: new[] { call }, afterChange: afterChange).ToJson();
+                message, calls: new[] { call }, afterChange: afterChange, beforeChange: beforeChange).ToJson();
         }
 
         // Wire history keeps the model's decision while the call moves to the

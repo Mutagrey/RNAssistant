@@ -49,8 +49,14 @@ namespace RNAssistant.Core.ModelProtocol
                 AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
                     new JObject { ["$ref"] = "#/$defs/calls" });
                 if (context.WorkspaceFileChecks)
+                {
                     AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
                         new JObject { ["$ref"] = "#/$defs/calls" }, withFileCheck: true);
+                    AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
+                        new JObject { ["$ref"] = "#/$defs/calls" }, withPageCheck: true);
+                    AddOptionalMessageBranches(branches, ConversationResponse.ExecuteAction, "tool_calls",
+                        new JObject { ["$ref"] = "#/$defs/calls" }, withFileCheck: true, withPageCheck: true);
+                }
             }
             if (context.ReflectionEnabled)
                 AddOptionalMessageBranches(branches, ConversationResponse.ReflectionAction, "decision",
@@ -131,9 +137,16 @@ namespace RNAssistant.Core.ModelProtocol
             });
         }
 
-        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema, bool withFileCheck = false)
+        private static void AddOptionalMessageBranches(JArray branches, string action, string field, JObject schema, bool withFileCheck = false, bool withPageCheck = false)
         {
             var withMessage = Branch(action, field, schema);
+            if (withPageCheck)
+            {
+                withMessage["properties"]["before_change"] = new JObject(NonblankString()) {
+                    ["description"] = "Relative HTML entry path. Declare before editing only when the user requires a browser check of the original page."
+                };
+                ((JArray)withMessage["required"]).Add("before_change");
+            }
             if (withFileCheck)
             {
                 withMessage["properties"]["after_change"] = new JObject {

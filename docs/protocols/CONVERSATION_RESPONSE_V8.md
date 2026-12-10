@@ -99,16 +99,41 @@ instructions and schemas; it does not duplicate the entire main protocol prompt.
 
 ### Ordered checks for changed Workspace files
 
-In Workspace Agent mode an `execute` decision can include the optional root
-field `after_change`. The model selects it from the user's request, alongside
-the actual calls. Both transports support the same two values.
+In Workspace Agent mode the model can declare `before_change` and
+`after_change` independently beside `tool_calls` on an ordinary `execute`.
+Both transports accept them. In `json_object`, runtime also lifts an unambiguous
+declaration misplaced directly in arguments when the callable schema has no
+such field. Conflicts reject the decision before dispatch. History uses the
+canonical root shape.
+
+`before_change` names the relative HTML entry the user wants checked before
+editing. Discover the path first if necessary. Each distinct declaration adds
+a required page. The Workspace file handler checks before preparation and
+again at execution, including confirmed writes and patch targets. The check
+covers the current task in this chat, including typed question continuations.
+
+* `web.verify` must have actually run on this entry. Its exact retained source
+  snapshot must match current file authority. A browser-reported defect counts
+  as diagnosis. Preflight errors and unavailable browsers leave the check pending.
+* `browser.open` must inspect a newly loaded working project in the same
+  workspace. Its entry and native project content fingerprint must still match.
+  Saved versions and source-only attachments give no such proof.
+* Runtime binds the observation to the first effective edit in journal order.
+  A refused or unchanged attempt leaves the next edit subject to revalidation.
+  A possible effect also closes the original observation window.
+  `RUNTIME_CONTEXT.beforeChange` shows pending, observed, historical or missed,
+  with the original result and evidence alias when available. Historical proof
+  has no write authority. A missed check blocks completed, including a late
+  declaration without a binding. Page inspection alone proves no click or repair.
+
+`after_change` describes the required checks on saved files.
 
 A request to verify the result or test a page allows the model to choose its
 checks. It declares a separate read only when the user requires that step.
 A voluntary read creates no obligation to repeat it after another edit.
 
-Workspace shows the three decision shapes together at intake and when new
-instructions arrive. After an accepted call it reports the declaration state.
+Workspace shows decision examples at intake and when new instructions arrive.
+After an accepted call it reports the declaration state.
 A peer report does not restart the choice. If a separate read is already
 required, new instructions can add the ordered browser check.
 

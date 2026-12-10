@@ -45,6 +45,7 @@ dotnet "$harness" --excel-report-workflow-scripted "$run_dir/excel"
 dotnet "$harness" --vba-workflow-scripted "$run_dir/vba"
 dotnet "$harness" --resource-workflow-scripted "$run_dir/mixed"
 python3 tests/cli/team_workflow_smoke.py "$run_dir/teams"
+python3 tests/cli/before_change_smoke.py
 python3 tests/cli/web_checks_runtime_smoke.py
 node tests/web/plugins.test.js
 node tests/web/plugin-browser.test.js
@@ -132,7 +133,11 @@ Harness также сверяет чтение CSV, порядок ответо�
 и исходные байты. См. `delivery.json`, `sessions.json` и `checks-result.json`. Отдельный
 клик проверяет отчёт, скопированный без CSV. Для оценки смысла ответов
 сверяйте также их текст. Параллельные поручения воспроизводите через
-`team_workflow_smoke.py`. Сценарии `excel`, `vba` и `mixed` пока проверяют
+`team_workflow_smoke.py`. Для проверки порядка `before_change_smoke.py`
+запускает чат MockDemo со сценарной моделью и Chromium. Он проверяет отказ
+для другой страницы, диагностику ошибки, повтор записи, интерактивный Browser
+и позднее объявление. Отдельные процессы CLI воспроизводят смену зависимости
+во время подтверждения и восстановление по журналу. Сценарии `excel`, `vba` и `mixed` пока проверяют
 runtime на Fake Office через Harness.
 
 Переменной `recorded_run` задайте имя из `--report`. Отчёт и воспроизведение
