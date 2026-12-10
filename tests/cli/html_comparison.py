@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from conversation_v8_model_compare import model_digest
-from pilot_relay import MODEL, relay, save
+from pilot_relay import MODEL, TASK_REQUESTS, TASK_SECONDS, model_limits, relay, save
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "tests/web/html-comparison.js"
@@ -54,6 +54,7 @@ class Admission:
     def __init__(self, run, mode, limit, tasks):
         self.run, self.mode, self.limit = run, mode, limit
         self.tasks = tasks
+        self.output = model_limits()[1]
         self.turn = 0
         self.count = 0
         self.deadline = 0
@@ -73,11 +74,11 @@ class Admission:
             self.reject("No active comparison turn")
         if turn != self.turn:
             self.turn, self.count = turn, 0
-            self.deadline = time.monotonic() + 1200
+            self.deadline = time.monotonic() + TASK_SECONDS
         if time.monotonic() >= self.deadline or self.count >= self.limit:
             self.reject("Comparison turn budget exhausted")
         profile = {key: value for key, value in request.items() if key not in ("messages", "response_format")}
-        expected = dict(model=MODEL, max_tokens=12288, temperature=0, top_p=1, reasoning_effort="none",
+        expected = dict(model=MODEL, max_tokens=self.output, temperature=0, top_p=1, reasoning_effort="none",
                         stream=True, stream_options={"include_usage": True})
         if profile != expected:
             self.reject("Unexpected model settings")
@@ -112,8 +113,10 @@ def run_mode(root, mode, limit, total, manual=False, port=11434, series=None, di
     save(run / "prompts.json", tasks)
     cap = 1 if mode == "plain" else limit
     guard = Admission(run, mode, cap, tasks)
+    context, output = model_limits()
     with relay(root, run, cap * 2, port, total=total, admit=guard) as server:
         env = dict(os.environ, RNA_MODEL=MODEL, RNA_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                   RNA_CONTEXT_TOKENS=str(context), RNA_MAX_OUTPUT_TOKENS=str(output), RNA_TURN_SECONDS=str(TASK_SECONDS),
                    RNA_COMPARISON_LEDGER=str(root), RNA_COMPARISON_LIMIT=str(total))
         for key in ("RNA_API_KEY", "RNA_HISTORY_SECRET"):
             env.pop(key, None)
@@ -135,7 +138,7 @@ def main():
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--directed", action="store_true", help="Separate technical run requiring two helpers in turn two")
     parser.add_argument("--series", help="Fresh named series sharing the directory's request budget")
-    parser.add_argument("--per-turn", type=int, default=9)
+    parser.add_argument("--per-turn", type=int, default=TASK_REQUESTS)
     parser.add_argument("--max-requests", type=int, required=True)
     args = parser.parse_args()
     if args.directed and args.modes != ["team"]:
@@ -152,14 +155,15 @@ def main():
     binary = ROOT / "demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll"
     web = [path for path in (ROOT / "web").rglob("*") if path.is_file()]
     endpoint = "http://127.0.0.1:11434"
+    context, output = model_limits()
     profile = dict(case="cluster-v1", model=MODEL, endpoint=endpoint, digest=model_digest(endpoint, MODEL),
                    binary=digest(binary), runtime=fingerprint(binary.parent.glob("*.dll")), web=fingerprint(web),
                    driver=fingerprint([DRIVER, DRIVER.with_name("mock-live-chat.js"), DRIVER.with_name("mock-recording.js"),
                                        DRIVER.with_name("chromium-renderer.js"), Path(__file__).resolve(),
                                        Path(__file__).resolve().with_name("pilot_relay.py")]),
-                   extraTokenCap=None, extraCostCap=None, context=262144, maxOutputTokens=12288, temperature=0, topP=1, reasoning="none",
+                   extraTokenCap=None, extraCostCap=None, context=context, maxOutputTokens=output, temperature=0, topP=1, reasoning="none",
                    manual=args.manual, total=args.max_requests, agentPerTurn=args.per_turn, plainPerTurn=1,
-                   participants=dict(plain=1, solo=1, team=4), secondsPerTurn=1200,
+                   participants=dict(plain=1, solo=1, team=4), secondsPerTurn=TASK_SECONDS,
                    directed=args.directed,
                    prompts={mode: prompts(mode, args.directed) for mode in (["team"] if args.directed else MODES)})
     manifest = series / "manifest.json"

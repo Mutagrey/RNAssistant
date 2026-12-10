@@ -10,6 +10,7 @@ const { startRecording } = require('./mock-recording');
 const viewport = { viewport: { width: 1536, height: 864 }, deviceScaleFactor: 1.25, locale: 'ru-RU' };
 const save = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const turnTimeout = Number(process.env.RNA_TURN_SECONDS) * 1000;
 
 function documentBytes(bytes, plain) {
   const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -68,7 +69,7 @@ async function observeTeam(browser, url, page, root, folder) {
     while (!stopped) { await scan(); await delay(450); }
   })().catch(error => { failures.push(error.message); });
   return {
-    async checkpoint(turn) {
+    async checkpoint(turn, deadline) {
       await scan();
       for (const observer of observers.values()) {
         const view = await observer;
@@ -77,7 +78,7 @@ async function observeTeam(browser, url, page, root, folder) {
           const state = RNAssistantProjectChats.snapshot().state;
           return ['completed', 'failed', 'cancelled'].includes(
             String(state.runViewState?.Lifecycle || state.Status).toLowerCase());
-        }, null, { timeout: 1200000 });
+        }, null, { timeout: Math.max(1, deadline - Date.now()) });
         const state = await snapshot(view.child);
         save(path.join(view.dir, 'turn-' + turn + '.json'), state);
       }
@@ -116,7 +117,7 @@ async function compare(folder, manual) {
   const errors = [];
   const results = [];
   let blocked;
-  await withMockDemo(profile, [plain ? '--plain-chat' : '--live-workspace', '--html-comparison'], process.env, async (browser, url) => {
+  await withMockDemo(profile, [plain ? '--plain-chat' : '--live-workspace'], process.env, async (browser, url) => {
     const page = await openChat(browser, url);
     page.on('pageerror', error => errors.push(error.message));
     if (mode === 'team') await enableTeam(page, 4);
@@ -124,7 +125,8 @@ async function compare(folder, manual) {
     const model = settings.ModelCapabilities?.[settings.Model];
     const context = Math.min(settings.ContextWindowOverrideTokens, model?.MaxContextTokens || Infinity);
     const output = Math.min(settings.MaxTokens, model?.MaxOutputTokens || Infinity);
-    if (context !== 262144 || output !== 12288 || !settings.AutoConfirmToolActions)
+    if (context !== Number(process.env.RNA_CONTEXT_TOKENS) || output !== Number(process.env.RNA_MAX_OUTPUT_TOKENS) ||
+        !settings.AutoConfirmToolActions)
       throw Error('Comparison settings changed after loading the model catalog');
     save(path.join(folder, 'settings-used.json'), { context, output, autoConfirm: true });
     const { limit, concurrent } = await page.evaluate(() => ({
@@ -168,13 +170,13 @@ async function compare(folder, manual) {
           const state = chat.state, id = state.RunId || state.runViewState?.RunId;
           return id && id !== previous && ['completed', 'failed', 'cancelled'].includes(
             String(state.runViewState?.Lifecycle || state.Status).toLowerCase());
-        }, { previous, session: root.session }, { timeout: 1200000 });
+        }, { previous, session: root.session }, { timeout: turnTimeout });
         if (manual) started = await page.evaluate(() => {
           window.comparisonListener.abort();
           if (!window.comparisonSubmitTime) throw Error('Manual submission time unavailable');
           return window.comparisonSubmitTime;
         });
-        if (team) await team.checkpoint(turn);
+        if (team) await team.checkpoint(turn, started + turnTimeout);
         fs.unlinkSync(phase);
         const state = await snapshot(page);
         save(path.join(dir, 'chat.json'), state);

@@ -62,16 +62,19 @@ namespace RNAssistant.Harness
             if (Directory.Exists(evidence)) throw new InvalidOperationException("Use a new evidence directory.");
             Directory.CreateDirectory(evidence);
             var requireReportSkill = excelReport && Environment.GetEnvironmentVariable("RNA_REQUIRE_REPORT_SKILL") == "true";
+            var limits = scripted ? null : new LiveModelLimits(model);
             var settings = new AppSettings {
                 BaseUrl = endpoint, Model = model,
                 AgentResponseMode = Environment.GetEnvironmentVariable("RNA_RESPONSE_MODE") ?? AgentResponseModes.JsonSchema,
                 SystemPromptRole = Environment.GetEnvironmentVariable("RNA_INSTRUCTION_ROLE") ?? "developer",
                 ReasoningRequestMode = Environment.GetEnvironmentVariable("RNA_REASONING_MODE") ?? ReasoningRequestModes.ChatTemplateKwargs,
-                ContextWindowOverrideTokens = int.Parse(Environment.GetEnvironmentVariable("RNA_CONTEXT_TOKENS") ??
-                    (scripted && !vbaOnly && !excelReport ? "65536" : "32768")),
-                MaxTokens = 4096, Temperature = 0,
-                AutoConfirmToolActions = true, MaxAgentIterations = 24, MaxAgentToolSteps = 32,
-                MaxAgentFormatRetries = 2, RequestTimeoutSeconds = 120, StreamResponses = false,
+                ContextWindowOverrideTokens = limits?.Context ?? int.Parse(Environment.GetEnvironmentVariable("RNA_CONTEXT_TOKENS") ??
+                    (!vbaOnly && !excelReport ? "65536" : "32768")),
+                MaxTokens = limits?.Output ?? 4096, Temperature = 0,
+                AutoConfirmToolActions = true, MaxAgentIterations = scripted ? 24 : AppSettings.DefaultMaxAgentIterations,
+                MaxAgentToolSteps = scripted ? 32 : AppSettings.DefaultMaxAgentToolSteps,
+                MaxAgentFormatRetries = 2, RequestTimeoutSeconds = scripted ? 120 : AppSettings.DefaultRequestTimeoutSeconds,
+                StreamResponses = false,
                 AutoCalibrateTokenEstimate = false
             };
             File.WriteAllText(Path.Combine(evidence, "profile.json"), JsonConvert.SerializeObject(settings, Formatting.Indented));
@@ -226,7 +229,7 @@ namespace RNAssistant.Harness
                 };
                 try
                 {
-                    using (var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(8)))
+                    using (var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(scripted ? 8 : 60)))
                     {
                         // Scripted replies are domain JSON; live replies already use the negotiated wire envelope.
                         // Do not send live responses through FixtureCompletion, which wraps scripted schema replies.

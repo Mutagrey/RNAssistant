@@ -101,7 +101,7 @@ namespace RNAssistant.MockDemo
                     Model = options.LiveModel, ModelsConfigUrl = options.BaseUrl + "/config/models.json",
                     AgentResponseMode = AgentResponseModes.JsonObject, SystemPromptRole = "developer",
                     ReasoningRequestMode = ReasoningRequestModes.ReasoningEffort,
-                    ContextWindowOverrideTokens = options.LiveContextTokens, MaxTokens = options.LiveOutputTokens, Temperature = 0,
+                    ContextWindowOverrideTokens = options.Limits.Context, MaxTokens = options.Limits.Output, Temperature = 0,
                     SmartChatTitles = false, AutoConfirmToolActions = options.AutoConfirm,
                     ChatFollowUpSuggestions = !options.LiveWorkspace,
                     MaxCollaborationAgents = options.LiveWorkspace ? 0 : AppSettings.DefaultMaxCollaborationAgents

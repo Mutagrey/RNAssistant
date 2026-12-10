@@ -48,7 +48,7 @@ async function runWorkspace(page, panel, root, fixture, submit, finish) {
     const answer = chat.messages.filter(item => item.Role === 'assistant' && item.Content).at(-1);
     return { session: chat.sessionId, run: view.RunId, outcome: view.ModelOutcome, answer: answer?.Content,
       reason: view.Reason, acceptance: chat.state.acceptance };
-  }, null, { timeout: participants > 1 ? 300000 : 120000, polling: 150 });
+  }, null, { timeout: 3600000, polling: 150 });
   const result = await terminal.jsonValue();
   await finish();
   fs.writeFileSync(path.join(root, 'outcome.json'), JSON.stringify(result, null, 2));
@@ -125,10 +125,10 @@ async function run() {
       await panel.locator('[data-chat-node=chatInput]').fill('Вычисли 173 + 246. Ответь только числом.');
       await submit();
       const answer = panel.locator('[data-chat-node=messages]').getByText('419', { exact: true });
-      await answer.waitFor({ timeout: 35000 });
+      await answer.waitFor({ timeout: 3600000 });
       // Reload only after the terminal run has reached the composer and its
       // separate follow-up request has finished.
-      await panel.locator('[data-chat-node=chatFollowUpText]').waitFor({ timeout: 20000 });
+      await panel.locator('[data-chat-node=chatFollowUpText]').waitFor({ timeout: 1800000 });
       await finish();
       await page.reload();
       await answer.waitFor();

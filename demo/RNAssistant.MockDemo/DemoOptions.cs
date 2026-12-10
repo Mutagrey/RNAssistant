@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using RNAssistant.Harness;
 
 namespace RNAssistant.MockDemo
 {
@@ -13,9 +14,7 @@ namespace RNAssistant.MockDemo
         public string LiveEndpoint { get; private set; }
         public bool LiveWorkspace { get; private set; }
         public bool PlainChat { get; private set; }
-        private bool HtmlComparison { get; set; }
-        public int LiveContextTokens => HtmlComparison ? 262144 : 32768;
-        public int LiveOutputTokens => HtmlComparison ? 12288 : 4096;
+        public LiveModelLimits Limits { get; private set; }
         public bool AutoConfirm { get; private set; } = true;
         public bool SelfTest { get; set; }
         public bool UnifiedAgentTest { get; set; }
@@ -54,7 +53,6 @@ namespace RNAssistant.MockDemo
                     explicitRoot = true;
                 }
                 else if (arg == "--live") live = true;
-                else if (arg == "--html-comparison") options.HtmlComparison = true;
                 else if (arg == "--manual-confirm") options.AutoConfirm = false;
                 else if (arg == "--live-workspace" || arg == "--plain-chat")
                 {
@@ -80,13 +78,12 @@ namespace RNAssistant.MockDemo
                 }
             }
 
-            if (options.HtmlComparison && !options.LiveWorkspace)
-                throw new ArgumentException("--html-comparison requires --live-workspace or --plain-chat.");
             if (live)
             {
                 if (!explicitRoot || options.Reset || Directory.Exists(options.DataRoot))
                     throw new ArgumentException("--live requires a new --data-root directory.");
                 options.LiveModel = Environment.GetEnvironmentVariable("RNA_MODEL");
+                options.Limits = new LiveModelLimits(options.LiveModel);
                 options.LiveEndpoint = Environment.GetEnvironmentVariable("RNA_BASE_URL");
                 if (string.IsNullOrWhiteSpace(options.LiveModel) ||
                     !Uri.TryCreate(options.LiveEndpoint, UriKind.Absolute, out var endpoint) ||

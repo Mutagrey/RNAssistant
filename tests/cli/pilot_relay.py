@@ -2,6 +2,7 @@
 import contextlib
 import http.client
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -10,6 +11,14 @@ from conversation_v8_model_compare import CaptureServer
 
 MODEL = "deepseek-v4.1-flash:cloud"
 TOTAL = 100
+TASK_REQUESTS = 64
+TASK_SECONDS = 3600
+
+
+def model_limits():
+    context = int(os.environ.get("RNA_CONTEXT_TOKENS") or 262144)
+    output = int(os.environ.get("RNA_MAX_OUTPUT_TOKENS") or min(32768, context // 8))
+    return context, output
 
 
 def save(path, value):
@@ -69,7 +78,7 @@ class Relay(BaseHTTPRequestHandler):
         start = time.monotonic()
         status = None
         error = None
-        upstream = http.client.HTTPConnection("127.0.0.1", self.server.port_upstream, timeout=150)
+        upstream = http.client.HTTPConnection("127.0.0.1", self.server.port_upstream, timeout=1800)
         try:
             upstream.request("POST", self.path, body, {"Content-Type": "application/json"})
             with upstream.getresponse() as response, (slot / "response.body").open("wb") as out:

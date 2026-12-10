@@ -71,6 +71,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\RNAssistant.Testing\ChromiumReportRenderer.cs" Link="ChromiumReportRenderer.cs" />
+    <Compile Include="..\RNAssistant.Testing\LiveModelLimits.cs" Link="LiveModelLimits.cs" />
     <Compile Include="..\RNAssistant.Testing\FakeOfficeAdapter.cs" Link="FakeOfficeAdapter.cs" />
     <Compile Include="..\RNAssistant.Testing\ConversationStoreFixture.cs" Link="ConversationStoreFixture.cs" />
     <Compile Include="..\RNAssistant.Testing\LegacyStorage\*.cs" Link="Testing\LegacyStorage\%(Filename)%(Extension)" />

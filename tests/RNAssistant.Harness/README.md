@@ -58,8 +58,10 @@ node tests/web/plugin-browser.test.js
 3. **P2. Сравнение с моделью.** `system_pilot_smoke.py` проверяет лимит локально.
    Внешний прогон запускается явно через локальный Ollama на порту 11434.
    Профиль `deepseek-v4.1-flash:cloud` отправляет синтетические задачи в облако.
-   Прокси резервирует до 100 запросов суммарно на каталог, включая служебные,
-   ошибки и повторы. `--limit` ограничивает каждый выбранный сценарий.
+   Прокси резервирует до 100 запросов суммарно на каталог по умолчанию,
+   включая служебные, ошибки и повторы. `--max-requests` задаёт общий потолок
+   с учётом предыдущих запусков. Передайте тот же потолок при `--report`.
+   `--limit` ограничивает каждый выбранный сценарий, по умолчанию 64.
    Для продолжения используйте тот же каталог. В нём сохраняются полные запросы,
    ответы, хеши сборок, длительность и результаты. Имена сценариев даёт `--help`.
    Для UI нужен доступный из `tests/web` модуль Playwright
@@ -108,6 +110,14 @@ CLI-прогонах задавайте `--auto-confirm on`. Для `compaction_
 Для [записи окна](../../docs/testing/VIDEO_CAPTURE.md) в `system_pilot.py`
 задайте `RNA_RECORD_VIDEO=1`. Файл появится в `demo/run.mp4` у сценариев UI.
 
+Живой MockDemo и сценарии workflow с тестовым документом для
+`deepseek-v4.1-flash:cloud` используют окно 262 144 и ответ до 32 768 токенов.
+`RNA_CONTEXT_TOKENS` и `RNA_MAX_OUTPUT_TOKENS` позволяют выбрать другой профиль
+до запуска. Например, для прежних записей P2 задайте 262144 и 12288.
+Каталог MockDemo использует те же значения при сохранении настроек команды.
+Для неизвестных моделей начальные значения 32 768 и 4 096. У отдельных проб
+`protocol` и исторического CLI-сценария `html` собственные размеры ответа.
+
 <a id="html-comparison"></a>
 
 #### Сравнение HTML в MockDemo
@@ -137,8 +147,8 @@ python3 -B tests/cli/html_comparison.py "$run_dir/live" team --live --directed -
 
 `--plain-chat` в MockDemo подключает внешний текстовый клиент к панели
 Workspace. Он передаёт только переписку, одну генерацию на подачу.
-Агентские режимы используют обычный runtime. `--html-comparison` задаёт
-профиль 262 144 / 12 288 для всех трёх. Драйвер включает запись и проверяет
+Агентские режимы используют обычный runtime. На одну подачу отводится час
+и до 64 запросов на всех агентов по умолчанию. Драйвер включает запись и проверяет
 автоподтверждение. `--manual` открывает видимый браузер для отправки двух
 подготовленных реплик оператором. `--directed` отдельно запрашивает двух
 помощников во второй подаче. При ошибке изучите `budget.json`, `turn-*/result.json`
@@ -2776,9 +2786,9 @@ approval/restart. Neither qualifies Office/COM or rendered WebView2 behavior.
 
 For a minimal VBA case, use `--vba-workflow-scripted` first, then
 `--vba-workflow-live`, each with a new evidence directory and the same environment.
-Both use 4096 output tokens and a bound fake document. The scripted variant makes
-no provider calls and must finish load → read → patch → done without compaction;
-the live variant uses the actual endpoint. Acceptance requires completion, exact
+Both use a bound fake document. The scripted variant uses 4096 output tokens and
+must finish load → read → patch → done without compaction. The live variant uses
+the endpoint and the live model limits above. Acceptance requires completion, exact
 final source, one selected VBA skill and one document write. The fixture also saves
 context estimates, budget components and exact live HTTP request bodies. It does
 not execute VBA. The general `--resource-workflow-live` case remains separate.

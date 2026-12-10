@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler
 
-from pilot_relay import MODEL, TOTAL, relay, save
+from pilot_relay import MODEL, TASK_REQUESTS, TASK_SECONDS, TOTAL, model_limits, relay, save
 from conversation_v8_model_compare import (
     CaptureServer, TASKS, model_digest, response_envelope, sha256,
 )
@@ -23,9 +23,8 @@ CLI = ROOT / "src/RNAssistant.Cli/bin/Debug/net8.0/RNAssistant.Cli.dll"
 HARNESS = HERE.parent / "RNAssistant.Harness/bin/Debug/net8.0/RNAssistant.Harness.dll"
 DEMO = ROOT / "demo/RNAssistant.MockDemo/bin/Debug/net8.0/RNAssistant.MockDemo.dll"
 ORIGIN = "http://127.0.0.1:11434"
-LIMITS = {"protocol": 6, "copy": 5, "extract": 5, "excel": 18, "vba": 12, "html": 14,
-          "counter": 16, "browser": 30, "edit": 16, "verify": 16, "ordered": 16, "agents": 20}
-EXTRA = ("mixed", "solo", "team4", "patch", "reread", "demo")
+CASES = ("protocol", "copy", "extract", "excel", "vba", "html", "counter", "browser", "edit", "verify",
+         "ordered", "agents", "mixed", "solo", "team4", "patch", "reread", "demo")
 FILE_TASKS = ("copy", "extract", "patch", "reread")
 TEAM_SIZES = {"solo": 1, "agents": 2, "team4": 4}
 COUNTER_UI = ("counter", "browser", "edit", "verify", "ordered")
@@ -59,7 +58,7 @@ def measure(slot):
                 signatures=[sha256(json.dumps(call, sort_keys=True).encode()) for call in calls])
 
 
-def report(root):
+def report(root, total=TOTAL):
     """Read local captures only. A reserved slot counts even if its process crashed."""
     slots = sorted(root.glob("request-*"))
     rows = []
@@ -75,7 +74,7 @@ def report(root):
                          proposed_tools=sum(len(step["tools"]) for step in steps),
                          repeated_proposals=result["repeated_calls"], prompt_tokens=result["prompt_tokens"],
                          completion_tokens=result["completion_tokens"], seconds=result["seconds"]))
-    print(json.dumps(dict(reserved=len(slots), remaining=max(0, TOTAL - len(slots)),
+    print(json.dumps(dict(reserved=len(slots), remaining=max(0, total - len(slots)),
                           unreported=len(slots) - sum(row["requests"] for row in rows), runs=rows), indent=2))
 
 
@@ -129,12 +128,13 @@ def replay(root, name):
     if not re.fullmatch(r"[a-z]+-[0-9]+", name):
         raise ValueError("Use a recorded run name from --report")
     original = json.loads((root / name / "result.json").read_text())
+    profile = json.loads((root / name / "profile.json").read_text())
     case = original["case"]
     if case in ("agents", "team4") or case not in ("excel", "vba", "mixed", "html", "demo", *WORKSPACE_UI):
         raise ValueError("Playback requires a serial application scenario")
     recorded = []
     for step in original["steps"]:
-        if not re.fullmatch(r"request-[0-9]{3}", step["slot"]) or step["status"] != 200 or step["error"]:
+        if not re.fullmatch(r"request-[0-9]{3,}", step["slot"]) or step["status"] != 200 or step["error"]:
             raise ValueError("Playback needs complete HTTP responses")
         slot = root / step["slot"]
         if json.loads((slot / "owner.json").read_text())["run"] != name:
@@ -149,7 +149,8 @@ def replay(root, name):
         server.lock, server.diverged = threading.Lock(), False
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            passed = execute(case, run, "http://127.0.0.1:%d" % server.server_port, slots=server.slots)
+            passed = execute(case, run, "http://127.0.0.1:%d" % server.server_port, slots=server.slots,
+                             limits=(profile["context"], profile.get("maxOutputTokens", 4096)))
         finally:
             server.shutdown()
     complete = not server.diverged and len(server.slots) == len(recorded)
@@ -160,7 +161,7 @@ def replay(root, name):
     return 0 if result["accepted"] else 1
 
 
-def invoke(command, run, env, name="output", timeout=420):
+def invoke(command, run, env, name="output", timeout=TASK_SECONDS + 120):
     with (run / (name + ".log")).open("w") as out:
         result = subprocess.run(["dotnet", *command], cwd=ROOT, env=env, stdout=out,
                                 stderr=subprocess.STDOUT, timeout=timeout)
@@ -279,7 +280,7 @@ def workspace_chat(run, env, task, files, participants=1, expected_outcome="comp
     demo = run / "demo"
     with (run / "output.log").open("w") as out:
         result = subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", demo, run],
-                                cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=420)
+                                cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=TASK_SECONDS + 120)
     if not (demo / "outcome.json").exists():
         raise RuntimeError("Workspace did not return an outcome. See output.log")
     return result.returncode == 0
@@ -336,9 +337,11 @@ def file_task(case, run, env, slots):
     return all(checks.values())
 
 
-def execute(case, run, url, model=MODEL, slots=()):
+def execute(case, run, url, model=MODEL, slots=(), limits=None):
+    context, output = limits or model_limits()
     env = dict(os.environ, RNA_STATE_ROOT=str(run / "state"), RNA_BASE_URL=url + "/v1",
-               RNA_MODEL=model, RNA_RESPONSE_MODE="json_object", RNA_CONTEXT_TOKENS="32768",
+               RNA_MODEL=model, RNA_RESPONSE_MODE="json_object", RNA_CONTEXT_TOKENS=str(context),
+               RNA_MAX_OUTPUT_TOKENS=str(output),
                RNA_INSTRUCTION_ROLE="developer", RNA_REASONING_MODE="reasoning_effort")
     for key in ("RNA_API_KEY", "RNA_HISTORY_SECRET", "RNA_REQUIRE_REPORT_SKILL", "RNA_REQUIRE_TASK_LIST"):
         env.pop(key, None)
@@ -348,7 +351,7 @@ def execute(case, run, url, model=MODEL, slots=()):
     if case == "demo":
         with (run / "output.log").open("w") as out:
             return subprocess.run(["node", HERE.parent / "web/mock-live-chat.js", run / "demo"],
-                                  cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=100).returncode == 0
+                                  cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=TASK_SECONDS + 120).returncode == 0
     if case in FILE_TASKS:
         return file_task(case, run, env, slots)
     if case in ("excel", "vba", "mixed"):
@@ -384,8 +387,8 @@ def execute(case, run, url, model=MODEL, slots=()):
         return all(results.values())
     profile = ["--base-url", url + "/v1", "--model", model, "--response-mode", "json_object",
                "--instruction-role", "developer", "--tool-result-role", "user", "--thinking", "off",
-               "--reasoning-mode", "reasoning_effort", "--context-tokens", "32768",
-               "--auto-confirm", "on", "--max-iterations", "16", "--jsonl"]
+               "--reasoning-mode", "reasoning_effort", "--context-tokens", str(context),
+               "--auto-confirm", "on", "--max-iterations", "256", "--jsonl"]
     workspace = run / "workspace"
     original = HERE / "fixtures/counter-repair"
     shutil.copytree(original, workspace)
@@ -446,21 +449,24 @@ def execute(case, run, url, model=MODEL, slots=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(tuple(LIMITS) + EXTRA))
+    parser.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
     offline = parser.add_mutually_exclusive_group()
     offline.add_argument("--report", action="store_true", help="Summarize retained runs offline")
     offline.add_argument("--replay", metavar="RUN", help="Replay captured serial decisions locally on fresh fixtures")
-    parser.add_argument("--limit", type=int, choices=range(1, TOTAL + 1), metavar="1..100")
+    parser.add_argument("--limit", type=int, default=TASK_REQUESTS, help="Maximum requests per case")
+    parser.add_argument("--max-requests", type=int, default=TOTAL, help="Total including previous requests in this directory")
     args = parser.parse_args()
+    if min(args.limit, args.max_requests) < 1:
+        parser.error("Positive request limits required")
     root = args.root.resolve()
     if args.report or args.replay:
         if args.cases or not root.is_dir():
             parser.error("Offline modes take an existing pilot root and no new cases")
         if args.replay:
             return replay(root, args.replay)
-        report(root)
+        report(root, args.max_requests)
         return 0
-    if not args.cases or any(case not in LIMITS and case not in EXTRA for case in args.cases):
+    if not args.cases or any(case not in CASES for case in args.cases):
         parser.error("Select one or more cases from --help")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     digest = model_digest(ORIGIN, MODEL)
@@ -473,12 +479,18 @@ def main():
         raise ValueError("Pilot model digest changed")
     success = True
     for case in args.cases:
-        if len(list(root.glob("request-*"))) >= TOTAL:
+        if len(list(root.glob("request-*"))) >= args.max_requests:
             print("SKIPPED", case, "pilot budget exhausted", flush=True)
             return 1
         run = root / (case + "-" + str(time.time_ns()))
         run.mkdir()
-        limit = args.limit or LIMITS.get(case, 20)
+        limit = args.limit
+        context, output = model_limits()
+        if case == "html":
+            output = 4096  # The historical CLI fixture uses its fixed response size.
+        elif case == "protocol":
+            context = 8192
+            output = 512  # The diagnostics command issues short protocol probes.
         binaries = [CLI, HARNESS]
         if case == "demo" or case in WORKSPACE_UI:
             binaries = [DEMO, HERE.parent / "web/mock-live-chat.js"]
@@ -486,7 +498,8 @@ def main():
                 binaries.extend([CLI, HARNESS])
             elif case in COUNTER_UI:
                 binaries.append(CLI)
-        metadata = dict(profile, case=case, limit=limit, response_mode="json_object", context=32768,
+        metadata = dict(profile, case=case, limit=limit, total=args.max_requests, response_mode="json_object",
+                        context=context, maxOutputTokens=output,
                         surface="workspace_ui" if case in WORKSPACE_UI else "office_ui" if case == "demo" else "harness_or_cli",
                         revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                         binaries={p.name: sha256(p.read_bytes()) for p in binaries})
@@ -494,9 +507,10 @@ def main():
         started = time.monotonic()
         print("START", case, run, flush=True)
         error = None
-        with relay(root, run, limit) as server:
+        with relay(root, run, limit, total=args.max_requests) as server:
             try:
-                passed = execute(case, run, "http://127.0.0.1:%d" % server.server_port, slots=server.slots)
+                passed = execute(case, run, "http://127.0.0.1:%d" % server.server_port, slots=server.slots,
+                                 limits=(context, output))
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 error, passed = str(exc), False
         steps = [measure(slot) for slot in server.slots]

@@ -155,8 +155,8 @@ namespace RNAssistant.MockDemo
                     var model = _options.LiveModel;
                     var catalog = model == null ? ScriptedDemoLlm.CatalogJson() : JsonConvert.SerializeObject(new {
                         default_model = model, models = new[] { new {
-                            value = model, title = model, max_context_tokens = _options.LiveContextTokens,
-                            max_tokens = _options.LiveOutputTokens, temperature = 0
+                            value = model, title = model, max_context_tokens = _options.Limits.Context,
+                            max_tokens = _options.Limits.Output, temperature = 0
                         } }
                     });
                     WriteText(context, 200, catalog, "application/json");
