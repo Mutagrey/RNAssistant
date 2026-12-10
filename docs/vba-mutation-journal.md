@@ -52,8 +52,9 @@ Transfer reserves a bounded chunk; the complete local snapshot remains in CAS. A
 corrupt or mismatched source never enables editing. The UI verifies the exact raw
 byte SHA-256 and complete decoded extent; CRLF, Unicode and final line terminators
 are preserved. Raw payload SHA-256 is not the normalized VBA write guard. Saving
-still uses the existing mutation owner and checks that guard before dispatch;
-an old editor snapshot cannot overwrite changed live code.
+requires the module to exist and match that guard before dispatch. A changed or
+deleted module returns `stale_vba_module`. Only an explicit editor create request
+can create a missing module.
 
 Selection/project/chat change, bridge loss and page close cancel reads; late metadata
 and completed/failed reads release the owner-scoped lease. At most two captures may

@@ -120,16 +120,15 @@ namespace RNAssistant.Office
 
         public Task<ToolRunResult> SaveVbaModuleAsync(VbaModulePayload request, CancellationToken token)
         {
-            return WriteVbaModuleAsync(request, "updateOnly", null, request?.ExpectedCodeSha256, token);
+            return WriteVbaModuleAsync(request, token);
         }
 
         public Task<ToolRunResult> CreateVbaModuleAsync(VbaCreateModulePayload request, CancellationToken token)
         {
-            return WriteVbaModuleAsync(request, "createOnly", request?.ComponentType, null, token);
+            return WriteVbaModuleAsync(request, token);
         }
 
-        private async Task<ToolRunResult> WriteVbaModuleAsync(VbaEditorWriteRequest request, string mode,
-            string componentType, string expectedCodeSha256, CancellationToken token)
+        private async Task<ToolRunResult> WriteVbaModuleAsync(VbaEditorWriteRequest request, CancellationToken token)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.ChatId))
                 throw new InvalidOperationException("RESOURCE_ACCESS_DENIED: an explicit chat is required.");
@@ -143,13 +142,8 @@ namespace RNAssistant.Office
                     var tools = _toolCatalog.GetVisibleTools().Where(s => s.Enabled).ToList();
                     var result = await Task.Run(() =>
                     {
-                        var code = new VbaEditorResourceService(_toolExecutor.ResourceGateway, _resourceData)
-                            .ReadUploadedSource(session, request, token);
-                        var command = new ToolInvocation { ToolId = RNAssistant.Core.Tools.ResourceMutationToolCatalog.Write,
-                            ExpectedContentSha256 = expectedCodeSha256, ExpectedTargetAbsent = mode == "createOnly" };
-                        command.Arguments["target"] = "VBA module: " + request.ModuleName;
-                        command.Arguments["content"] = code;
-                        if (componentType != null) command.Arguments["resourceType"] = componentType;
+                        var command = new VbaEditorResourceService(_toolExecutor.ResourceGateway, _resourceData)
+                            .ConsumeWrite(session, request, token);
                         return _toolExecutor.ExecuteManual(command, tools, settings, false, true, session, token);
                     }, token).ConfigureAwait(false);
                     _toolCatalog.InvalidateDocumentVbaTools();

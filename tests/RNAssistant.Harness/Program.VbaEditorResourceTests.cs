@@ -60,18 +60,26 @@ namespace RNAssistant.Harness
                     }
                     AssertEqual(reads, adapter.CountVbaCalls(FakeVbaOperation.ReadModule), "UI download never recaptures Office");
                     data.Close(session.Id, VbaEditorResourceService.Owner, original.Data.LeaseId);
-                    var command = Command("vba.module.write", "moduleName", "Module1", "code", "Sub Edited()\nEnd Sub", "mode", "updateOnly");
+                    var command = Command("core.write", "target", "VBA module: Module1", "content", "Sub Edited()\nEnd Sub");
                     command.ExpectedContentSha256 = original.CodeSha256;
                     var tools = OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList();
                     var rejected = executor.ExecuteManual(command, tools, new AppSettings(), false, true, session);
-                    AssertTrue(!rejected.Success, "old editor source cannot overwrite a changed module");
+                    AssertEqual("stale_vba_module", rejected.ErrorCode, "old editor source cannot overwrite a changed module");
                     AssertEqual(changed, adapter.VbaModuleCode, "stale editor save preserves live user changes");
                     command.ExpectedContentSha256 = fresh.CodeSha256;
                     AssertTrue(executor.ExecuteManual(command, tools, new AppSettings(), false, true, session).Success,
                         "the same existing write path accepts the fresh exact source guard");
+                    AssertContains(adapter.VbaModuleCode, "Sub Edited()", "fresh save reaches live code");
+                    var edited = editor.Open(session, "Module1", CancellationToken.None);
+                    data.Close(session.Id, VbaEditorResourceService.Owner, edited.Data.LeaseId);
+                    adapter.DeleteModule(new RNAssistant.Office.Domains.Vba.VbaDeleteModuleRequest { ModuleName = "Module1" });
+                    command.ExpectedContentSha256 = edited.CodeSha256;
+                    var missing = executor.ExecuteManual(command, tools, new AppSettings(), false, true, session);
+                    AssertEqual("stale_vba_module", missing.ErrorCode, "saving a deleted module must not recreate it");
+                    AssertEqual(0, adapter.CountVbaCalls(FakeVbaOperation.CreateModule), "deleted target never reaches create");
                     File.WriteAllText(executor.Payloads.PathFor(original.Data.Payload.Sha256), "corrupt");
                     reads = adapter.CountVbaCalls(FakeVbaOperation.ReadModule);
-                    AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() =>
+                    AssertEqual("RESOURCE_SNAPSHOT_INTEGRITY", RuntimeThrows<ResourceRequestException>(() =>
                         executor.ResourceGateway.Read(session, new ResourceReadRequest { Reference = original.Resource,
                             Representation = ResourceRepresentations.Source, MaxChars = 128 })).ErrorCode, "corrupt old snapshot has no live fallback");
                     AssertEqual(reads, adapter.CountVbaCalls(FakeVbaOperation.ReadModule), "corruption never rebinds to current VBA");

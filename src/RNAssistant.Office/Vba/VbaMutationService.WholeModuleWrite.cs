@@ -45,6 +45,12 @@ namespace RNAssistant.Office.Vba
             {
                 return WholeModuleWriteGuardFailure(ReadFailure(read));
             }
+            if (!string.IsNullOrWhiteSpace(correlation.ExpectedContentSha256))
+            {
+                correlation.ObserveExternalDrift?.Invoke(requestedName);
+                return WholeModuleWriteGuardFailure(StaleSnapshot(
+                    requestedName, true, correlation.ExpectedContentSha256, false, null, "write"));
+            }
 
             var normalizedName = VbaReader.NormalizeModuleName(requestedName);
             if (!string.Equals(

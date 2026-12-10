@@ -30,7 +30,7 @@ namespace RNAssistant.Office.Services
                 token, Owner, MaximumBytes, true);
         }
 
-        internal string ReadUploadedSource(ChatSession session, VbaEditorWriteRequest request, CancellationToken token)
+        internal ToolInvocation ConsumeWrite(ChatSession session, VbaEditorWriteRequest request, CancellationToken token)
         {
             if (request == null || session == null || request.ChatId != session.Id)
                 throw Error("RESOURCE_ACCESS_DENIED", "An explicit addressed source upload is required.");
@@ -39,6 +39,9 @@ namespace RNAssistant.Office.Services
             return _data.ConsumeUpload(ConversationMetadata.From(session), request.UploadLeaseId, Owner, (bytes, fileName, contentType) =>
             {
                 var save = request as VbaModulePayload;
+                var create = request as VbaCreateModulePayload;
+                if (save == null && create == null)
+                    throw Error("RESOURCE_UPLOAD_INVALID", "Unknown VBA editor operation.");
                 if (save != null && (save.ExpectedCodeSha256 == null || save.ExpectedCodeSha256.Length != 64 ||
                     save.ExpectedCodeSha256.Any(character => !Uri.IsHexDigit(character))))
                     throw Error("vba_editor_guard_required", "Saving requires the exact source hash from the editor read.");
@@ -48,7 +51,16 @@ namespace RNAssistant.Office.Services
                     "text/plain; charset=utf-8", MaximumBytes, request.SourceSha256);
                 if (code.Length > MaximumCharacters)
                     throw Error("RESOURCE_BATCH_TOO_LARGE", "The VBA source exceeds the editor character limit.");
-                return code;
+                var command = new ToolInvocation
+                {
+                    ToolId = ResourceMutationToolCatalog.Write,
+                    ExpectedContentSha256 = save?.ExpectedCodeSha256,
+                    ExpectedTargetAbsent = create != null
+                };
+                command.Arguments["target"] = "VBA module: " + request.ModuleName;
+                command.Arguments["content"] = code;
+                if (create?.ComponentType != null) command.Arguments["resourceType"] = create.ComponentType;
+                return command;
             }, token);
         }
 

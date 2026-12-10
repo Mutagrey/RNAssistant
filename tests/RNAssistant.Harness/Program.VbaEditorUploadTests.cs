@@ -60,14 +60,12 @@ namespace RNAssistant.Harness
                         data.CompleteUpload(ConversationMetadata.From(session), request.UploadLeaseId, new ChatResourceIngestionService(new AttachmentStore(paths), new ChatStore(paths).DocumentArtifacts))).ErrorCode,
                         "attachment ingestion cannot consume a VBA upload");
                     AssertEqual("RESOURCE_ACCESS_DENIED", RuntimeThrows<ResourceRequestException>(() =>
-                        editor.ReadUploadedSource(new ChatSession(), request, CancellationToken.None)).ErrorCode, "foreign chat cannot consume source");
+                        editor.ConsumeWrite(new ChatSession(), request, CancellationToken.None)).ErrorCode, "foreign chat cannot consume source");
                     request.ExpectedCodeSha256 = VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode);
-                    var source = editor.ReadUploadedSource(session, request, CancellationToken.None);
-                    AssertEqual(code, source, "sequential upload preserves exact Unicode, CRLF and final newline");
-                    RuntimeThrows<ResourceRequestException>(() => editor.ReadUploadedSource(session, request, CancellationToken.None));
+                    var command = editor.ConsumeWrite(session, request, CancellationToken.None);
+                    AssertEqual(code, (string)command.Arguments["content"], "sequential upload preserves exact Unicode, CRLF and final newline");
+                    RuntimeThrows<ResourceRequestException>(() => editor.ConsumeWrite(session, request, CancellationToken.None));
                     AssertEqual(0, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "consuming bytes cannot dispatch a mutation");
-                    var command = Command("vba.module.write", "moduleName", request.ModuleName, "code", source, "mode", "updateOnly");
-                    command.ExpectedContentSha256 = request.ExpectedCodeSha256;
                     AssertTrue(executor.ExecuteManual(command, tools, new AppSettings(), false, true, session).Success,
                         "uploaded code executes through the existing prepared/read-back mutation owner");
                     AssertEqual(1, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "one verified replacement");
@@ -75,15 +73,14 @@ namespace RNAssistant.Harness
                     var stale = UploadVbaSource(data, editor, session, Encoding.UTF8.GetBytes("Sub Stale()\nEnd Sub"));
                     stale.ExpectedCodeSha256 = VbaTextCanonicalizer.LiveCodeSha256(adapter.VbaModuleCode);
                     adapter.VbaModuleCode = "Sub External()\nEnd Sub";
-                    command.Arguments["code"] = editor.ReadUploadedSource(session, stale, CancellationToken.None);
-                    command.ExpectedContentSha256 = stale.ExpectedCodeSha256;
-                    AssertTrue(!executor.ExecuteManual(command, tools, new AppSettings(), false, true, session).Success, "upload cannot bypass stale source guard");
+                    command = editor.ConsumeWrite(session, stale, CancellationToken.None);
+                    var rejected = executor.ExecuteManual(command, tools, new AppSettings(), false, true, session);
+                    AssertEqual("stale_vba_module", rejected.ErrorCode, "upload cannot bypass stale source guard");
                     AssertEqual(1, adapter.CountVbaCalls(FakeVbaOperation.ReplaceModule), "stale save never dispatches");
                     var create = UploadVbaSource(data, editor, session, Encoding.UTF8.GetBytes("Option Explicit\n"));
                     var createRequest = new VbaCreateModulePayload { ChatId = session.Id, ModuleName = "UploadedForm", ComponentType = "MSForm",
                         UploadLeaseId = create.UploadLeaseId, SourceSha256 = create.SourceSha256 };
-                    var createCommand = Command("vba.module.write", "moduleName", "UploadedForm", "componentType", "MSForm",
-                        "mode", "createOnly", "code", editor.ReadUploadedSource(session, createRequest, CancellationToken.None));
+                    var createCommand = editor.ConsumeWrite(session, createRequest, CancellationToken.None);
                     AssertTrue(executor.ExecuteManual(createCommand, tools, new AppSettings(), false, true, session).Success,
                         "CodeOnly UserForm create uses the same typed mutation owner");
                     AssertEqual(1, adapter.CountVbaCalls(FakeVbaOperation.CreateModule), "one create without automatic retry");
@@ -100,30 +97,30 @@ namespace RNAssistant.Harness
                 foreach (var bytes in new[] { new byte[] { 0xff } })
                 {
                     var request = UploadVbaSource(data, editor, session, bytes);
-                    RuntimeThrows<ResourceRequestException>(() => editor.ReadUploadedSource(session, request, CancellationToken.None));
+                    RuntimeThrows<ResourceRequestException>(() => editor.ConsumeWrite(session, request, CancellationToken.None));
                     RuntimeThrows<ResourceRequestException>(() => data.ValidateUpload(request.UploadLeaseId));
                 }
                 var largeSource = new string('x', 1000001);
                 var large = UploadVbaSource(data, editor, session, Encoding.UTF8.GetBytes(largeSource));
-                AssertEqual(largeSource, editor.ReadUploadedSource(session, large, CancellationToken.None),
+                AssertEqual(largeSource, (string)editor.ConsumeWrite(session, large, CancellationToken.None).Arguments["content"],
                     "editor upload accepts a complete source beyond the former character limit");
                 RuntimeThrows<ResourceRequestException>(() => data.ValidateUpload(large.UploadLeaseId));
                 var tampered = UploadVbaSource(data, editor, session, new byte[] { 65 });
                 tampered.SourceSha256 = new string('0', 64);
-                RuntimeThrows<ResourceRequestException>(() => editor.ReadUploadedSource(session, tampered, CancellationToken.None));
+                RuntimeThrows<ResourceRequestException>(() => editor.ConsumeWrite(session, tampered, CancellationToken.None));
                 var unguarded = UploadVbaSource(data, editor, session, new byte[] { 65 });
                 unguarded.ExpectedCodeSha256 = null;
                 AssertEqual("vba_editor_guard_required", RuntimeThrows<ResourceRequestException>(() =>
-                    editor.ReadUploadedSource(session, unguarded, CancellationToken.None)).ErrorCode,
+                    editor.ConsumeWrite(session, unguarded, CancellationToken.None)).ErrorCode,
                     "editor saves cannot borrow model evidence when their explicit guard is missing");
                 var partial = UploadVbaSource(data, editor, session, new byte[] { 65 }, false);
                 AssertEqual("RESOURCE_UPLOAD_INCOMPLETE", RuntimeThrows<ResourceRequestException>(() =>
-                    editor.ReadUploadedSource(session, partial, CancellationToken.None)).ErrorCode, "partial upload cannot become code");
+                    editor.ConsumeWrite(session, partial, CancellationToken.None)).ErrorCode, "partial upload cannot become code");
                 var cancelled = UploadVbaSource(data, editor, session, new byte[] { 65 });
-                RuntimeThrows<OperationCanceledException>(() => editor.ReadUploadedSource(session, cancelled, new CancellationToken(true)));
+                RuntimeThrows<OperationCanceledException>(() => editor.ConsumeWrite(session, cancelled, new CancellationToken(true)));
                 RuntimeThrows<ResourceRequestException>(() => data.ValidateUpload(cancelled.UploadLeaseId));
                 var empty = UploadVbaSource(data, editor, session, new byte[0]);
-                AssertEqual(string.Empty, editor.ReadUploadedSource(session, empty, CancellationToken.None), "empty source is exact without a fake body");
+                AssertEqual(string.Empty, (string)editor.ConsumeWrite(session, empty, CancellationToken.None).Arguments["content"], "empty source is exact without a fake body");
                 RuntimeThrows<ResourceRequestException>(() => editor.BeginUpload(session,
                     new VbaEditorUploadRequest { ChatId = session.Id, ByteLength = -1 }, CancellationToken.None));
                 for (var i = 0; i < 4; i++) UploadVbaSource(data, editor, session, new byte[0]);
@@ -131,7 +128,7 @@ namespace RNAssistant.Harness
                     UploadVbaSource(data, editor, session, new byte[0])).ErrorCode, "VBA shares the existing four-upload cap");
                 data.CloseTransfers(session.Id);
                 var attachment = data.OpenUpload(ConversationMetadata.From(session), UploadRequest(session, 1));
-                RuntimeThrows<ResourceRequestException>(() => editor.ReadUploadedSource(session, new VbaModulePayload {
+                RuntimeThrows<ResourceRequestException>(() => editor.ConsumeWrite(session, new VbaModulePayload {
                     ChatId = session.Id, ModuleName = "Module1", UploadLeaseId = attachment.LeaseId }, CancellationToken.None));
                 data.ValidateUpload(attachment.LeaseId);
             }
