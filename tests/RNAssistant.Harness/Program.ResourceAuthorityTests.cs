@@ -1608,12 +1608,13 @@ namespace RNAssistant.Harness
             {
                 var payloads = new ChatBlobStore(paths);
                 var content = new string('x', 17 * 1024 * 1024);
-                var arguments = "{\"content\":\"" + content + "\"}";
-                var invocation = new ToolInvocation { ToolCallId = "large", ToolId = "html.source.write" };
+                var input = new Dictionary<string, object> { ["target"] = "HTML file: index.html in HTML workspace: Archive", ["content"] = content };
+                var arguments = JObject.FromObject(input).ToString(Newtonsoft.Json.Formatting.None);
+                var invocation = new ToolInvocation { ToolCallId = "large", ToolId = "core.write" };
                 var call = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
                     Id = invocation.ToolCallId, Name = invocation.ToolId,
-                    Arguments = new Dictionary<string, object> { { "content", content } }
-                }, "Large accepted write.", "Save the complete HTML file.", null, "tool",
+                    Arguments = input
+                }, "Large accepted write.", "Save the complete HTML file.", null, ToolResultRoles.User,
                     new AcceptedToolCallOrigin("step", "attempt", 0));
                 call.ArgumentPayload = PayloadRef.FromBlob(payloads.StoreText(arguments, "application/json"));
                 AcceptedCallPayloadService.Externalize(call, payloads);
@@ -1625,9 +1626,9 @@ namespace RNAssistant.Harness
                 invalidHeader.AcceptedCallNarration = "Invented explanation.";
                 RuntimeThrows<InvalidOperationException>(() => AcceptedCallPayloadService.Hydrate(invalidHeader, payloads));
                 invalidHeader.AcceptedCallNarration = null;
-                AssertTrue(!AcceptedCallPayloadService.IsExternalizedCall(invalidHeader), "incompatible headers cannot silently lose commentary");
+                RuntimeThrows<InvalidOperationException>(() => AcceptedCallPayloadService.Hydrate(invalidHeader, payloads));
                 var result = AgentJsonProtocol.CreateToolResultMessage(invocation,
-                    RNAssistant.Core.Tools.Contracts.ToolResult.Ok("saved", "{\"path\":\"index.html\"}"), "tool");
+                    RNAssistant.Core.Tools.Contracts.ToolResult.Ok("saved", "{\"path\":\"index.html\"}"), ToolResultRoles.User);
                 var changedResource = new ResourceIdentity("rna://state/conversation/runtime-only");
                 result.ResourceRefs.Add(new ResourceRef(changedResource.Uri, "r1"));
                 result.ResourceEffect = new ResourceEffect("effect", invocation.ToolId,
@@ -1641,8 +1642,10 @@ namespace RNAssistant.Harness
                 var recent = new ModelContextCompiler(payloads).Compile(frozen, new ChatMessage[0], new[] { call, result },
                     null, new ToolCatalogEntry[0], new AppSettings(), 10000000);
                 AssertEqual(1, recent.Receipt.HydratedPayloads, "latest accepted call requires its exact CAS body");
-                AssertEqual(arguments, recent.Messages[0].ToolCalls.Single().ArgumentsJson, "hydrated native arguments remain exact");
-                var later = ContinuityResult("later", "files.patch", RNAssistant.Core.Tools.Contracts.ToolResult.Error("No effect."));
+                var accepted = ConversationResponseHistoryReader.Read(recent.Messages[0]);
+                AssertTrue(accepted.Success, "hydrated call uses the accepted response protocol");
+                AssertEqual(arguments, accepted.Response.ToolCalls.Single().ArgumentsJson, "hydrated arguments remain exact");
+                var later = ContinuityResult("later", "core.patch", RNAssistant.Core.Tools.Contracts.ToolResult.Error("No effect."));
                 var compiled = new ModelContextCompiler(projection: ModelToolResultProjection.Instance).Compile(frozen,
                     new ChatMessage[0], new[] { call, result, ContinuityCall(later), later }, null, new ToolCatalogEntry[0], new AppSettings(), 1024);
                 AssertEqual(0, compiled.Receipt.HydratedPayloads, "older archived frame can fold without reloading its large arguments");
@@ -1652,6 +1655,23 @@ namespace RNAssistant.Harness
                 AssertTrue(string.Join("", compiled.Messages.Select(item => item.Content)).IndexOf(
                         changedResource.Uri, StringComparison.Ordinal) < 0,
                     "terminal mutation projection hides runtime-owned resource identity");
+
+                var shortInput = new Dictionary<string, object> { ["target"] = input["target"], ["content"] = "<main/>" };
+                var silent = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall {
+                    Id = invocation.ToolCallId, Name = invocation.ToolId, Arguments = shortInput
+                }, null, "Save the file.", null, ToolResultRoles.User, FixtureCallOrigin());
+                silent.ArgumentPayload = PayloadRef.FromBlob(payloads.StoreText(
+                    JObject.FromObject(shortInput).ToString(Newtonsoft.Json.Formatting.None), "application/json"));
+                AcceptedCallPayloadService.Externalize(silent, payloads);
+                AssertEqual(string.Empty, silent.AcceptedCallNarration, "optional narration has an explicit silent archive header");
+                var hydrated = AcceptedCallPayloadService.Hydrate(silent, payloads);
+                AssertTrue(ConversationResponseHistoryReader.Read(hydrated).Success, "the exact silent call still hydrates");
+                var archive = new ModelContextCompiler(projection: ModelToolResultProjection.Instance);
+                var folded = archive.Compile(frozen, new ChatMessage[0], new[] { silent, result, ContinuityCall(later), later },
+                    null, new ToolCatalogEntry[0], new AppSettings(), 1024);
+                AssertEqual(0, folded.Receipt.HydratedPayloads, "a silent historical call folds from its header");
+                RuntimeThrows<InvalidOperationException>(() => archive.Compile(frozen, new ChatMessage[0],
+                    new[] { invalidHeader, result, ContinuityCall(later), later }, null, new ToolCatalogEntry[0], new AppSettings(), 1024));
             });
         }
 

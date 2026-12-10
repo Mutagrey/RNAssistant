@@ -38,7 +38,7 @@ namespace RNAssistant.Core.Storage
             message.AcceptedCallPayload = PayloadRef.FromBlob(payloads.StoreText(JsonConvert.SerializeObject(body),
                 ContentType));
             message.ResponseReason = accepted.Response.Reason;
-            message.AcceptedCallNarration = accepted.Response.Message;
+            message.AcceptedCallNarration = accepted.Response.Message ?? string.Empty;
             message.Content = "ACCEPTED_TOOL_CALL: " + message.ToolName + " (exact arguments retained in resource payload)";
             message.ToolCalls = new List<LlmToolCall>();
         }
@@ -58,8 +58,9 @@ namespace RNAssistant.Core.Storage
             var message = JsonConvert.DeserializeObject<ChatMessage>(JsonConvert.SerializeObject(fact));
             message.Content = body.Content; message.ToolCalls = body.ToolCalls;
             var accepted = ConversationResponseHistoryReader.Read(message);
-            if (!accepted.Success || accepted.Response.Message != fact.AcceptedCallNarration)
+            if (!accepted.Success || (accepted.Response.Message ?? string.Empty) != (fact.AcceptedCallNarration ?? string.Empty))
                 throw new InvalidOperationException("ACCEPTED_CALL_PAYLOAD_INVALID: narration disagrees with the exact accepted body.");
+            message.AcceptedCallNarration = accepted.Response.Message ?? string.Empty;
             return message;
         }
 

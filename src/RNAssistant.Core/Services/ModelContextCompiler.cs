@@ -462,15 +462,17 @@ namespace RNAssistant.Core.Services
                     {
                         if (_payloads == null || message.AcceptedCallPayload.ByteLength > maximumPayloadBytes)
                         {
-                            if (!atom.KeepPair && atom.Kind == "terminal-mutation") atom.FoldForBudget = true;
-                            else throw new PromptBudgetExceededException("The latest or unresolved accepted call requires its exact bounded payload. Reduce context or use a larger context window.", false);
+                            if (atom.KeepPair || atom.Kind != "terminal-mutation")
+                                throw new PromptBudgetExceededException("The latest or unresolved accepted call requires its exact bounded payload. Reduce context or use a larger context window.", false);
+                            // The archive header supplies narration for folding, but contains no call JSON to project.
+                            if (!AcceptedCallPayloadService.IsExternalizedCall(message))
+                                throw new InvalidOperationException("ACCEPTED_CALL_PAYLOAD_INVALID: incomplete archived call header.");
+                            atom.FoldForBudget = true;
+                            continue;
                         }
-                        else
-                        {
-                            atom.Messages[index] = message = AcceptedCallPayloadService.Hydrate(message, _payloads);
-                            receipt.HydratedPayloads++;
-                            receipt.HydratedBytes += message.AcceptedCallPayload.ByteLength;
-                        }
+                        atom.Messages[index] = message = AcceptedCallPayloadService.Hydrate(message, _payloads);
+                        receipt.HydratedPayloads++;
+                        receipt.HydratedBytes += message.AcceptedCallPayload.ByteLength;
                     }
                     if (message.ResultPayload != null)
                     {
@@ -538,7 +540,6 @@ namespace RNAssistant.Core.Services
                             break;
                         }
                     }
-                    if (!atom.FoldForBudget || message.AcceptedCallPayload == null)
                     ProjectSharedContext(message, authority);
                     if (message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
                         !string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase))
@@ -873,7 +874,11 @@ namespace RNAssistant.Core.Services
         private static bool TryFoldCompletedOperation(ContextAtom atom, AppSettings settings)
         {
             ToolResultWireReadResult wire; string error;
-            if (!ToolResultHistoryReader.TryRead(atom.Messages[1], out wire, out error)) return false;
+            if (!ToolResultHistoryReader.TryRead(atom.Messages[1], out wire, out error))
+            {
+                if (atom.FoldForBudget) throw new InvalidOperationException(error);
+                return false;
+            }
             var original = atom.Messages;
             var before = ModelContextBudget.EstimateMessagesTokens(atom.PromptMessages, settings);
             FoldInteraction(atom, CompleteOperation(original[1], wire, call: original[0]));

@@ -2252,15 +2252,17 @@ Hash/format/protection mismatch fails without changing its bytes, including when
 the caller supplies the original plaintext. Default owners resolve root protection
 through SettingsService; a missing key cannot select plaintext implicitly.
 
-Externalized accepted calls retain exact `AcceptedCallNarration` in their existing
-message header alongside origin and payload references. The body remains the
-canonical accepted wire; hydration verifies that its message equals the header.
-An empty string records an intentionally silent call. A missing header is an
-incompatible archived record, rejected explicitly rather than inferred from the
-placeholder or rewritten. Folding can therefore retain assistant commentary
-without loading large arguments or creating another memory store. The model
-projection budgets that text separately from tool outcome evidence; see
-[Conversation context](conversation-protocol.md#conversation-context).
+Externalized accepted calls retain `AcceptedCallNarration` alongside origin and
+payload references. A silent call stores an empty string, including when the
+model omitted the optional message. Hydration verifies narration against the exact
+accepted wire and can confirm silence in an older record with a null header.
+
+The latest or unresolved call requires its exact arguments. For an older completed
+write outside the request budget, the compiler folds the result and uses the
+header for commentary without reading the argument body or parsing the storage
+placeholder as a model response. Folding rejects missing narration metadata when
+it would need that header. Commentary and outcome evidence have separate costs.
+See [Conversation context](conversation-protocol.md#conversation-context).
 
 New text/JSON/XML/VBA CAS bodies of at least 1 KiB are gzip-compressed only when the versioned envelope plus payload saves at least 128 bytes and 5%. SHA-256 and `ByteLength` always describe the original plaintext, so deduplication, references, exports, and health verification remain content-stable. Existing raw blobs remain readable and are not silently rewritten. With history encryption enabled, compression happens first and the complete compression envelope is then authenticated and encrypted; reads decrypt, bounded-decompress to the declared plaintext length, and finally verify SHA-256.
 
