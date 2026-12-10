@@ -10,6 +10,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
     ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 740, height: 920 } });
+    page.setDefaultTimeout(7000);
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     const css = [...read("index.html").matchAll(/<link rel="stylesheet" href="([^"?]+)[^"]*">/g)]
@@ -33,7 +34,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       window.appendMessageArtifactCards = () => {};
       window.send = (type, payload) => Promise.resolve(Object.assign({}, payload, { blocks: [], rawJson: "{}" }));
     });
-    for (const file of ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/highlight.min.js", "app-utils.js", "app-markdown.js", "app-icons.js", "app-run-view-state.js", "app-agent-model.js", "app-reasoning.js", "app-agent.js", "app-conversation-view.js", "app-messages.js", "app-viewer-registry.js", "app-json-viewer.js", "app-agent-data.js", "app-text-diff.js", "app-run-changes.js", "app-tool-result-preview.js", "app-agent-activity.js"])
+    for (const file of ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/highlight.min.js", "app-utils.js", "app-markdown.js", "app-icons.js", "app-run-view-state.js", "app-agent-model.js", "app-reasoning.js", "app-agent.js", "app-conversation-observer.js", "app-conversation-view.js", "app-messages.js", "app-viewer-registry.js", "app-json-viewer.js", "app-agent-data.js", "app-text-diff.js", "app-run-changes.js", "app-tool-result-preview.js", "app-agent-activity.js"])
       await page.addScriptTag({ content: read("js/" + file) });
     await page.evaluate(() => {
       const fixtures = [
@@ -138,8 +139,23 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       assert.ok(runRhythm.narrationToAction >= 5 && runRhythm.narrationToAction <= 7 &&
         runRhythm.betweenSteps >= 11 && runRhythm.betweenSteps <= 13,
         "narration, actions and successive steps keep a consistent rhythm at width " + width);
-      assert.equal(await page.locator("#full-run .agent-final-step").evaluate(node => getComputedStyle(node).borderTopWidth), "1px",
-        "the separator appears only before the final answer");
+      assert.deepEqual(await page.locator("#full-run .agent-run-overview").evaluate(node => {
+        const style = getComputedStyle(node);
+        return [style.borderBlockStartWidth, style.borderBlockEndWidth];
+      }), ["0px", "0px"], "the work summary has no horizontal rules");
+      const stage = page.locator("#grouped-actions-run .agent-action-stage");
+      const stageCaret = stage.locator("summary > .chat-disclosure-caret svg").first();
+      assert.equal(await stageCaret.evaluate(icon => getComputedStyle(icon).transform), "none");
+      await stage.evaluate(node => { node.open = true; });
+      assert.equal(await stageCaret.evaluate(icon => getComputedStyle(icon).transform), "matrix(0, 1, -1, 0, 0, 0)");
+      assert.ok(await stage.evaluate(node => {
+        const process = node.querySelector(".agent-run-process");
+        const label = node.querySelector(".agent-run-history-title");
+        const icon = process.querySelector(".agent-activity-mark");
+        return getComputedStyle(process).borderInlineStartWidth === "0px" &&
+          Math.abs(icon.getBoundingClientRect().left - label.getBoundingClientRect().left) < 1;
+      }), "nested actions start under the stage label without a vertical rule");
+      await stage.evaluate(node => { node.open = false; });
       assert.equal(await page.locator("#usage-run .message-usage").textContent(),
         "За запуск: 29\u202f602 токенов · вход 28\u202f023 · ответ 1\u202f579",
         "the run footer sums accepted provider answers once and groups digits");
@@ -149,12 +165,16 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         "usage stays readable without horizontal overflow");
       const bounds = await page.locator("#actions .agent-activity-row").evaluateAll(rows => rows.map(row => ({
         width: row.clientWidth, scroll: row.scrollWidth, text: row.innerText,
+        arrowOffset: row.querySelector(".chat-disclosure-caret")?.getBoundingClientRect().top -
+          row.querySelector(".agent-activity-copy").getBoundingClientRect().top,
         targetOverflow: getComputedStyle(row.querySelector(".agent-activity-object")).textOverflow,
         colors: [".agent-activity-name", ".agent-activity-mark", ".agent-activity-caption"].map(selector => {
           const element = row.querySelector(selector); return element ? getComputedStyle(element).color : null;
         })
       })));
       assert.ok(bounds.every(row => row.scroll <= row.width + 1), "action rows fit the narrow chat");
+      assert.ok(bounds.filter(row => Number.isFinite(row.arrowOffset)).every(row => Math.abs(row.arrowOffset) < 1),
+        "disclosure arrows align with the first line even when the result wraps");
       assert.ok(bounds.every(row => row.targetOverflow !== "ellipsis"), "semantic targets remain visible");
       assert.equal(new Set(bounds[0].colors.filter(Boolean)).size, 1, "completed action and icon use one muted color");
       assert.notEqual(bounds[4].colors[2], bounds[4].colors[0], "error remains distinct");
@@ -385,6 +405,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         const activity = Object.assign({ Kind: "tool", RunId: "sparse", StepId: "sparse-" + index,
           ToolId: "core.read", ToolCallId: "sparse-call-" + index,
           Subtitle: "Источник " + index, StepMessage: index === 0 ? "Проверю исходные данные перед изменением." : "",
+          ArgumentsJson: JSON.stringify({ target: "Источник " + index }),
           Display: { action: "Чтение", running: "Читаю", operation: "Read" } }, extra);
         return { activity, index, message: { Id: "sparse-message-" + index, Role: "assistant",
           RunId: "sparse", RunViewState: view, Activity: activity, Content: "" } };
@@ -397,13 +418,20 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       const group = page.locator("#sparse-run .agent-completed-actions");
       await group.evaluate(node => { node.open = false; });
       assert.equal(await page.locator("#sparse-run .agent-step-message:visible").count(), 1);
-      assert.match(await group.locator(":scope > summary").innerText(), /Есть замечания/);
+      assert.match(await group.locator(":scope > summary").innerText(), /2 чтения/);
       assert.equal(await group.locator(".kind-tool:visible").count(), 0, "completed calls are hidden until expanded");
-      assert.equal(await page.locator("#sparse-run .kind-tool:visible").count(), 2, "waiting and running remain visible outside the manually folded stage");
+      assert.equal(await page.locator("#sparse-run .kind-tool:visible").count(), 4, "failures, unknown effects and active calls remain outside the folded stage");
       assert.equal(await page.locator("#sparse-run .is-live-current:visible").count(), 1);
       await group.locator(":scope > summary").focus();
       await page.keyboard.press("Enter");
       assert.equal(await page.locator("#sparse-run .kind-tool:visible").count(), 6, "keyboard expansion reveals every original call");
+      const actionSummaries = group.locator(".agent-activity-toggle > summary");
+      await actionSummaries.first().click();
+      await page.waitForFunction(() => document.querySelectorAll("#sparse-run .agent-action-stage .agent-activity-toggle")[0].open &&
+        !document.querySelectorAll("#sparse-run .agent-action-stage .agent-activity-toggle")[1].open);
+      await actionSummaries.last().click();
+      await page.waitForFunction(() => !document.querySelectorAll("#sparse-run .agent-action-stage .agent-activity-toggle")[0].open &&
+        document.querySelectorAll("#sparse-run .agent-action-stage .agent-activity-toggle")[1].open);
       await page.evaluate(() => {
         const previous = document.getElementById("sparse-run");
         const snapshot = messageDisclosureSnapshot(previous);
@@ -451,8 +479,8 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
     for (const width of [740, 360]) {
       await page.setViewportSize({ width, height: 920 });
       const run = page.locator("#sparse-run");
-      assert.equal(await run.locator(".agent-step-message:visible").count(), 2,
-        "completion retains accepted commentary and folds only action details");
+      assert.equal(await run.locator(".agent-step-message:visible").count(), 0,
+        "completion folds accepted commentary with the actions");
       assert.equal(await run.locator(".agent-run-final:visible").count(), 1);
       assert.equal(await run.locator(".kind-tool:visible").count(), 0);
       await run.locator(".agent-run-overview > summary").click();
@@ -467,7 +495,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         const restored = renderAgentRunArticle(JSON.parse(JSON.stringify(savedCommentRun))); restored.id = "sparse-run";
         previous.replaceWith(restored);
       });
-      assert.equal(await run.locator(".agent-step-message:visible").count(), 2, "reload retains accepted commentary");
+      assert.equal(await run.locator(".agent-step-message:visible").count(), 0, "reload starts with the overview collapsed");
     }
     // Real DOM reconciliation must retain nested expansions and keyboard focus.
     await page.evaluate(() => {
@@ -481,12 +509,11 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
     const refreshed = page.locator("#disclosure-refresh");
     await refreshed.locator(".agent-run-overview > summary").click();
     await refreshed.locator(".agent-run-history-content").waitFor({ state: "visible" });
-    assert.equal(await refreshed.locator(".agent-completed-actions").count(), 0,
-      "one action per step has no nested action group");
+    await refreshed.locator(".agent-completed-actions > summary").first().click();
     const actionSummary = refreshed.locator(".agent-activity-toggle > summary").first();
     for (const summary of [actionSummary]) {
       assert.ok(await summary.evaluate(node => {
-        const caret = node.querySelector('.agent-run-history-caret, .agent-activity-caret');
+        const caret = node.querySelector('.chat-disclosure-caret');
         return caret && node.getBoundingClientRect().right - caret.getBoundingClientRect().right >= 7;
       }), 'hover area extends beyond the disclosure arrow');
     }
@@ -514,7 +541,9 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       const host = document.createElement("div"); host.id = "stable-feed";
       document.querySelector("main").appendChild(host);
       const view = messageView(host);
-      window.feedPresentation = { view, data: { live: { runId: "feed", content: "", reasoning: "", activities: [] } } };
+      window.feedPresentation = { view, capabilities: {}, target: { source: "office", sessionId: "feed-chat" },
+        isCurrent: () => true, invoke: () => false, data: { live: { runId: "feed", content: "", reasoning: "", activities: [] } } };
+      view.begin(feedPresentation.target);
       window.feedMarker = (id, reason) => ({ Kind: "step", RunId: "feed", StepId: id,
         StepMessage: "", StepReason: reason, Title: "Выполняю действие", Status: "running" });
       window.paintFeed = () => reconcileMessageUnits(host, buildLiveMessageUnits(feedPresentation), false);
@@ -586,13 +615,19 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
           ModelOutcome: "partial", ModelResults: [{ Summary: "Проверка результата", Evidence: ["E1"], Assessment: "unverified" }] } };
       window.completedFeed = { items, finalMessage: { message: final, index: items.length } };
       const units = [];
-      appendSavedRunUnit(units, completedFeed, { workspace: false, target: { sessionId: "feed-chat" }, invoke: () => false }, "");
+      appendSavedRunUnit(units, completedFeed, feedPresentation, "");
       reconcileMessageUnits(document.getElementById("stable-feed"), units, false);
     });
-    assert.equal(await page.evaluate(() => document.querySelector("#stable-feed .agent-run") === keptFeed &&
-      document.querySelector("#stable-feed .agent-step-reason").firstChild === keptReason), true,
-      "live-to-saved handoff retains the run and accepted text nodes");
-    assert.equal(await feed.locator(".agent-step-reason:visible").count(), 2, "accepted reasons remain visible after finish");
+    assert.equal(await page.evaluate(() => document.querySelector("#stable-feed .agent-run") === keptFeed), true,
+      "live-to-saved handoff retains the run container");
+    const completedSummary = feed.locator(".agent-run-overview > summary");
+    assert.equal(await completedSummary.evaluate(node => node === document.activeElement), true,
+      "folding a focused action on completion moves focus to its overview");
+    assert.equal(await feed.locator(".agent-step-reason:visible").count(), 0);
+    await completedSummary.press("Enter");
+    await feed.locator(".agent-run-overview-content").waitFor();
+    assert.equal(await feed.locator(".agent-model-step > .agent-step-reason:visible").count(), 2,
+      "accepted step reasons are readable in the overview");
     assert.equal(await feed.locator(".agent-run-notice").count(), 0, "unknown and partial results do not add warning cards");
     assert.equal(await feed.locator(".agent-model-results").evaluate(node => node.open), false, "assessment and counters start collapsed");
     for (const width of [740, 360]) for (const dark of [false, true]) {

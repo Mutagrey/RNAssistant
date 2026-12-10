@@ -17,6 +17,19 @@ function officeConversationTarget() { return { source: "office", sessionId: stat
 // A render borrows one domain snapshot. It owns no copy of durable history.
 function createMessagePresentation(view, data, commands) {
   var scope = view.scope(), target = scope.target;
+  var live = data.live;
+  // Only a frozen response can have been retained. Retire its provisional text
+  // by exact identity, even if the next request has not started streaming yet.
+  if (live && live.reasoningComplete && live.attemptId) {
+    var retained = (data.messages || []).find(function (message) {
+      return messageRunId(message) === live.runId && activityKind(messageActivity(message)) === "model_attempt" &&
+        chatAttemptKey(message) === live.attemptId;
+    });
+    if (retained) data = Object.assign({}, data, { live: Object.assign({}, live, {
+      content: "", reasoning: "", retrying: false, showStatus: true,
+      statusText: activityStatus(messageActivity(retained)) === "unsaved" ? "Не удалось сохранить попытку ответа." : "Обрабатываю результат запроса…"
+    }) });
+  }
   return { view: view, target: target, data: data, owner: commands && commands.owner,
     capabilities: commands && commands.adapter && commands.adapter.capabilities ? commands.adapter.capabilities() : {},
     actionKey: scope.generation + ":" + (commands ? commands.generation : ""),
@@ -450,13 +463,10 @@ function renderCompactionArticle(message, activity) {
   var subtitle = document.createElement("span");
   subtitle.className = "context-compaction-subtitle";
   subtitle.textContent = activityValue(activity, "Subtitle", "subtitle", "") || "Ранняя история свернута";
-  var caret = document.createElement("span");
-  caret.className = "context-compaction-caret";
-  caret.setAttribute("aria-hidden", "true");
   label.appendChild(icon.firstElementChild);
   label.appendChild(title);
   label.appendChild(subtitle);
-  label.appendChild(caret);
+  appendChatDisclosureCaret(label);
   summary.appendChild(leftLine);
   summary.appendChild(label);
   summary.appendChild(rightLine);
@@ -553,7 +563,7 @@ function appendMessageRunOutcome(node, message, runView) {
   if (runView && ["completed", "failed", "cancelled"].indexOf(runView.lifecycle) >= 0 &&
       (runView.lifecycle !== "completed" || runView.executionHealth !== "clean" ||
         ["partial", "unable_to_complete"].indexOf(runView.modelOutcome) >= 0)) {
-    appendAgentRunViewState(node, runView, activityKind(messageActivity(message)) === "model_attempt");
+    appendAgentRunViewState(node, runView);
   }
 }
 
@@ -574,6 +584,7 @@ function appendAcceptedResponseDetails(node, message, runView) {
     if (!details) {
       details = document.createElement("details"); details.className = "agent-model-results is-compact";
       var summary = document.createElement("summary"); summary.textContent = "Данные выполнения";
+      appendChatDisclosureCaret(summary);
       details.appendChild(summary); node.appendChild(details);
     }
     details.appendChild(evidence);
@@ -584,6 +595,7 @@ function renderModelResults(results) {
   var details = document.createElement("details"); details.className = "agent-model-results is-compact";
   var summary = document.createElement("summary");
   summary.textContent = "Оценка модели и источники";
+  appendChatDisclosureCaret(summary);
   details.appendChild(summary);
   var caveat = document.createElement("p");
   caveat.textContent = "Достижение цели отдельно не проверено.";
@@ -948,7 +960,8 @@ function messageDisclosureSnapshot(node) {
     if (details.savedDisclosureState) Object.keys(details.savedDisclosureState).forEach(function (savedKey) {
       result[savedKey] = details.savedDisclosureState[savedKey];
     });
-    result[key] = details.open;
+    if (details.defaultStageOpen === undefined || details.open !== details.defaultStageOpen)
+      result[key] = details.open;
   });
   return result;
 }
@@ -964,6 +977,16 @@ function restoreMessageDisclosures(node, snapshot) {
     var key = messageDisclosureKey(details, index);
     if (Object.prototype.hasOwnProperty.call(snapshot, key)) details.open = snapshot[key];
   });
+}
+
+function focusMessageDisclosure(node, key) {
+  var found = Array.prototype.some.call(node.querySelectorAll("details"), function (details, index) {
+    if (messageDisclosureKey(details, index) !== key) return false;
+    details.querySelector("summary").focus({ preventScroll: true });
+    return true;
+  });
+  var overview = !found && node.querySelector(".agent-run-overview");
+  if (overview) overview.querySelector("summary").focus({ preventScroll: true });
 }
 
 function patchAgentRunArticle(node, run, presentation, replacement) {
@@ -995,6 +1018,10 @@ function patchAgentRunArticle(node, run, presentation, replacement) {
         } else if (has(part, "agent-stream-step") && part.liveOutput) {
           paintLiveModelOutput(saved, part.liveOutput); release(part); next = saved;
         } else if (containers.some(function (name) { return has(part, name); })) {
+          if (part.defaultStageOpen !== undefined) {
+            if (saved.open === saved.defaultStageOpen) saved.open = part.defaultStageOpen;
+            saved.defaultStageOpen = part.defaultStageOpen;
+          }
           saved.className = part.className;
           saved.agentReconcileSignature = part.agentReconcileSignature;
           reconcile(saved, part); next = saved;
@@ -1036,11 +1063,7 @@ function reconcileMessageUnits(box, units, liveOnly) {
       if (focusedSummary && cached.node.contains(focusedSummary) && document.activeElement !== focusedSummary) {
         focusedSummary.focus({ preventScroll: true });
       } else if (focusedKey && document.activeElement !== focusedSummary) {
-        Array.prototype.some.call(cached.node.querySelectorAll("details"), function (details, index) {
-          if (messageDisclosureKey(details, index) !== focusedKey) return false;
-          details.querySelector("summary").focus({ preventScroll: true });
-          return true;
-        });
+        focusMessageDisclosure(cached.node, focusedKey);
       }
       node = cached.node;
     }
@@ -1067,11 +1090,7 @@ function reconcileMessageUnits(box, units, liveOnly) {
       if (cached && cached.node && cached.node.parentNode === box) {
         box.insertBefore(node, cached.node);
         box.removeChild(cached.node);
-        if (focusKey) Array.prototype.some.call(node.querySelectorAll("details"), function (details, index) {
-          if (messageDisclosureKey(details, index) !== focusKey) return false;
-          details.querySelector("summary").focus({ preventScroll: true });
-          return true;
-        });
+        if (focusKey) focusMessageDisclosure(node, focusKey);
       }
     }
     nextCache[unit.key] = { signature: unit.signature, actionsSignature: unit.actionsSignature, node: node, transient: !!unit.transient };

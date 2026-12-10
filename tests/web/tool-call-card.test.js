@@ -11,6 +11,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
     ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 740, height: 700 } });
+    page.setDefaultTimeout(7000);
     const css = [...read("index.html").matchAll(/<link rel="stylesheet" href="([^"?]+)[^"]*">/g)]
       .map(match => read(match[1])).join("\n");
     await page.setContent(`<style>${css}</style><main style="max-width:680px;margin:24px auto"><div id="feed"></div></main>`);
@@ -27,10 +28,17 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         const text = document.createElement("div"); text.textContent = changes.items[0].title; parent.appendChild(text);
       } };
     });
-    for (const file of ["app-utils.js", "app-viewer-registry.js", "app-json-viewer.js", "app-agent-data.js",
-      "app-run-view-state.js", "app-agent-model.js", "app-tool-result-preview.js", "app-agent-activity.js"])
+    for (const file of ["app-utils.js", "app-icons.js", "app-viewer-registry.js", "app-json-viewer.js", "app-agent-data.js",
+      "app-run-view-state.js", "app-agent-model.js", "app-conversation-observer.js", "app-conversation-view.js",
+      "app-tool-result-preview.js", "app-agent-activity.js"])
       await page.addScriptTag({ content: read("js/" + file) });
     await page.evaluate(() => {
+      const feed = document.getElementById("feed");
+      const view = RNAssistantConversationView.get(feed);
+      const target = { source: "office", sessionId: "chat" };
+      view.begin(target);
+      window.cardContext = { renderInlineArtifacts: false, terminal: true,
+        presentation: { view, target, isCurrent: () => true } };
       const read = { Kind: "tool", RunId: "run", ToolCallId: "read", ToolId: "core.read", Status: "completed",
         Subtitle: "app.js, строки 81–120", Display: { Action: "Чтение", Operation: "Read" },
         ResultMessage: "Получен фрагмент исходного кода.",
@@ -47,8 +55,8 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         ResultMessage: "Файл занят другим процессом.", ExecutionEvidence: { Dispatch: "NotDispatched", Effect: "None" },
         Display: { Action: "Запись", Operation: "Write" } };
       [["read", read], ["write", write], ["search", search], ["failed", failed]].forEach(([id, activity]) => {
-        const node = renderActivityNode(activity, false, false, { renderInlineArtifacts: false, terminal: true });
-        node.id = id; document.getElementById("feed").appendChild(node);
+        const node = renderActivityNode(activity, false, false, cardContext);
+        node.id = id; feed.appendChild(node);
       });
     });
     assert.match(await page.locator("#read > details > summary").innerText(), /Прочитано\s+app\.js, строки 81–120\s+исходный код · символов: 240/);
@@ -73,12 +81,17 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
       rowRight: node.getBoundingClientRect().right,
       feedRight: document.getElementById("feed").getBoundingClientRect().right,
       captionRight: node.querySelector(".agent-activity-caption").getBoundingClientRect().right,
-      caretLeft: node.querySelector(".agent-activity-caret").getBoundingClientRect().left
+      caretLeft: node.querySelector(".chat-disclosure-caret").getBoundingClientRect().left
     }));
     assert.ok(rowGeometry.rowRight < rowGeometry.feedRight - 20 && rowGeometry.caretLeft - rowGeometry.captionRight < 18,
       "the action and its arrow remain compact instead of stretching across the chat");
     await page.locator("#read > details > summary").click();
     await page.waitForFunction(() => requests.length === 1);
+    assert.ok(await page.locator("#read").evaluate(node => {
+      const card = node.querySelector(".agent-tool-card");
+      const label = node.querySelector(".agent-activity-heading");
+      return Math.abs(card.getBoundingClientRect().left - label.getBoundingClientRect().left) < 1;
+    }), "the expanded card lines up with the action label");
     assert.equal(await page.locator("#read .agent-activity-tool-id").count(), 0);
     assert.match(await page.locator("#read .agent-tool-card-header").innerText(), /core\.read · app\.js, строки 81–120/);
     await page.evaluate(() => requests[0].resolve({ chatId: "chat", runId: "run", toolCallId: "read",
@@ -135,7 +148,7 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
         ToolId: "core.read", Status: "completed", Subtitle: "large.bas",
         Display: { Action: "Чтение", Operation: "Read" },
         ResultSummary: { Kind: "resource-read", Representation: "source", ReturnedCharacters: 12000, Complete: true }
-      }, false, false, { renderInlineArtifacts: false, terminal: true });
+      }, false, false, cardContext);
       node.id = "long-read"; document.getElementById("feed").appendChild(node);
     });
     await page.locator("#long-read > details > summary").click();

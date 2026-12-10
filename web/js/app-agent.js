@@ -15,12 +15,13 @@ function appendAgentRunProcess(parent, timeline, stats) {
     if (item.includeReasoning !== false && typeof appendMessageReasoning === "function") appendMessageReasoning(entry, item.reasoningMessage || item.message);
     var isCurrent = stats.current && activityContains(item.activity, stats.current);
     entry.agentReconcileKey = activityTimelineKey(item.activity) + ":" + (messageId(item.message) || item.index);
-    entry.agentReconcileSignature = JSON.stringify([item.activity, item.reasoningMessage || item.message,
+    entry.agentReconcileSignature = JSON.stringify([item.activity, item.reasoningMessage || item.message, item.failureDetail,
       !!isCurrent, !!stats.liveFeed, !!stats.terminal]);
     var activityContext = {
       messageId: messageId(item.message),
       index: item.index,
       message: item.message,
+      failureDetail: item.failureDetail,
       currentActivity: stats.current,
       renderInlineArtifacts: false,
       liveFeed: !!stats.liveFeed,
@@ -61,6 +62,10 @@ function collapseAgentTimelineItems(timeline) {
     var key = activityTimelineKey(item.activity);
     var existingIndex = latestByKey[key];
     if (existingIndex !== undefined) {
+      if (activityKind(item.activity) === "model_attempt") {
+        if (activityStatus(item.activity) !== "unsaved") result[existingIndex] = nextItem;
+        return;
+      }
       if (isAmbientAgentActivity(item.activity) && isAmbientAgentActivity(result[existingIndex].activity)) {
         result.splice(existingIndex, 1);
         Object.keys(latestByKey).forEach(function (knownKey) {
@@ -82,19 +87,7 @@ function collapseAgentTimelineItems(timeline) {
     latestByKey[key] = result.length;
     result.push(nextItem);
   });
-  var retainedRuns = Object.create(null);
-  result.forEach(function (item) {
-    if (activityKind(item.activity) !== "model_attempt") return;
-    var runId = activityValue(item.activity, "RunId", "runId", "") || messageRunId(item.message);
-    if (runId) retainedRuns[runId] = true;
-  });
-  // The retained attempt already explains the rejected model body and transport
-  // cancellation. Its terminal diagnostic only repeats the same run outcome.
-  return result.filter(function (item) {
-    if (activityKind(item.activity) !== "diagnostic" || activityStatus(item.activity) !== "cancelled") return true;
-    var runId = activityValue(item.activity, "RunId", "runId", "") || messageRunId(item.message);
-    return !runId || !retainedRuns[runId];
-  });
+  return result;
 }
 
 function activityContains(activity, target) {
@@ -309,6 +302,15 @@ function appendAgentStepReason(parent, step) {
   parent.appendChild(line);
 }
 
+function appendAgentStepNarration(section, step) {
+  var reasoningMessage = step.marker && (step.marker.reasoningMessage || step.marker.message);
+  var hasReasoning = typeof messageHasReasoning === "function" && messageHasReasoning(reasoningMessage);
+  if (hasReasoning && typeof appendMessageReasoning === "function") appendMessageReasoning(section, reasoningMessage);
+  appendAgentStepMessage(section, step.message, step.marker);
+  appendAgentStepReason(section, step);
+  return hasReasoning;
+}
+
 // Presentation groups follow comments; model-step and call identities stay intact.
 function groupAgentRunUpdates(steps) {
   var groups = [];
@@ -336,38 +338,49 @@ function appendAgentActionStage(parent, actions, stats) {
   }
   var details = document.createElement("details");
   var active = !!stats.current && actions.some(function (item) { return activityContains(item.activity, stats.current) && activityPresentationState(item.activity) === "running"; });
-  var issues = actions.filter(function (item) { return ["failed", "warning", "unknown", "partial", "cancelled"].indexOf(activityPresentationState(item.activity)) >= 0; });
   details.className = "agent-run-history agent-action-stage " + (active ? "agent-active-actions" : "agent-completed-actions");
-  details.open = active || issues.length > 0;
+  details.defaultStageOpen = active;
+  details.open = details.defaultStageOpen;
   details.setAttribute("data-disclosure-key", "actions:" + activityTimelineKey(actions[0].activity));
   var summary = document.createElement("summary");
   summary.className = "agent-run-history-summary";
+  var operation = activityOperation(actions[0].activity);
+  var forms = { read: ["чтение", "чтения", "чтений"], search: ["поиск", "поиска", "поисков"],
+    check: ["проверка", "проверки", "проверок"] }[operation];
+  appendAgentStageSymbol(summary, forms ? activityOperationIcon(actions[0].activity)
+    : (window.RNAssistantIcons ? window.RNAssistantIcons.render("layers") : '<svg data-rna-icon="layers"></svg>'));
+  var copy = document.createElement("span");
+  copy.className = "agent-run-history-copy";
+  var title = document.createElement("span");
+  title.className = "agent-run-history-title";
+  title.textContent = active ? activityPrimaryText(stats.current)
+    : forms ? agentCountText(actions.length, forms[0], forms[1], forms[2]) : "Инструменты";
+  copy.appendChild(title);
+  if (active || !forms) {
+    var count = document.createElement("span");
+    count.className = "agent-work-count";
+    count.textContent = agentActionCountText(actions.length);
+    copy.appendChild(count);
+  }
+  summary.appendChild(copy);
+  appendChatDisclosureCaret(summary);
+  details.appendChild(summary);
+  appendAgentRunProcess(details, actions, stats);
+  details.addEventListener("toggle", function (event) {
+    if (!event.target.open || !event.target.classList.contains("agent-activity-toggle")) return;
+    details.querySelectorAll(".agent-activity-toggle[open]").forEach(function (action) {
+      if (action !== event.target) action.open = false;
+    });
+  }, true);
+  parent.appendChild(details);
+}
+
+function appendAgentStageSymbol(summary, markup) {
   var symbol = document.createElement("span");
   symbol.className = "agent-stage-symbol";
   symbol.setAttribute("aria-hidden", "true");
-  symbol.innerHTML = window.RNAssistantIcons ? window.RNAssistantIcons.render("layers") : '<svg data-rna-icon="layers"></svg>';
+  symbol.innerHTML = markup;
   summary.appendChild(symbol);
-  var title = document.createElement("span");
-  title.className = "agent-run-history-title" + (active ? " agent-status-shimmer" : "");
-  title.textContent = activityPrimaryText(active ? stats.current : actions[0].activity);
-  summary.appendChild(title);
-  var count = document.createElement("span");
-  count.className = "agent-work-count";
-  count.textContent = agentActionCountText(actions.length);
-  summary.appendChild(count);
-  if (issues.length) {
-    var issue = document.createElement("span");
-    issue.className = "agent-run-history-issues";
-    issue.textContent = "Есть замечания";
-    summary.appendChild(issue);
-  }
-  var caret = document.createElement("span");
-  caret.className = "agent-run-history-caret";
-  caret.setAttribute("aria-hidden", "true");
-  summary.appendChild(caret);
-  details.appendChild(summary);
-  appendAgentRunProcess(details, actions, stats);
-  parent.appendChild(details);
 }
 
 function appendLiveAgentStep(parent, step, isLast, suppressAmbient, suppressArtifacts, terminal, suppressReasoning, messagePresentation) {
@@ -375,7 +388,8 @@ function appendLiveAgentStep(parent, step, isLast, suppressAmbient, suppressArti
   function append(item, activity, nested) {
     if (activityKind(activity) !== "step" && activityKind(activity) !== "group") {
       actions.push({ message: item.message, index: item.index, activity: activity,
-        reasoningMessage: item.reasoningMessage, includeReasoning: !nested && !suppressReasoning });
+        reasoningMessage: item.reasoningMessage, includeReasoning: !nested && !suppressReasoning,
+        failureDetail: item.failureDetail });
     }
     activityChildren(activity).forEach(function (child) { append(item, child, true); });
   }
@@ -396,10 +410,11 @@ function appendLiveAgentStep(parent, step, isLast, suppressAmbient, suppressArti
   }
   actions.forEach(function (item) {
     var kind = activityKind(item.activity);
-    var presentation = activityPresentationState(item.activity);
+    var status = activityPresentationState(item.activity);
     var groupable = (kind === "tool" || kind === "control") &&
-      activityToolId(item.activity) !== "core.ask" && presentation !== "waiting";
+      activityToolId(item.activity) !== "core.ask" && (status === "completed" || status === "running");
     if (groupable) {
+      if (adjacent.length && activityOperation(adjacent[0].activity) !== activityOperation(item.activity)) flush();
       adjacent.push(item);
     } else {
       flush();
@@ -441,9 +456,12 @@ function appendAgentRunSummaryState(summary, status) {
   summary.appendChild(mark);
 }
 
-function appendAgentRunOverview(parent, steps, timeline, stats) {
+function appendAgentRunOverview(parent, steps, timeline, stats, attempts, includeNarration) {
+  attempts = attempts || [];
   var actionCount = agentToolCallCount(timeline);
-  if (!actionCount && !(steps || []).some(function (step) { return (step.items || []).length; })) return null;
+  if (!attempts.length && !actionCount && !steps.some(function (step) {
+    return step.items.length || includeNarration && (step.message || step.reason || step.marker && step.marker.reasoningMessage);
+  })) return null;
   var details = document.createElement("details");
   details.className = "agent-run-history agent-run-overview status-" + stats.status;
   details.setAttribute("data-disclosure-key", "overview");
@@ -451,34 +469,42 @@ function appendAgentRunOverview(parent, steps, timeline, stats) {
 
   var summary = document.createElement("summary");
   summary.className = "agent-run-history-summary";
+  appendAgentStageSymbol(summary, window.RNAssistantIcons ? window.RNAssistantIcons.render("clock") : '<svg data-rna-icon="clock"></svg>');
+  var copy = document.createElement("span");
+  copy.className = "agent-run-history-copy";
   var title = document.createElement("span");
   title.className = "agent-run-history-title";
-  title.textContent = actionCount
-    ? (stats.elapsed ? "Работа заняла " + stats.elapsed : "Ход работы")
-    : "Ход работы";
-  if (actionCount) {
+  title.textContent = "Ход работы";
+  copy.appendChild(title);
+  var labels = [];
+  if (attempts.length) labels.push(agentCountText(attempts.length, "попытка", "попытки", "попыток"));
+  if (actionCount) labels.push(agentActionCountText(actionCount));
+  if (stats.elapsed && includeNarration) labels.push(stats.elapsed);
+  labels.forEach(function (label) {
     var count = document.createElement("span");
     count.className = "agent-work-count";
-    count.textContent = agentActionCountText(actionCount);
-    summary.appendChild(title);
-    summary.appendChild(count);
-  }
-  if (!actionCount) summary.appendChild(title);
-  if (timeline.some(function (item) { return ["failed", "warning", "unknown", "partial"].indexOf(activityPresentationState(item.activity)) >= 0; })) {
+    count.textContent = label;
+    copy.appendChild(count);
+  });
+  var issueText = attempts.some(function (item) { return activityStatus(item.activity) === "unsaved"; }) ? "Не сохранено" : "";
+  if (!issueText && stats.runViewState && stats.runViewState.executionHealth === "unknown")
+    issueText = "Есть действия с неизвестным результатом";
+  if (!issueText && timeline.some(function (item) {
+    return ["failed", "warning", "unknown", "partial"].indexOf(activityPresentationState(item.activity)) >= 0;
+  })) issueText = "Есть замечания";
+  if (issueText) {
     var issues = document.createElement("span");
     issues.className = "agent-run-history-issues";
-    issues.textContent = "Есть замечания";
-    summary.appendChild(issues);
+    issues.textContent = issueText;
+    copy.appendChild(issues);
   }
-  appendAgentRunSummaryState(summary,
+  if (steps.length) appendAgentRunSummaryState(copy,
     stats.status === "failed" && stats.runViewState && stats.runViewState.executionHealth === "unknown"
       ? "warning" : stats.status);
-  var caret = document.createElement("span");
-  caret.className = "agent-run-history-caret";
-  caret.setAttribute("aria-hidden", "true");
-  summary.appendChild(caret);
-  summary.setAttribute("aria-label", title.textContent + (actionCount ? ". " + agentActionCountText(actionCount) : ""));
-  summary.title = actionCount ? agentActionCountText(actionCount) : "Показать шаги запуска";
+  summary.appendChild(copy);
+  appendChatDisclosureCaret(summary);
+  summary.setAttribute("aria-label", [title.textContent].concat(labels, issueText || []).join(". "));
+  summary.title = labels.length ? labels.join(" · ") : "Показать шаги запуска";
   details.appendChild(summary);
 
   var content = null;
@@ -486,16 +512,14 @@ function appendAgentRunOverview(parent, steps, timeline, stats) {
     if (content) return;
     content = document.createElement("div");
     content.className = "agent-run-history-content agent-run-overview-content";
-    (steps || []).forEach(function (step) {
-      var historyItems = (step.items || []).filter(function (item) {
-        return activityKind(item.activity) !== "step";
-      });
-      if (!historyItems.length) return;
+    steps.forEach(function (step) {
       var section = document.createElement("section");
       section.className = "agent-model-step agent-model-step-history";
-      appendLiveAgentStep(section, { items: historyItems }, false, true, true, true, false, stats.presentation);
-      content.appendChild(section);
+      var hasReasoning = includeNarration && appendAgentStepNarration(section, step);
+      appendLiveAgentStep(section, step, false, true, true, true, hasReasoning, stats.presentation);
+      if (section.childNodes.length) content.appendChild(section);
     });
+    if (attempts.length) appendAgentRunProcess(content, attempts, stats);
     if (!content.childNodes.length) {
       var empty = document.createElement("div");
       empty.className = "agent-run-empty";
@@ -512,6 +536,7 @@ function appendAgentRunOverview(parent, steps, timeline, stats) {
     if (details.open) details.ensureDisclosureContent();
     else if (content) {
       details.savedDisclosureState = typeof messageDisclosureSnapshot === "function" ? messageDisclosureSnapshot(content) : {};
+      if (typeof releaseMessageMediaThumbnails === "function") releaseMessageMediaThumbnails(content);
       if (typeof clearMarkdownEnhancements === "function") clearMarkdownEnhancements(content);
       details.removeChild(content);
       content = null;
@@ -522,21 +547,18 @@ function appendAgentRunOverview(parent, steps, timeline, stats) {
   return details;
 }
 
-function appendAgentRunViewState(parent, runViewState, retainedAttempt) {
+function appendAgentRunViewState(parent, runViewState) {
   // Effects and assessments remain in details. Only an actual interruption
   // needs a separate line, and a visible diagnostic already supplies that line.
   if (!runViewState || ["failed", "cancelled"].indexOf(runViewState.lifecycle) < 0) return;
-  if (runViewState.lifecycle === "cancelled" &&
-      (retainedAttempt || parent.querySelector(".kind-model_attempt"))) return;
-  var diagnostic = parent.querySelector(".kind-diagnostic");
-  if (diagnostic && diagnostic.getAttribute("data-failure-reason") === runViewState.reason) return;
+  if (parent.querySelector(".kind-diagnostic.status-" + runViewState.lifecycle)) return;
   var note = document.createElement("div");
   note.className = "message-outcome agent-run-notice " +
     (runViewState.lifecycle === "failed" ? "status-failed" : "status-history");
   note.setAttribute("role", "status");
   note.setAttribute("data-runtime-health", runViewState.executionHealth);
   note.textContent = runViewState.lifecycle === "failed"
-    ? window.RNAssistantRunViewState.failureReasonLabel(runViewState.reason) : "Выполнение отменено.";
+    ? window.RNAssistantRunViewState.failureReasonLabel(runViewState.reason, runViewState.narrative) : "Выполнение отменено.";
   parent.appendChild(note);
 }
 
@@ -551,8 +573,18 @@ function agentRunId(items, finalMessage) {
 function renderAgentRunArticle(run, presentation) {
   var items = run.items || [];
   var finalMessage = run.finalMessage || null;
-  var timeline = collectVisibleAgentTimelineItems(items);
-  var timingItems = timeline.slice();
+  var timingItems = collectVisibleAgentTimelineItems(items);
+  var attempts = [], timeline = [];
+  timingItems.forEach(function (item) {
+    (activityKind(item.activity) === "model_attempt" ? attempts : timeline).push(item);
+  });
+  var terminal = timeline[timeline.length - 1], lastAttempt = attempts[attempts.length - 1];
+  // The terminal finish rejection immediately follows the exact retained verdict.
+  if (terminal && lastAttempt && terminal.index === lastAttempt.index + 1 && activityKind(terminal.activity) === "diagnostic" &&
+      activityValue(terminal.activity, "ExecutionStatus", "executionStatus", "") === "repeated_finish_no_progress") {
+    var rejected = activityValue(lastAttempt.message, "RetainedAttempt", "retainedAttempt", null);
+    terminal.failureDetail = activityValue(rejected, "Explanation", "explanation", "");
+  }
   if (finalMessage) timingItems.push(finalMessage);
   var runViewState = agentRunViewState(items, finalMessage);
   var stats = agentRunStats(timingItems, !!finalMessage && !run.live, runViewState);
@@ -567,32 +599,27 @@ function renderAgentRunArticle(run, presentation) {
   var process = document.createElement("div");
   process.className = "agent-run-actions" + (finalMessage && agentToolCallCount(timeline) ? " has-actions" : "");
   var expanded = !finalMessage || run.live || (runViewState && ["running", "awaiting_user", "awaiting_confirmation"].indexOf(runViewState.lifecycle) >= 0);
-  // Accepted commentary and reasons stay visible; only completed action details
-  // fold into history. A terminal transition must not erase accepted text.
+  var foldNarration = !expanded && (!runViewState || runViewState.lifecycle === "completed");
   var updates = groupAgentRunUpdates(steps);
-  updates.forEach(function (step, stepIndex) {
+  if (!foldNarration) updates.forEach(function (step, stepIndex) {
     var section = document.createElement("section");
     section.className = "agent-model-step";
     section.agentReconcileKey = step.id;
     section.agentReconcileSignature = JSON.stringify([step.message, step.reason, step.items, step.ambient, step.marker,
       stepIndex === updates.length - 1, !!run.hasLiveDraft, !!run.live,
       !!run.suppressAmbient, runViewState && runViewState.lifecycle]);
-    var reasoningMessage = step.marker && (step.marker.reasoningMessage || step.marker.message);
-    var hasStepReasoning = typeof messageHasReasoning === "function" && messageHasReasoning(reasoningMessage);
-    if (hasStepReasoning && typeof appendMessageReasoning === "function") appendMessageReasoning(section, reasoningMessage);
-    appendAgentStepMessage(section, step.message, step.marker);
-    appendAgentStepReason(section, step);
+    var hasStepReasoning = appendAgentStepNarration(section, step);
     if (expanded) appendLiveAgentStep(section, step, stepIndex === updates.length - 1, run.suppressAmbient, false,
       !run.live && runViewState && ["failed", "cancelled", "completed"].indexOf(runViewState.lifecycle) >= 0, hasStepReasoning, presentation);
     if (section.childNodes.length) process.appendChild(section);
   });
-  if (!expanded) appendAgentRunOverview(process, steps, timeline, stats);
+  if (!expanded || attempts.length)
+    appendAgentRunOverview(process, expanded ? [] : updates, expanded ? [] : timeline, stats, attempts, foldNarration);
   if (run.live && run.executionQueued) process.appendChild(renderActivityRow({ Kind: "notice",
     Title: "Ожидаю свободный слот выполнения…", Status: "running", RunId: run.runId || agentRunId(items, finalMessage) }, true, false));
   if (process.childNodes.length || run.live) body.appendChild(process);
   // A terminal interruption stays visible even when the action trace is collapsed.
-  if (!run.live) appendAgentRunViewState(body, runViewState,
-    timeline.some(function (item) { return activityKind(item.activity) === "model_attempt"; }));
+  if (!run.live) appendAgentRunViewState(body, runViewState);
   if (finalMessage) {
     var finalSection = document.createElement("section");
     finalSection.className = "agent-final-step";

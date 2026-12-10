@@ -7,7 +7,6 @@ function renderActivityNode(activity, nested, current, context) {
   var operation = activityOperation(activity);
   node.className = "agent-activity kind-" + kind + " operation-" + operation +
     (nested ? " nested" : "") + (current ? " current" : "") + " status-" + status + " presentation-" + activityPresentationState(activity);
-  if (kind === "diagnostic") node.setAttribute("data-failure-reason", activityValue(activity, "ExecutionStatus", "executionStatus", ""));
 
   var expandable = activityHasDetails(activity, context);
   if (expandable) {
@@ -16,7 +15,7 @@ function renderActivityNode(activity, nested, current, context) {
     details.setAttribute("data-disclosure-key", "activity:" + activityTimelineKey(activity) + (status === "failed" ? ":failed" : ""));
     details.open = false;
     details.appendChild(renderActivityRow(activity, current, true, context));
-    if (activityToolId(activity)) {
+    if (activityToolId(activity) || kind === "model_attempt") {
       var built = false;
       details.addEventListener("toggle", function () {
         if (!details.open || built) return;
@@ -38,15 +37,18 @@ function renderActivityNode(activity, nested, current, context) {
 function renderActivityRow(activity, current, expandable, context) {
   var row = document.createElement(expandable ? "summary" : "div");
   var status = activityStatus(activity);
-  var title = activityPrimaryText(activity);
+  var isAttempt = activityKind(activity) === "model_attempt";
+  var attempt = isAttempt ? activityValue(context && context.message, "RetainedAttempt", "retainedAttempt", null) : null;
+  var title = isAttempt ? retainedAttemptLabel(attempt, status) : activityPrimaryText(activity);
   var comment = activityCommentText(activity);
   var time = activityTimeText(context);
   var presentation = activityPresentationState(activity);
-  var resultText = context && context.terminal && isActiveTimelineStatus(status) ? "Остановлено" : activityDisplayResult(activity);
-  if (activityToolId(activity) && (status === "failed" || status === "completed_with_errors") && presentation !== "unknown" && !activityInvocationCompleted(activity)) {
-    var failureMessage = String(activityResultMessage(activity) || "").replace(/\s+/g, " ").trim();
-    if (failureMessage) resultText = failureMessage.length > 170 ? failureMessage.slice(0, 167) + "…" : failureMessage;
-  }
+  var resultText = context && context.terminal && isActiveTimelineStatus(status) ? "Остановлено" : activityDisplayResult(activity, context);
+  var explanation = attempt ? activityValue(attempt, "Explanation", "explanation", "") : "";
+  if (activityToolId(activity) && (status === "failed" || status === "completed_with_errors") && presentation !== "unknown" && !activityInvocationCompleted(activity))
+    explanation = activityResultMessage(activity);
+  explanation = String(explanation || "").replace(/\s+/g, " ").trim();
+  if (explanation) resultText = explanation.length > 170 ? explanation.slice(0, 167) + "…" : explanation;
   if (activityToolId(activity) && status === "completed" && presentation !== "unknown") {
     var completed = activityCompletedRowCopy(activity, resultText);
     if (completed) { title = completed.title; resultText = completed.result; }
@@ -59,7 +61,7 @@ function renderActivityRow(activity, current, expandable, context) {
     (hideIcon ? " is-status-label" : "") +
     (activityToolId(activity) && (status === "failed" || status === "completed_with_errors") ? " is-failed-tool" : "") +
     (context && context.liveFeed && activity === context.currentActivity && status === "running" ? " is-live-current" : "");
-  row.title = [title, comment, resultText, agentStatusLabel(presentation), time].filter(Boolean).join(" · ");
+  row.title = [title, comment, resultText, isAttempt ? "" : agentStatusLabel(presentation), time].filter(Boolean).join(" · ");
 
   if (!hideIcon) {
     var mark = document.createElement("span");
@@ -95,14 +97,25 @@ function renderActivityRow(activity, current, expandable, context) {
     copy.appendChild(resultLine);
   }
   row.appendChild(copy);
-
-  if (expandable) {
-    var caret = document.createElement("span");
-    caret.className = "agent-activity-caret";
-    caret.setAttribute("aria-hidden", "true");
-    copy.appendChild(caret);
-  }
+  if (expandable) appendChatDisclosureCaret(row);
   return row;
+}
+
+function retainedAttemptLabel(attempt, status) {
+  var body = activityValue(attempt, "Body", "body", null);
+  // Numeric values are the wire enums of RetainedModelAttempt and ConversationAttemptSnapshot.
+  var runtime = activityValue(attempt, "Runtime", "runtime", null);
+  var protocol = activityValue(attempt, "Protocol", "protocol", null);
+  var transport = activityValue(body, "TransportOutcome", "transportOutcome", null);
+  var label = "Попытка прервана";
+  if (runtime === 1 || transport === 2) label = "Запрос отменён";
+  else if (runtime === 2) label = "Попытка заменена";
+  else if (transport === 3) label = "Сбой запроса";
+  else if (activityValue(body, "Refusal", "refusal", "")) label = "Отказ провайдера";
+  else if (activityValue(body, "OutputTruncated", "outputTruncated", false)) label = "Ответ обрезан";
+  else if (protocol === 2) label = "Ответ отклонён протоколом";
+  else if (protocol === 1) label = "Решение отклонено при проверке";
+  return status === "unsaved" ? label + " · Не сохранено" : label;
 }
 
 function activityCompletedRowCopy(activity, result) {
@@ -153,7 +166,8 @@ function activityOperationIcon(activity) {
 }
 
 function activityPrimaryText(activity) {
-  if (activityKind(activity) === "diagnostic") return "Выполнение";
+  if (activityKind(activity) === "diagnostic")
+    return activityValue(activity, "ExecutionStatus", "executionStatus", "") === "repeated_finish_no_progress" ? "Итог не подтверждён" : "Выполнение";
   if (activityToolId(activity)) {
     var summary = activityTypedResultSummary(activity);
     if (activityToolId(activity) === "core.tools.read" && summary) {
@@ -363,7 +377,7 @@ function activityPresentationState(activity) {
   return status;
 }
 
-function activityDisplayResult(activity) {
+function activityDisplayResult(activity, context) {
   var status = activityStatus(activity);
   var evidence = activityValue(activity, "ExecutionEvidence", "executionEvidence", null);
   var effect = activityValue(evidence, "Effect", "effect", "");
@@ -375,7 +389,7 @@ function activityDisplayResult(activity) {
     ? "Жду ответа" : "Жду подтверждения";
   if (status === "cancelled") return "Отменено";
   if (activityKind(activity) === "diagnostic" && status === "failed") return window.RNAssistantRunViewState.failureReasonLabel(
-    activityValue(activity, "ExecutionStatus", "executionStatus", ""));
+    activityValue(activity, "ExecutionStatus", "executionStatus", ""), context && context.failureDetail || activityResultMessage(activity));
   var code = String(activityValue(activity, "ErrorCode", "errorCode", "") || "").toLowerCase();
   if (dispatch === "NotDispatched" && code === "excel_sheet_already_exists") return "Лист уже существует. Создание не выполнено.";
   if (status === "failed" || status === "completed_with_errors") {

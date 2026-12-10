@@ -7,7 +7,24 @@ const { withPreviewPage } = require('./preview-session');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForFunction(() => state.activeChatId === 'preview-chat' && !state.initializePromise);
   const input = page.locator('.conversation-panel:visible [data-chat-node="chatInput"]');
+  const assertChatColumn = async () => {
+    const column = await input.evaluate(node => {
+      const panel = node.closest('.conversation-panel');
+      const transcript = panel.querySelector('.messages');
+      const message = transcript.querySelector('.message');
+      const composer = node.closest('.composer');
+      return {left: message.getBoundingClientRect().left - composer.getBoundingClientRect().left,
+        message: message.offsetWidth, composer: composer.offsetWidth,
+        scrollbar: transcript.offsetWidth - transcript.clientWidth,
+        gutter: parseFloat(getComputedStyle(transcript).paddingInlineStart)};
+    });
+    assert.ok(Math.abs(column.left) <= 1, 'the message and composer share a left edge');
+    assert.ok(Math.abs(column.message - column.composer) <= Math.max(1, column.scrollbar));
+    assert.ok(column.composer <= 744);
+    if (column.composer < 740) assert.ok(column.gutter >= 12 && column.gutter <= 16);
+  };
   await input.fill('Черновик чата во время работы Browser');
+  await assertChatColumn();
   await input.evaluate(node => node.setSelectionRange(2, 7));
   await page.evaluate(() => {
     const original = send;
@@ -60,6 +77,7 @@ const { withPreviewPage } = require('./preview-session');
   });
   let placement = await groups();
   assert.ok(placement.chat && placement.browser.x > placement.chat.x, 'agent page opens on the right');
+  await assertChatColumn();
   assert.deepEqual(await input.evaluate(node => [document.activeElement === node, node.selectionStart, node.selectionEnd]), [true, 2, 7]);
   const first = await page.evaluate(() => agentOpen.calls.find(call => call.action === 'Attach'));
   assert.equal(first.operationId, 'exact-operation');
@@ -100,6 +118,7 @@ const { withPreviewPage } = require('./preview-session');
   });
   placement = await groups();
   assert.ok(placement.browser.y > placement.chat.y, 'tall narrow Dock puts Browser under the chat');
+  await assertChatColumn();
   if (process.env.RNA_DOCK_REVIEW) await page.screenshot({ path: process.env.RNA_DOCK_REVIEW + '/agent-narrow.png' });
   await page.evaluate(() => {
     RNAssistantShellLayout.setNavigationOpen(true, false);

@@ -211,6 +211,14 @@
     return window.RNAssistantIcons && window.RNAssistantIcons.has(name) ? window.RNAssistantIcons.render(name) : "";
   };
 
+  window.appendChatDisclosureCaret = function (summary) {
+    var caret = document.createElement("span");
+    caret.className = "chat-disclosure-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.innerHTML = iconSvg("right");
+    summary.appendChild(caret);
+  };
+
   window.smallIconButton = function (title, icon, onClick) {
     var button = document.createElement("button");
     button.type = "button";

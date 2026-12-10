@@ -112,8 +112,7 @@ assert.equal(walk(box).filter(n => n.classList.contains("agent-final-step")).len
 const completedOverview = walk(box).find(n => n.classList.contains("agent-run-overview"));
 assert.ok(completedOverview, "completed run keeps its expandable action history");
 assert.equal(completedOverview.open, false);
-assert.deepEqual(visibleStepMessages(box), ["Narration s1", "Narration s2"],
-  "completion keeps accepted commentary visible while folding action details");
+assert.deepEqual(visibleStepMessages(box), [], "completion folds accepted commentary together with its actions");
 completedOverview.open = true; completedOverview.listeners.toggle();
 assert.deepEqual(visibleStepMessages(box), ["Narration s1", "Narration s2"],
   "expanding actions restores each original model comment once");
@@ -125,8 +124,7 @@ completedOverview.open = true; completedOverview.listeners.toggle();
 assert.equal(walk(completedOverview).filter(n => n.classList.contains("agent-model-step-history")).length, 2,
   "every saved step can be reopened after completion");
 ctx.resetRenderedMessageUnits(box); render();
-assert.deepEqual(visibleStepMessages(box), ["Narration s1", "Narration s2"],
-  "reload keeps accepted commentary without prior DOM state");
+assert.deepEqual(visibleStepMessages(box), [], "reload restores the collapsed overview");
 const restoredOverview = walk(box).find(n => n.classList.contains("agent-run-overview"));
 restoredOverview.open = true; restoredOverview.listeners.toggle();
 assert.deepEqual(visibleStepMessages(box), ["Narration s1", "Narration s2"],
@@ -273,7 +271,8 @@ for (const extra of [
   const activity = Object.assign(action("next", "next", "running", '{}'), extra, { StepMessage: "" });
   const article = ctx.renderAgentRunArticle({ live: true, items: preparation.concat({ activity, message: message(activity, 3), index: 3 }) });
   const completed = article.querySelector(".agent-action-stage");
-  assert.equal(completed.querySelectorAll(".kind-tool").length, extra.Status === "waiting" ? 3 : 4, "adjacent actions share a stage; confirmation remains outside");
+  assert.equal(completed.querySelectorAll(".kind-tool").length, extra.Status === "running" ? 4 : 3,
+    "current work can join its stage; confirmation, failures and unverified results stay outside");
   assert.equal(article.querySelectorAll(".kind-tool").length, 4, "attention and current activity remain outside the disclosure");
   assert.equal(article.querySelectorAll(".agent-model-step").length, 1);
 }
@@ -286,12 +285,11 @@ for (const lifecycle of ["completed", "cancelled"]) {
   const article = ctx.renderAgentRunArticle({ items: preparation.concat({ activity: nextFinding }),
     finalMessage: { message: { Id: "terminal", Role: "assistant", RunId: "r", Content: "Final answer",
       RunViewState: Object.assign({}, view, { Lifecycle: lifecycle }) }, index: 4 } });
-  assert.deepEqual(visibleStepMessages(article), preparation.map(item => item.activity.StepMessage)
-    .filter(Boolean).concat(nextFinding.StepMessage), "accepted commentary stays visible after " + lifecycle);
+  const commentary = [preparation[0].activity.StepMessage, nextFinding.StepMessage];
+  assert.deepEqual(visibleStepMessages(article), lifecycle === "completed" ? [] : commentary);
   const history = walk(article).find(n => n.classList.contains("agent-run-overview"));
   history.open = true; history.listeners.toggle();
-  assert.deepEqual(visibleStepMessages(article), preparation.map(item => item.activity.StepMessage)
-    .filter(Boolean).concat(nextFinding.StepMessage),
+  assert.deepEqual(visibleStepMessages(article), commentary,
     "expanded history keeps the original comments after " + lifecycle);
 }
 assert.equal(JSON.stringify(preparation), originalPreparation, "presentation never changes the stored step identities or comments");
@@ -299,10 +297,11 @@ const reflection = { Kind: "step", RunId: "r", StepId: "reflection-1", StepMessa
   Title: "Промежуточное решение", Status: "completed" };
 const reflectedArticle = ctx.renderAgentRunArticle({ items: [{ activity: reflection, message: message(reflection, 0), index: 0 }],
   finalMessage: { message: { Id: "reflected-final", Role: "assistant", RunId: "r", Content: "Ответ готов." }, index: 1 } });
-assert.equal(reflectedArticle.querySelector(".agent-run-overview"), null,
-  "a reflection without actions needs no empty history disclosure");
+const reflectedOverview = reflectedArticle.querySelector(".agent-run-overview");
+assert.deepEqual(visibleStepMessages(reflectedArticle), [], "reflection folds even when there were no tools");
+reflectedOverview.open = true; reflectedOverview.listeners.toggle();
 assert.deepEqual(visibleStepMessages(reflectedArticle), ["Проверю результат ещё раз."],
-  "accepted reflection remains visible in the transcript");
+  "accepted reflection remains available in the history");
 const reflections = ["Проверю исходные данные.", "Проверю исходные данные."].map(function (text, index) {
   const activity = { Kind: "step", RunId: "r", StepMessage: text,
     Title: "Промежуточное решение", Status: "completed" };
@@ -310,6 +309,8 @@ const reflections = ["Проверю исходные данные.", "Пров�
 });
 const repeatedReflectionArticle = ctx.renderAgentRunArticle({ items: reflections,
   finalMessage: { message: { Id: "reflection-final", Role: "assistant", RunId: "r", Content: "Готово." }, index: 2 } });
+const repeatedOverview = repeatedReflectionArticle.querySelector(".agent-run-overview");
+repeatedOverview.open = true; repeatedOverview.listeners.toggle();
 assert.deepEqual(visibleStepMessages(repeatedReflectionArticle), ["Проверю исходные данные.", "Проверю исходные данные."],
   "distinct accepted reflections do not collapse when their text repeats");
 console.log("PASS live projection: silent steps fold below commentary while active work and attention stay visible");

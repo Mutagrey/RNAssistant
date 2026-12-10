@@ -35,7 +35,8 @@
   }
   function modelOutput(preview) {
     var ended = !!field(preview, "transportEnded"), content = field(preview, "message") || "";
-    return { content: content, reason: field(preview, "reason") || "", decision: field(preview, "decision") || "",
+    return { attemptId: field(preview, "attemptId") || "", content: content,
+      reason: field(preview, "reason") || "", decision: field(preview, "decision") || "",
       refusal: field(preview, "refusal") || "", reasoning: field(preview, "reasoning") || "",
       reasoningComplete: ended, reasoningTruncated: !!field(preview, "reasoningTruncated"),
       messageTruncated: !!field(preview, "messageTruncated"), reasonTruncated: !!field(preview, "reasonTruncated"),

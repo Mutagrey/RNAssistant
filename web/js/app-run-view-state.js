@@ -197,6 +197,7 @@
       infrastructure: "Не удалось выполнить запрос к модели.",
       provider_refused: "Сервис модели отклонил запрос.",
       missing_model_result: "Модель не вернула ответ.",
+      attempt_not_saved: "Не удалось сохранить попытку ответа.",
       protocolexhausted: "Модель не вернула допустимый ответ после нескольких попыток.",
       reflectiondisabled: "Рефлексия отключена. Модель вернула недопустимое действие; корректировка не запрашивалась.",
       invalid_model_response: "Модель не вернула ответ в нужном формате.",
@@ -211,15 +212,16 @@
       no_tool_progress: "Модель повторила описание прогресса без действия или завершения. Запуск остановлен.",
       outputtruncated: "Ответ модели обрезан по лимиту выходных токенов. Увеличьте лимит ответа или уменьшите объём изменения.",
       repeated_unknown_tool_call: "Результат предыдущего действия неизвестен — проверьте документ перед повтором.",
-      repeated_finish_no_progress: "Итог трижды отклонён проверкой выполнения без новых результатов. Запуск остановлен; последний ответ не принят.",
+      repeated_finish_no_progress: "Итог трижды отклонён по одной причине без новых результатов. Запуск остановлен.",
       contradictory_outcome: "Итог отклонён: утверждения модели противоречат сведениям о выполнении.",
       invalid_finish_results: "Итог отклонён: структура критериев или ссылок не соответствует протоколу."
     };
     var key = String(reason || "").toLowerCase();
-    if (key === "protocolexhausted" && String(detail || "").trim()) {
+    var protocolFailure = key === "protocolexhausted" || key === "invalid_model_response";
+    if ((protocolFailure || key === "repeated_finish_no_progress") && String(detail || "").trim()) {
       var explanation = String(detail).replace(/\s+/g, " ").trim();
       if (explanation.length > 600) explanation = explanation.slice(0, 599) + "…";
-      return "Ответ модели отклонён: " + explanation;
+      return protocolFailure ? "Ответ модели отклонён. " + explanation : explanation;
     }
     return labels[key] || "Выполнение остановлено из-за ошибки. Подробности — в диагностике.";
   }

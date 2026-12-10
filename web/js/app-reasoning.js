@@ -20,10 +20,7 @@ function reasoningBlock(text, tokens, live, truncated) {
   var title = document.createElement("span");
   title.className = "reasoning-title";
   summary.appendChild(title);
-  var caret = document.createElement("span");
-  caret.className = "reasoning-caret";
-  caret.setAttribute("aria-hidden", "true");
-  summary.appendChild(caret);
+  appendChatDisclosureCaret(summary);
   details.appendChild(summary);
   updateReasoningBlock(details, text, tokens, live, truncated);
   return details;

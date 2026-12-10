@@ -304,15 +304,20 @@ Diagnostics navigation вызывает sync/pause/dispose: скрытая па�
 файлы и не применяет поздние ответы. Принятая очистка завершается независимо от
 видимости view. Детальный контракт — [Diagnostics](../diagnostics.md).
 
-W3 retained attempts (In Review, 2026-11-14): `ChatMessageViewDto.RetainedAttempt`
-поступает из обязательного kernel commit; общий `renderActivityNode` показывает
-его внутри run. Принятый snapshot не становится владельцем незаписанной истории:
-unsaved body остаётся только в существующей ограниченной live/view projection.
-Все sources используют ConversationModelProgress и одну проверку sequence/AttemptId/
-revision/frozen transport в ConversationState. RunOwner держит native preview;
-getChatState и Workspace read восстанавливают его через существующие observers.
-Office delta decoder и отдельный Workspace native cache/DTO удалены.
-Execution orchestration ещё требует объединения.
+`ChatMessageViewDto.RetainedAttempt` поступает из обязательного kernel commit.
+Общий `renderAgentRunArticle` направляет попытки в существующее раскрытие
+`appendAgentRunOverview`. Тип попытки берётся из статусов транспорта, протокола
+и runtime. Строка остановки использует сохранённую причину запуска.
+ConversationState проверяет sequence, AttemptId, revision и завершение транспорта.
+Лента убирает замороженный черновик при появлении сохранённой попытки того же run
+и AttemptId. RunOwner держит preview и несохранённое тело для возврата во view.
+`getChatState` и Workspace read восстанавливают их через существующие observers.
+
+Общий `app-agent.js` группирует соседние действия по виду операции. Вложенное
+раскрытие действует внутри этапа. После принятого итога общего запуска
+`appendAgentRunOverview` лениво строит пояснения и действия вместе. Подтверждения,
+ошибки и неизвестный эффект текущих действий доступны вне свёрнутой группы.
+При сворачивании сфокусированного действия фокус переходит к сводке запуска.
 
 
 ## Адресные чтения чата — In Review, 2026-11-14

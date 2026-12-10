@@ -53,8 +53,14 @@
           var tr = node("tr"); item.forEach(function (value) { tr.appendChild(node("td", "", value)); }); target.appendChild(tr);
         } else {
           var entry = node(item.detail ? "details" : "div", "tool-result-item");
-          entry.appendChild(node(item.detail ? "summary" : "div", item.source ? "tool-source-caption" : "", item.source ? sourceLabel(item.source) : item.title));
-          if (item.detail) entry.appendChild(node("pre", "", item.detail));
+          var label = node("span", item.source ? "tool-source-caption" : "", item.source ? sourceLabel(item.source) : item.title);
+          if (item.detail) {
+            var summary = node("summary");
+            appendChatDisclosureCaret(summary);
+            summary.appendChild(label);
+            entry.appendChild(summary);
+            entry.appendChild(node("pre", "", item.detail));
+          } else entry.appendChild(label);
           target.appendChild(entry);
         }
       }

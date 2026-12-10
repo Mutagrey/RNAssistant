@@ -53,6 +53,7 @@
   --text-lg: 16px;
   --text-title: 24px;
   --line-height-heading: 1.35;
+  --chat-column-width: 744px;
   --chat-empty-width: 440px;
   --chat-empty-icon-size: 29px;
   --chat-empty-title-size: 20px;
