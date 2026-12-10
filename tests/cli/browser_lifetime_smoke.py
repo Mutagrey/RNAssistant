@@ -9,7 +9,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from interactive_smoke import Scenario
+from cli_scenario import Scenario
 from resource_preview_smoke import finish_preview, start_preview
 from web_verifier_smoke import CLI, REPO
 

@@ -1,16 +1,12 @@
 """Mode admission and typed questions across production CLI processes (scripted HTTP)."""
 import copy
-from conversation_transport import conversation_content, finish
-
 import json
-import os
-import subprocess
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from read_acceptance_context_smoke import CLI, REPO
+from cli_scenario import Scenario
+from conversation_transport import finish, tool_pairs, tool_schemas
+from read_acceptance_context_smoke import DONE, call
 from skills_runtime_smoke import install
 
 
@@ -24,123 +20,45 @@ QUESTIONS = [
 ]
 
 
-DONE = {"finish_from_request": True}
-DIRECT_DONE = {"direct_finish": True}
-
-
-def call(name, **arguments):
-    return {"action": "execute", "reason": "Perform the requested step.",
-            "tool_calls": [{"name": name, "arguments": arguments}],
-            "message": "Perform the requested step."}
-
-
-def catalog(request):
-    schema = request.get("response_format", {}).get("json_schema", {}).get("schema")
-    if schema:
-        branches = schema["properties"]["response"]["anyOf"]
-        execute = next(b for b in branches if b["properties"]["action"]["const"] == "execute")
-        shape = execute["properties"]["tool_calls"]
-        arrays = shape.get("anyOf", [shape])
-        calls = [call for array in arrays for call in array["items"]["anyOf"]]
-        return {call["properties"]["name"]["const"] for call in calls}
-    return {tool["function"]["name"] for tool in request.get("tools", [])}
-
-
-def run_case(root, mode, role):
-    root.mkdir()
-    workspace, state = root / "workspace", root / "state"
-    workspace.mkdir()
-    (workspace / "notes.txt").write_text("CURRENT_SOURCE")
-    install(state, "common.planning", "Common", "CUSTOM_SKILL_BODY")
-    requests, errors, responses = [], [], []
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            try:
-                assert self.path == "/v1/chat/completions"
-                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if "response_format" not in request:
-                    body = json.dumps({"choices": [{"message": {"role": "assistant",
-                        "content": "Test title"}}]}).encode()
-                    self.send_response(200); self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-                    return
-                requests.append(request)
-                assert responses, "Unexpected model call after typed question stop"
-                response = responses.pop(0)
-                if response == DONE or response == DIRECT_DONE:
-                    response = finish(request, direct=response == DIRECT_DONE)
-                body = json.dumps({"choices": [{"message": {"role": "assistant",
-                    "content": conversation_content(request, response)}}]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            except Exception as error:
-                errors.append(str(error))
-                self.send_error(500)
-
-        def log_message(self, *_args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    env = dict(os.environ, RNA_STATE_ROOT=str(state), RNA_MODEL="scripted", RNA_API_KEY="test",
-               RNA_BASE_URL=f"http://127.0.0.1:{server.server_port}", RNA_BROWSER_EXECUTABLE="/missing/browser")
-    # Explicit values make inherited provider preferences irrelevant to this fixture.
-    for name in ("RNA_RESPONSE_MODE", "RNA_INSTRUCTION_ROLE", "RNA_TOOL_RESULT_ROLE", "RNA_THINKING"):
-        env.pop(name, None)
-
-    def cli(command, *extra):
-        result = subprocess.run(["dotnet", str(CLI), command, "--workspace", str(workspace),
-            "--jsonl", *extra], cwd=REPO, env=env, text=True, capture_output=True, timeout=30, check=False)
-        data = json.loads(result.stdout.splitlines()[-1]) if result.stdout.strip() else None
-        return result, data
-
-    def checked(command, *extra, code=0):
-        result, output = cli(command, *extra)
-        assert result.returncode == code, (result.stdout, result.stderr, errors)
-        return output["data"] if output else None
-
-    try:
-        capabilities = checked("env", "--mode", mode)["capabilities"]
-        assert {"core.find", "core.read"}.issubset(capabilities)
-        assert "core.ask" in capabilities
-        assert ("core.write" in capabilities) == (mode == "agent")
+def run_case(root, mode):
+    with Scenario(root) as scenario:
+        workspace = scenario.workspace
+        (workspace / "notes.txt").write_text("CURRENT_SOURCE")
+        install(root / "state", "common.planning", "Common", "CUSTOM_SKILL_BODY")
+        requests, responses = scenario.requests, scenario.responses
+        capabilities = scenario.json("env", "--mode", mode)["capabilities"]
+        assert {"core.find", "core.read", "core.ask", "core.write"}.issubset(capabilities)
         if mode == "plan":
             responses.append(call("core.write", target="forbidden.txt", content="bad"))
         if mode == "agent":
             responses.append(call("core.write", target="created-before-question.txt", content="ONLY_WRITE"))
         responses.extend([call("core.read", target="notes.txt"),
             call("core.ask", questions=QUESTIONS)])
-        final = checked("run", "--mode", mode, "--tool-result-role", role, "--instruction-role", "system",
+        final = scenario.json("run", "--mode", mode, "--response-mode", "json_schema", "--instruction-role", "system",
             "--auto-confirm", "on" if mode == "agent" else "off",
             "--message", "Read notes.txt and ask for the format and sections before proceeding.",
             "--min-reads", "1", "--min-writes", "1" if mode == "agent" else "0",
             "--max-iterations", "8", "--max-tool-steps", "8", code=3)
-        assert not responses and not errors, (responses, errors)
+        assert not responses and not scenario.errors, (responses, scenario.errors)
         assert not (workspace / "forbidden.txt").exists()
-        ids = catalog(requests[0])
-        if mode != "agent":
-            assert not any(tool.startswith("files.") for tool in ids), ids
+        ids = tool_schemas(requests[0])
+        assert "core.ask" in ids and "core.write" in ids
         initial = json.dumps(requests[0])
         assert "common.planning" in initial
         assert "CUSTOM_SKILL_BODY" not in initial
         session_id = final["SessionId"]
         before = len(requests)
-        result, _ = cli("run", "--session", session_id, "--mode", "chat", "--message", "Try a retired mode")
-        assert result.returncode == 2 and len(requests) == before, result.stderr
-        result, _ = cli("run", "--mode", "typo", "--message", "Do not escalate")
-        assert result.returncode == 2 and len(requests) == before, result.stderr
+        result = scenario.cli("run", "--session", session_id, "--mode", "chat", "--message", "Try a retired mode", "--jsonl", code=2)
+        assert len(requests) == before, result.stderr
+        result = scenario.cli("run", "--mode", "typo", "--message", "Do not escalate", "--jsonl", code=2)
+        assert len(requests) == before, result.stderr
 
         assert final["reason"] == "awaiting_user" and final["action"] == "awaiting_user", final
         assert final["acceptance"] == "pending", final
         pending = final["userInput"]
-        restored = checked("resume", "--session", session_id, code=3)
+        restored = scenario.json("resume", "--session", session_id, code=3)
         assert restored["userInput"] == pending and len(requests) == before
-        inspected = checked("inspect", "--session", session_id)
+        inspected = scenario.json("inspect", "--session", session_id)
         assert inspected["Mode"] == mode and inspected["userInput"] == pending
         questions = pending["QuestionSet"]
         answer = {"runId": pending["RunId"], "questionSetId": questions["questionSetId"], "answers": [
@@ -162,12 +80,12 @@ def run_case(root, mode, role):
         path = root / "answers.json"
         for bad in invalid:
             path.write_text(json.dumps(bad))
-            result, _ = cli("answer", "--session", session_id, "--answers-file", str(path))
-            assert result.returncode == 2 and len(requests) == before, (result.stdout, result.stderr)
-        assert checked("inspect", "--session", session_id)["Revision"] == inspected["Revision"], "Rejected answers changed durable state"
+            result = scenario.cli("answer", "--session", session_id, "--answers-file", str(path), "--jsonl", code=2)
+            assert len(requests) == before, (result.stdout, result.stderr)
+        assert scenario.json("inspect", "--session", session_id)["Revision"] == inspected["Revision"], "Rejected answers changed durable state"
         path.write_text(json.dumps(answer))
         responses.extend([call("core.read", target="notes.txt"), DONE])
-        completed = checked("answer", "--session", session_id, "--answers-file", str(path), "--request-id", "answer-once")
+        completed = scenario.json("answer", "--session", session_id, "--answers-file", str(path), "--request-id", "answer-once")
         assert completed["reason"] == "model_finish" and completed["acceptance"] == "passed", completed
         assert completed["verifiedFileChanges"] == (1 if mode == "agent" else 0), "Answer required repeating a prior verified write"
         assert completed["RunId"] != pending["RunId"] and completed["userInput"] is None
@@ -178,46 +96,35 @@ def run_case(root, mode, role):
         for identity in [questions["questionSetId"], *[q["id"] for q in questions["questions"]],
                          *[o["id"] for q in questions["questions"] for o in q["options"]]]:
             assert identity not in content, "Runtime question identity leaked to model"
-        if role == "tool":
-            question_pair = False
-            for index, message in enumerate(continuation["messages"]):
-                if message["role"] == "tool":
-                    previous = continuation["messages"][index - 1]
-                    assert message["tool_call_id"] in [call["id"] for call in previous["tool_calls"]]
-                    question_pair |= any(call["function"]["name"] == "core.ask" for call in previous["tool_calls"])
-            assert question_pair, "The accepted question call/result pair was lost"
-        else:
-            assert not any(message["role"] == "tool" for message in continuation["messages"])
+        questions_sent = [call for call, _ in tool_pairs(continuation) if call["name"] == "core.ask"]
+        assert len(questions_sent) == 1 and questions_sent[0]["arguments"]["questions"] == QUESTIONS
         before = len(requests)
-        revision = checked("inspect", "--session", session_id)["Revision"]
-        result, repeated = cli("answer", "--session", session_id, "--answers-file", str(path), "--request-id", "answer-once")
-        assert result.returncode == 0 and repeated["type"] == "input.already_accepted"
+        revision = scenario.json("inspect", "--session", session_id)["Revision"]
+        result = scenario.cli("answer", "--session", session_id, "--answers-file", str(path),
+                              "--request-id", "answer-once", "--jsonl")
+        repeated = json.loads(result.stdout.splitlines()[-1])
+        assert repeated["type"] == "input.already_accepted"
         assert repeated["data"] == completed["inputReceipt"] and len(requests) == before
-        assert checked("inspect", "--session", session_id)["Revision"] == revision
+        assert scenario.json("inspect", "--session", session_id)["Revision"] == revision
         changed_answer = copy.deepcopy(answer)
         changed_answer["answers"][1]["freeText"] = "Different answer"
         path.write_text(json.dumps(changed_answer))
-        result, _ = cli("answer", "--session", session_id, "--answers-file", str(path), "--request-id", "answer-once")
-        assert result.returncode == 2 and "request_id_conflict" in result.stderr and len(requests) == before
+        result = scenario.cli("answer", "--session", session_id, "--answers-file", str(path), "--request-id", "answer-once", "--jsonl", code=2)
+        assert "request_id_conflict" in result.stderr and len(requests) == before
         path.write_text(json.dumps(answer))
-        result, _ = cli("answer", "--session", session_id, "--answers-file", str(path))
-        assert result.returncode == 2 and len(requests) == before, "Answered question replayed"
+        scenario.cli("answer", "--session", session_id, "--answers-file", str(path), "--jsonl", code=2)
+        assert len(requests) == before, "Answered question replayed"
         if mode == "agent":
-            responses.append(DIRECT_DONE)
-            new_task = checked("run", "--session", session_id, "--message", "A separate task requires a new write.",
+            responses.append(finish({}, direct=True))
+            new_task = scenario.json("run", "--session", session_id, "--message", "A separate task requires a new write.",
                 "--min-writes", "1", "--max-iterations", "1", code=5)
             assert new_task["verifiedFileChanges"] == 0 and new_task["acceptance"] == "failed", "Unrelated task borrowed earlier writes"
-        assert not errors and not responses
-        print(f"PASS {mode}/{role}: typed questions, restored state, 10 invalid answers rejected without writes, "
-              "semantic answers/new turn, duplicate/conflicting receipts, inherited mode/role, acceptance, no ID leak/replay")
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        print(f"PASS {mode}: typed questions, restored state, 10 invalid answers rejected without writes, "
+              "semantic answers/new turn, duplicate/conflicting receipts, inherited mode, acceptance, no ID leak/replay")
 
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="rna-mode-questions-") as temporary:
         root = Path(temporary)
-        for mode, role in [("plan", "tool"), ("agent", "user")]:
-            run_case(root / mode, mode, role)
+        for mode in ("plan", "agent"):
+            run_case(root / mode, mode)

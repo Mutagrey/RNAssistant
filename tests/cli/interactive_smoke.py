@@ -1,5 +1,5 @@
 """Real terminal/pipe CLI boundaries using controlled HTTP, not model qualification."""
-from conversation_transport import conversation_content, reply_to_title, tool_pairs
+from conversation_transport import tool_pairs
 import json
 import os
 import pty
@@ -9,13 +9,12 @@ import signal
 import shutil
 import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from read_acceptance_context_smoke import CLI, REPO, DONE, call
+from cli_scenario import REPO, Scenario
+from read_acceptance_context_smoke import DONE, call
 from mode_questions_smoke import QUESTIONS
 
 
@@ -65,57 +64,10 @@ class Terminal:
             self.master = None
 
 
-class Scenario:
+class TerminalScenario(Scenario):
     def __init__(self, root):
-        self.workspace = root / "workspace"
-        self.workspace.mkdir(parents=True)
-        self.responses, self.requests, self.errors, self.terminals = [], [], [], []
-        self.before_response = lambda: None
-        owner = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                try:
-                    assert self.path == "/v1/chat/completions"
-                    request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                    if reply_to_title(self, request):
-                        return
-                    owner.requests.append(request)
-                    owner.before_response()
-                    assert owner.responses, "Unexpected request after pause/terminal result"
-                    content = conversation_content(request, owner.responses.pop(0))
-                    body = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                except Exception as error:
-                    owner.errors.append(str(error))
-                    self.send_error(500)
-
-            def log_message(self, *_args):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("RNA_")}
-        self.env.update(RNA_STATE_ROOT=str(root / "state"), RNA_MODEL="scripted", RNA_API_KEY="test",
-                        RNA_BASE_URL=f"http://127.0.0.1:{self.server.server_port}", RNA_BROWSER_EXECUTABLE="/missing/browser")
-
-    def command(self, *args):
-        return ["dotnet", str(CLI), args[0], "--workspace", str(self.workspace), *args[1:]]
-
-    def cli(self, *args, code=0, input="", timeout=20):
-        result = subprocess.run(self.command(*args), env=self.env, cwd=REPO, input=input,
-                                text=True, capture_output=True, timeout=timeout)
-        assert result.returncode == code, (result.returncode, result.stdout, result.stderr, self.errors)
-        return result
-
-    def json(self, *args, **kwargs):
-        result = self.cli(*args, "--jsonl", **kwargs)
-        return json.loads(result.stdout.splitlines()[-1])["data"]
+        super().__init__(root)
+        self.terminals = []
 
     def terminal(self, *args):
         terminal = Terminal(self.command(*args), self.env)
@@ -126,9 +78,7 @@ class Scenario:
         for terminal in self.terminals:
             if terminal.master is not None:
                 terminal.close()
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
+        super().close()
 
 
 def questions_case(s):
@@ -298,12 +248,8 @@ def main():
         raise SystemExit("Usage: interactive_smoke.py [--browser-only]")
     with TemporaryDirectory(prefix="rna-interactive-") as folder:
         for name, run in cases:
-            scenario = Scenario(Path(folder) / name)
-            try:
+            with TerminalScenario(Path(folder) / name) as scenario:
                 run(scenario)
-                assert not scenario.responses and not scenario.errors, (scenario.responses, scenario.errors)
-            finally:
-                scenario.close()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Kill after completed reads; verify retained context and non-replaying recovery."""
 
-from conversation_transport import conversation_content
+from conversation_transport import conversation_content, reply_to_title, tool_pairs
 
 import json
 import os
@@ -26,15 +26,7 @@ def main():
         def do_POST(self):
             assert self.path == "/v1/chat/completions", self.path
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if "response_format" not in body:
-                content = "Test title"
-                response = json.dumps({"choices": [{"message": {"role": "assistant",
-                    "content": content}}]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(response)))
-                self.end_headers()
-                self.wfile.write(response)
+            if reply_to_title(self, body):
                 return
             requests.append(body)
             if len(requests) == 2:
@@ -48,10 +40,8 @@ def main():
                                           for name in ("seed.txt", "second.txt")],
                            "message": "Read the existing sources."}
             if len(requests) == 4:
-                content = {"action": "execute", "reason": "Inspect available files.",
-                           "tool_calls": [{"name": "core.find",
-                                           "arguments": {"query": "index.html"}}],
-                           "message": "Inspect available files."}
+                content = {"action": "execute", "reason": "Refresh the edited source.",
+                           "tool_calls": [{"name": "core.read", "arguments": {"target": "seed.txt"}}]}
             response = json.dumps({"choices": [{"message": {"role": "assistant", "content":
                 conversation_content(body, content)}}]}).encode()
             try:
@@ -87,7 +77,7 @@ def main():
 
             process = subprocess.Popen(["dotnet", str(CLI), "run", "--workspace", str(workspace),
                 "--message", "Create index.html from the two sources", "--expect-files", "index.html",
-                "--tool-result-role", "tool", "--jsonl"],
+                "--jsonl"],
                 cwd=REPO, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             assert entered.wait(10), "CLI did not reach the model endpoint"
             process.kill()
@@ -107,13 +97,14 @@ def main():
             assert recovery["data"]["possibleEffect"] is False, recovery
             assert recovery["data"]["acceptance"] == "unknown", recovery
             assert len(requests) == 2, "resume must not call the model"
+            assert len(tool_pairs(requests[1])) == 2
 
             again = cli("resume", "--workspace", str(workspace), "--session", session_id)
             assert again.returncode == 3 and json.loads(again.stdout)["type"] == "run.interrupted"
             assert len(requests) == 2, "repeat resume must not replay"
 
             continued = cli("run", "--workspace", str(workspace), "--session", session_id,
-                            "--message", "Continue only after my new input", "--tool-result-role", "tool")
+                            "--message", "Continue only after my new input")
             assert continued.returncode == 0, (continued.stdout, continued.stderr)
             result = json.loads(continued.stdout.splitlines()[-1])
             assert result["data"]["reason"] == "model_finish", result
@@ -134,6 +125,10 @@ def main():
             assert limited.returncode == 5, (limited.stdout, limited.stderr)
             assert json.loads(limited.stdout.splitlines()[-1])["data"]["reason"] == "iteration_limit"
             assert len(requests) == 4, "one model request within the explicit iteration limit"
+            refreshed = cli("run", "--workspace", str(workspace), "--session", session_id,
+                            "--message", "Report the current sources.")
+            assert refreshed.returncode == 0 and len(requests) == 5, (refreshed.stdout, refreshed.stderr)
+            assert "EXTERNALLY_CHANGED_SOURCE" in json.dumps(requests[-1])
             assert "FIRST_COMPLETED_READ_SENTINEL" not in json.dumps(requests[-1]), "Stale source bytes survived revalidation"
             assert "SECOND_COMPLETED_READ_SENTINEL" in json.dumps(requests[-1]), "Unchanged source was lost with the stale sibling"
             print("PASS interrupted CLI: completed batch reads survive restart, idempotent resume without replay, explicit input and run limit")

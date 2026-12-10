@@ -1,14 +1,11 @@
 """Published skills through the production CLI/compiler; scripted contract evidence."""
-from conversation_transport import conversation_content, reply_to_title
 import json
-import os
-import subprocess
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from read_acceptance_context_smoke import CLI, REPO, call, DONE, read_progress
+from cli_scenario import Scenario
+from conversation_transport import tool_pairs
+from read_acceptance_context_smoke import call, DONE, read_progress
 
 
 def install(state, skill_id, host, body, enabled=True):
@@ -22,86 +19,57 @@ def install(state, skill_id, host, body, enabled=True):
 
 
 def run_case(root):
-    workspace, state = root / "workspace", root / "state"
-    workspace.mkdir()
-    (workspace / "common.example").write_text("ORIGINAL_FILE_BYTES")
-    (workspace / "SKILL.md").write_text("WORKSPACE_FILE_IS_NOT_INSTALLED_INSTRUCTIONS")
-    draft = install(state, "common.example", "Common", "PUBLISHED_CORE_MARKER")
-    refs = draft.parent / "references"
-    refs.mkdir()
-    reference = refs / "details.md"
-    reference.write_text("PUBLISHED_REFERENCE_MARKER")
-    install(state, "workspace.extra", "Workspace", "WORKSPACE_HOST_BODY")
-    install(state, "excel.hidden", "Excel", "OFFICE_ONLY_BODY")
-    install(state, "common.disabled", "Common", "DISABLED_BODY", enabled=False)
-    install(state, "skills.workspace.files", "Common", "SHADOWED_BUILTIN_BODY")
-    requests, server_errors = [], []
-    responses = [
-        call("core.find", type="skill"),
-        call("core.read", type="skill", target="skills.workspace.files"),
-        call("core.read", type="skill", target="common.example"),
-        # A skill with the same semantic name does not authorize a file edit.
-        call("core.write", target="common.example", content="UNSAFE_REPLACEMENT"),
-        call("core.read", type="skill", target="common.example", referencePath="references/details.md"),
-        call("core.read", type="skill", target="workspace.extra"),
-        call("core.write", target="app.txt", content="first"),
-        call("core.read", target="app.txt"),
-        call("core.patch", targets=[{'target': 'app.txt', 'edits': [{'old': 'first', 'new': 'fixed'}]}]),
-        call("core.read", target="app.txt"),
-        DONE,
-        # Separate-process continuation reads the same committed publication,
-        # despite removal of the authoring package after its first capture.
-        call("core.read", type="skill", target="common.example"),
-        call("core.read", type="skill", target="common.example", referencePath="references/details.md"),
-        DONE,
-    ]
+    with Scenario(root) as scenario:
+        workspace, state = scenario.workspace, root / "state"
+        (workspace / "common.example").write_text("ORIGINAL_FILE_BYTES")
+        (workspace / "SKILL.md").write_text("WORKSPACE_FILE_IS_NOT_INSTALLED_INSTRUCTIONS")
+        draft = install(state, "common.example", "Common", "PUBLISHED_CORE_MARKER")
+        refs = draft.parent / "references"
+        refs.mkdir()
+        reference = refs / "details.md"
+        reference.write_text("PUBLISHED_REFERENCE_MARKER")
+        install(state, "workspace.extra", "Workspace", "WORKSPACE_HOST_BODY")
+        install(state, "excel.hidden", "Excel", "OFFICE_ONLY_BODY")
+        install(state, "common.disabled", "Common", "DISABLED_BODY", enabled=False)
+        install(state, "skills.workspace.files", "Common", "SHADOWED_BUILTIN_BODY")
+        requests = scenario.requests
+        responses = [
+            call("core.find", type="skill"),
+            call("core.read", type="skill", target="skills.workspace.files"),
+            call("core.read", type="skill", target="common.example"),
+            # A skill with the same semantic name does not authorize a file edit.
+            call("core.write", target="common.example", content="UNSAFE_REPLACEMENT"),
+            call("core.read", type="skill", target="common.example", referencePath="references/details.md"),
+            call("core.read", type="skill", target="workspace.extra"),
+            call("core.write", target="app.txt", content="first"),
+            call("core.read", target="app.txt"),
+            call("core.patch", targets=[{'target': 'app.txt', 'edits': [{'old': 'first', 'new': 'fixed'}]}]),
+            call("core.read", target="app.txt"),
+            DONE,
+            # Separate-process continuation reads the same committed publication,
+            # despite removal of the authoring package after its first capture.
+            call("core.read", type="skill", target="common.example"),
+            call("core.read", type="skill", target="common.example", referencePath="references/details.md"),
+            DONE,
+        ]
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            try:
-                assert self.path == "/v1/chat/completions"
-                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if reply_to_title(self, request): return
-                requests.append(request)
-                index = len(requests) - 1
-                if index == 0:
-                    draft.write_text(draft.read_text().replace("PUBLISHED_CORE_MARKER", "UNPUBLISHED_CORE_DRIFT"))
-                    reference.write_text("UNPUBLISHED_REFERENCE_DRIFT")
-                assert index < len(responses), "Unexpected extra agent loop"
-                body = json.dumps({"choices": [{"message": {"role": "assistant",
-                    "content": conversation_content(requests[-1], responses[index])}}]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            except Exception as error:
-                server_errors.append(str(error))
-                self.send_error(500)
+        def change_draft():
+            if len(requests) == 1:
+                draft.write_text(draft.read_text().replace("PUBLISHED_CORE_MARKER", "UNPUBLISHED_CORE_DRIFT"))
+                reference.write_text("UNPUBLISHED_REFERENCE_DRIFT")
 
-        def log_message(self, *_args):
-            pass
+        scenario.before_response = change_draft
+        scenario.responses.extend(responses)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    env = dict(os.environ, RNA_STATE_ROOT=str(state), RNA_MODEL="scripted", RNA_API_KEY="test",
-               RNA_BASE_URL=f"http://127.0.0.1:{server.server_port}")
+        def run(*extra, iterations="16", code=0):
+            return scenario.json("run", "--message", "Use installed instructions to create, repair and read app.txt.",
+                "--auto-confirm", "on", "--context-tokens", "32768", "--max-iterations", iterations,
+                "--max-tool-steps", "16", "--min-reads", "1", *extra, code=code, timeout=60)
 
-    def run(*extra, iterations="16"):
-        return subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace),
-            "--message", "Use installed instructions to create, repair and read app.txt.",
-            "--auto-confirm", "on", "--tool-result-role", "tool", "--context-tokens", "32768", "--max-iterations", iterations,
-            "--max-tool-steps", "16", "--min-reads", "1", "--jsonl", *extra],
-            cwd=REPO, env=env, text=True, capture_output=True, timeout=60, check=False)
+        def text_at(index):
+            return "\n".join(message.get("content") or "" for message in requests[index]["messages"])
 
-    def text_at(index):
-        return "\n".join(message.get("content") or "" for message in requests[index]["messages"])
-
-    try:
-        result = run("--expect-files", "app.txt", "--min-writes", "2")
-        assert result.returncode == 0, (result.stdout, result.stderr, server_errors)
-        final = json.loads(result.stdout.splitlines()[-1])["data"]
+        final = run("--expect-files", "app.txt", "--min-writes", "2")
         assert final["reason"] == "model_finish" and final["completeFileReads"] == 1, final
         assert len(requests) == 11, len(requests)
         assert (workspace / "app.txt").read_text() == "fixed"
@@ -119,40 +87,35 @@ def run_case(root):
         assert "PUBLISHED_REFERENCE_MARKER" in text_at(5)
         for index, request in enumerate(requests):
             assert read_progress(request)["currentCompleteFileReads"] == (1 if index in (8, 10) else 0), index
-        # Inspect the actual native call/result pair, not only durable records.
-        messages = [message for message in requests[3]["messages"]
-                    if message.get("role") != "developer"]
-        assert messages[-1]["role"] == "tool", messages[-1]
-        assert messages[-1]["tool_call_id"] == messages[-2]["tool_calls"][0]["id"]
-        assert json.loads(messages[-2]["tool_calls"][0]["function"]["arguments"])["type"] == "skill"
+        accepted, receipt = tool_pairs(requests[3])[-1]
+        assert accepted == {"name": "core.read", "arguments": {"type": "skill", "target": "common.example"}}
+        assert receipt["status"] == "ok"
         draft.unlink()
         reference.unlink()
-        again = run("--session", final["SessionId"], iterations="3")
-        assert again.returncode == 5, (again.stdout, again.stderr)
-        assert len(requests) == len(responses), (len(requests), server_errors)
-        assert "PUBLISHED_CORE_MARKER" in text_at(12) and "PUBLISHED_REFERENCE_MARKER" in text_at(13)
+        again = run("--session", final["SessionId"], iterations="3", code=5)
+        assert again["completeFileReads"] == 0 and again["acceptance"] == "failed", again
+        assert len(requests) == len(responses)
+        for index, marker in ((12, "PUBLISHED_CORE_MARKER"), (13, "PUBLISHED_REFERENCE_MARKER")):
+            _, result = tool_pairs(requests[index])[-1]
+            assert result["status"] == "ok" and marker in result["data"]["text"]
         assert read_progress(requests[-1])["currentCompleteFileReads"] == 0
         assert "rna://" not in json.dumps(requests), "Runtime references leaked into model context"
         assert "UNPUBLISHED_CORE_DRIFT" not in json.dumps(requests)
         assert "UNPUBLISHED_REFERENCE_DRIFT" not in json.dumps(requests)
         for read_only in (False, True):
-            responses.extend([call("core.skills.load", id="skills.workspace.files" if read_only else "skills.workspace.web.verify.repair"), DONE])
-            env["RNA_BROWSER_EXECUTABLE"] = "/missing/chromium"
-            hidden = run(*(["--read-only"] if read_only else []), iterations="2")
-            assert hidden.returncode == 5, (hidden.stdout, hidden.stderr)
-            prompt = requests[-1]["messages"][0]["content"]
-            metadata, _ = json.JSONDecoder().raw_decode(prompt.split("Available skill metadata: ", 1)[1])
-            ids = {item["target"] for item in metadata["items"]}
-            # Discovery retains unavailable metadata; admission owns capability refusal.
-            assert "skills.workspace.web.verify.repair" in ids and "skills.workspace.files" in ids, ids
-            assert "Required tool unavailable" in text_at(len(requests) - 1)
-            assert "SELECTED_SKILL workspace." not in text_at(len(requests) - 1)
+            skill_id = "skills.workspace.files" if read_only else "skills.workspace.web.verify.repair"
+            scenario.responses.extend([call("core.skills.load", id=skill_id), DONE])
+            run(*(["--mutation-policy", "deny"] if read_only else []), iterations="2", code=5)
+            # Discovery retains unavailable metadata. Admission owns capability refusal.
+            context = requests[-1]["messages"][1]["content"]
+            for skill in ("skills.workspace.files", "skills.workspace.web.verify.repair"):
+                assert f"`{skill}` (skill)" in context
+            _, refusal = tool_pairs(requests[-1])[-1]
+            assert refusal["status"] == "error" and refusal["data"]["code"] == "skill_unavailable"
+            assert "Required tool unavailable" in refusal["message"]
+            assert not any(message["content"].startswith("SELECTED_SKILL") for message in requests[-1]["messages"])
         print("PASS CLI skills: shared publication, metadata/body separation, host/enabled/shadow filtering, "
-              "exact reference reads, native pair, no file authority/count, repair, process continuation and capability filtering")
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+              "exact reference reads, v8 pair, no file authority/count, repair, process continuation and capability filtering")
 
 
 if __name__ == "__main__":

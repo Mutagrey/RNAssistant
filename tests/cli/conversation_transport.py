@@ -16,6 +16,33 @@ def conversation_content(request, logical):
     return content
 
 
+def schema_branches(schema, node):
+    """Yield concrete alternatives from the local definitions in the v8 schema."""
+    if "$ref" in node:
+        prefix, name = node["$ref"].rsplit("/", 1)
+        assert prefix == "#/$defs", node
+        yield from schema_branches(schema, schema["$defs"][name])
+    elif "anyOf" in node:
+        for branch in node["anyOf"]:
+            yield from schema_branches(schema, branch)
+    else:
+        yield node
+
+
+def tool_schemas(request):
+    schema = request["response_format"]["json_schema"]["schema"]
+    result = {}
+    for response in schema_branches(schema, schema["properties"]["response"]):
+        calls = response["properties"].get("tool_calls")
+        if calls is None:
+            continue
+        for batch in schema_branches(schema, calls):
+            for call in schema_branches(schema, batch["items"]):
+                fields = call["properties"]
+                result[fields["name"]["const"]] = list(schema_branches(schema, fields["arguments"]))
+    return result
+
+
 def message_body(message):
     content = message.get("content")
     if isinstance(content, str):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from web_verifier_smoke import CLI, REPO, record
 from read_acceptance_context_smoke import read_progress
-from interactive_smoke import Scenario
+from cli_scenario import Scenario
 
 
 def run_case(root, ending):

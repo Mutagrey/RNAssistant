@@ -11,7 +11,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from interactive_smoke import Scenario
+from cli_scenario import Scenario
 from read_acceptance_context_smoke import DONE, REPO, call
 
 

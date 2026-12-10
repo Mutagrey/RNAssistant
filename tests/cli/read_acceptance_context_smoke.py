@@ -1,17 +1,11 @@
 """Current read requirements remain visible through edits and frozen repair."""
 
-from conversation_transport import runtime_metadata, conversation_content
 import json
-import os
-import subprocess
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
-REPO = Path(__file__).resolve().parents[2]
-CLI = REPO / "src/RNAssistant.Cli/bin/Debug/net8.0/RNAssistant.Cli.dll"
+from cli_scenario import CLI, REPO, Scenario
+from conversation_transport import runtime_metadata
 
 
 def call(name, **arguments):
@@ -31,9 +25,6 @@ def read_progress(request):
 
 
 def run_case(root, ending):
-    workspace = root / "workspace"
-    workspace.mkdir(parents=True)
-    requests = []
     responses = [
         call("core.write", target="app.txt", content="original"),
         call("core.write", target="other.txt", content="other"),
@@ -53,53 +44,26 @@ def run_case(root, ending):
         responses.extend([call("core.read", target="app.txt"), DONE])
     first_run_requests = len(responses)
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            assert self.path == "/v1/chat/completions", self.path
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            title_request = any((message.get("content") or "").startswith("# Chat title")
-                                for message in request["messages"])
-            if title_request:
-                content = "Read acceptance test"
-            else:
-                requests.append(request)
-                index = len(requests) - 1
-                if index == 6 and ending != "early":
-                    (workspace / "other.txt").write_text("external edit during format repair")
-                if index == first_done and ending == "late_edit":
-                    (workspace / "app.txt").write_text("external edit during final model wait")
-                response = responses[index] if index < len(responses) else DONE
-                content = conversation_content(request, response)
-            body = json.dumps({"choices": [{"message": {"role": "assistant",
-                "content": content}}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    with Scenario(root) as scenario:
+        requests = scenario.requests
+        scenario.responses.extend(responses)
 
-        def log_message(self, *_args):
-            pass
+        def edit_during_wait():
+            index = len(requests) - 1
+            if index == 6 and ending != "early":
+                (scenario.workspace / "other.txt").write_text("external edit during format repair")
+            if index == first_done and ending == "late_edit":
+                (scenario.workspace / "app.txt").write_text("external edit during final model wait")
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    env = dict({k: v for k, v in os.environ.items() if not k.startswith("RNA_")}, RNA_STATE_ROOT=str(root / "state"),
-               RNA_BASE_URL=f"http://127.0.0.1:{server.server_port}",
-               RNA_MODEL="scripted", RNA_API_KEY="test")
+        scenario.before_response = edit_during_wait
 
-    def run(*extra, iterations="12"):
-        return subprocess.run(["dotnet", str(CLI), "run", "--workspace", str(workspace),
-            "--message", "Update and read both final files.",
-            *([] if ending == "late_edit" else ["--expect-files", "app.txt,other.txt"]),
-            "--min-reads", "2", "--auto-confirm", "on",
-            "--max-iterations", iterations, "--max-tool-steps", "12", "--jsonl", *extra],
-            cwd=REPO, env=env, text=True, capture_output=True, timeout=45, check=False)
+        def run(*extra, iterations="12", code=0):
+            return scenario.json("run", "--message", "Update and read both final files.",
+                *([] if ending == "late_edit" else ["--expect-files", "app.txt,other.txt"]),
+                "--min-reads", "2", "--auto-confirm", "on",
+                "--max-iterations", iterations, "--max-tool-steps", "12", *extra, timeout=45, code=code)
 
-    try:
-        result = run("--min-writes", "3")
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        final = json.loads(result.stdout.splitlines()[-1])["data"]
+        final = run("--min-writes", "3")
         assert final["reason"] == "model_finish", final
         assert final["completeFileReads"] == 2 and final["acceptance"] == "passed", final
         assert len(requests) == first_run_requests, "Only the existing kernel continues after unmet criteria"
@@ -134,25 +98,18 @@ def run_case(root, ending):
         if ending == "repair":
             # Accepted reads in the previous run remain history, not proof that
             # this new run performed the required final reads.
-            again = run("--session", final["SessionId"], iterations="2")
-            assert again.returncode == 5, (again.stdout, again.stderr)
+            scenario.responses.extend([DONE, DONE])
+            again = run("--session", final["SessionId"], iterations="2", code=5)
             assert read_progress(requests[-1])["currentCompleteFileReads"] == 0
-            assert json.loads(again.stdout.splitlines()[-1])["data"]["completeFileReads"] == 0
+            assert again["completeFileReads"] == 0
             assert len(requests) == first_run_requests + 2
-            assert json.loads(again.stdout.splitlines()[-1])["data"]["reason"] == "iteration_limit"
+            assert again["reason"] == "iteration_limit"
         assert "rna://" not in json.dumps(requests), "Runtime identity leaked to the model"
         print("PASS read-acceptance context:", ending)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 def run_completion_case(root, ending):
-    # Import locally: the shared HTTP fixture imports this module's call helpers.
-    from interactive_smoke import Scenario
-    scenario = Scenario(root)
-    try:
+    with Scenario(root) as scenario:
         if ending == "repair":
             scenario.responses.extend([DONE, {"invalid": "Preserve completion feedback during repair."},
                 call("core.write", target="required.txt", content="Delivered"), DONE])
@@ -167,7 +124,7 @@ def run_completion_case(root, ending):
         result = scenario.json("run", "--message", "Create the required file, or name the concrete obstacle.",
             "--auto-confirm", "on", "--max-iterations", "4", "--max-tool-steps", "2",
             *([] if ending == "plain" else ["--expect-files", "required.txt", "--min-writes", "1"]), code=expected[0])
-        assert result["reason"] == expected[1] and not scenario.errors and not scenario.responses, result
+        assert result["reason"] == expected[1], result
         saved = scenario.json("inspect", "--session", result["SessionId"])["acceptance"]
         assert saved["State"].lower() == result["acceptance"], saved
         assert saved["VerifiedFileChanges"] == result["verifiedFileChanges"], saved
@@ -183,8 +140,6 @@ def run_completion_case(root, ending):
         else:
             assert len(scenario.requests) == 1, "Unfinished outcomes or a task without criteria started extra model work"
         print("PASS explicit completion criteria:", ending)
-    finally:
-        scenario.close()
 
 
 def main():

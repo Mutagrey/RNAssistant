@@ -10,7 +10,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
-from interactive_smoke import Scenario
+from cli_scenario import Scenario
 from read_acceptance_context_smoke import DONE, REPO, call
 from resource_preview_smoke import start_preview, finish_preview
 

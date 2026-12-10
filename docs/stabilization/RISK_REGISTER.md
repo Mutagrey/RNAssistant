@@ -1,13 +1,14 @@
 # Stabilization risk register
 
-## Устаревшая роль результата в CLI-тестах — 2026-12-10
+## CLI Task List и журнал — 2026-12-10
 
-Владелец — CLI test harness. Шесть соседних сценариев ещё передают
-`--tool-result-role tool`, который CLI отклоняет до запуска. Требуется обновить
-ожидания v8 и проверить `patch_diagnostics_smoke.py`, `stabilization_smoke.py`,
-`interrupted_run_smoke.py`, `resource_selectors_smoke.py`, `interactive_smoke.py`
-и `skills_runtime_smoke.py`. Сравнение с историческим бинарником v7 отдельно
-проверяет ссылки старого формата.
+Владелец — CLI test harness. В `task_list_smoke.py` остались роль `tool`
+и проверки прежнего формата журнала. Перенести сценарии Plan/Agent на v8
+и актуальный журнал с сохранением проверки прерывания, повторов и изоляции чатов.
+
+Восемь соседних сценариев переведены на v8 и проверены через локальный HTTP.
+Общий запуск CLI и сценарный сервер находятся в `tests/cli/cli_scenario.py`.
+Сравнение с историческим бинарником v7 отдельно проверяет ссылки старого формата.
 
 ## Бюджет строгого VBA-запроса — 2026-12-10
 
@@ -2098,17 +2099,11 @@ alternatives. Focused VBA, JSON-tree and workspace PDF Harness checks pass; the
 VBA fixture also admits procedure, tree and PDF windows through the v8 strict
 response schema. Windows/Office/WebView2 remains unqualified.
 
-## CLI resource-selector smoke is pre-v8 — 2026-10-25
+## CLI resource-selector smoke — 2026-10-25
 
-Open coverage gap; owner: CLI test harness. `tests/cli/resource_selectors_smoke.py`
-still imports `action=tool`/`action=done` fixtures and inspects a pre-v8 strict
-schema path. It cannot qualify current CLI selector admission or diagnostics.
-Port its scripted responses and assertions to the v8 wrapper and finish evidence
-before using its result as end-to-end evidence; the focused host-neutral Harness
-schema checks above remain available meanwhile. A source search also finds
-`action=tool`/`action=done` fixtures in other CLI smoke scripts, including
-`read_recovery_smoke.py` and `tool_result_projection_smoke.py`; audit their current
-qualification claims separately before relying on them.
+Resolved 2026-12-10. `tests/cli/resource_selectors_smoke.py` now exercises
+the v8 schema, rejected selectors, frozen repair and exact read receipts through
+the production CLI against a scripted local endpoint.
 
 ## Conversation v8 / shared-chat incident audit — 2026-10-23
 

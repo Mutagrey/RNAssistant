@@ -1806,11 +1806,11 @@ Pass `--manual`, `--structured`, `--manual-revision`, `--model`, `--output`.
 Run separately for available Qwen/DeepSeek tags; absence is an open qualification gap.
 It does not transform prompts or responses, and does not qualify native tool-calling
 or Windows/VBE. Model runs are separate from regression tests.
-`tests/cli/stabilization_smoke.py` covers multi-target confirmation across restart,
-bounded partial-source reads and intermediate reading before a dependent patch.
-`tests/cli/patch_diagnostics_smoke.py` checks actual next-request preflight diagnostics,
-ordered NotStarted/Rejected targets, correction, CLI text and retained presentation
-after approval/restart. Both scripts use synthetic HTTP and do not build automatically.
+`tests/cli/stabilization_smoke.py` covers separate single-file approvals across
+restart, bounded reads and a dependent patch. `tests/cli/patch_diagnostics_smoke.py`
+checks ambiguity diagnostics in the next request, anchor correction, CLI text and
+the reopened presentation. Both use the local HTTP fixture in `tests/cli/cli_scenario.py`
+and require a built CLI.
 `text search:`, `tool pack:`, `authored file:`, `run changes:`
 and `tool presentation:` cover their existing owners. No COM/VSTO runs are involved.
 `authored file:` additionally checks streamed preparation allocation for a 10 MiB
@@ -2622,7 +2622,7 @@ exposure after creation. After building the CLI, run
 two approval restarts, follow-up without skill/source rereads, and persistent
 explicit removal, permission restriction and refusal to reuse a prior write guard.
 `interrupted_run_smoke.py` kills a process after a completed read batch and checks
-retained source bodies, external drift and no automatic replay. These make no
+retained source bodies, drift after an explicit reread and absence of automatic replay. These make no
 real-model quality claim.
 
 `node tests/web/skills-contract.test.js` and
@@ -2648,9 +2648,8 @@ unread-file guards, next-run defaults, invalid flags, policy changes, Plan
 persistence, document injection under Deny and emergency disable.
 `tests/web/chat-composer-layout.test.js` checks the setting's default, save/reload,
 reset and composer status alongside the existing responsive layout.
-`turn_decisions_smoke.py` checks both response
-formats/result roles. The former Chat-only and implicit-auto-confirm assumptions
-are not the new contract.
+`turn_decisions_smoke.py` checks frozen repair and grouped v8 results in both
+response formats.
 `mode_questions_smoke.py` verifies Plan/Agent typed questions across processes.
 `conversation_v8_finish_smoke.py` checks rejection of an empty v8 finish after
 a verified CLI write, feedback to the model and continuation without write replay.
@@ -2677,7 +2676,7 @@ guidance, not real-model decision quality.
 `kernel: stopped continuation rejects unsafe history` and `protocol preflight:`
 reject unsafe checkpoints/history without migration or dispatch. After building the CLI,
 `python3 -B tests/cli/turn_decisions_smoke.py` checks production HTTP requests in
-both result roles and response formats; `mode_questions_smoke.py` checks typed
+both response formats with grouped user results. `mode_questions_smoke.py` checks typed
 question/answer persistence. These are controlled host-neutral checks; they do not
 qualify real-model task completion or Office delivery.
 
@@ -2860,7 +2859,7 @@ The latter only seeds/upserts fixture messages and cannot infer tool lifecycle.
 `python3 tests/cli/skills_runtime_smoke.py` checks the production CLI with a scripted
 HTTP model: metadata-only discovery, Common/Workspace and enabled filtering,
 built-in precedence, exact core/reference CAS reads after authoring drift/deletion,
-native call/result pairing, no file authority/count from a skill read, file repair
+v8 call/result pairing, no file authority/count from a skill read, file repair
 and continuation in a new process. It is contract evidence, not LLM qualification.
 For changes to the shared publication owner, use `skills:`, `skill editor:` and
 the `resource cutover: ... catalog ...` tests for immutable publications, exact
@@ -2962,9 +2961,9 @@ read. An unrelated read and an approved deletion in a separate process leave tha
 requirement active. The fixture checks both approvals, exact bytes and request counts.
 After building the CLI, `python3 -B tests/cli/stabilization_smoke.py` checks a
 five-read batch with one narration, a bounded large-file tail, refusal of whole
-replacement from partial evidence, multi-target patch → bounded read → patch.
-Both mutations resume approval in fresh processes; per-target after-source labels, exact mixed line endings and
-Unicode outside the patch are preserved. Focused Harness filters `workspace files:
+replacement from partial evidence and a dependent patch after a bounded reread.
+Three single-target mutations resume approval in fresh processes. The test checks
+the updated source, mixed line endings and Unicode outside the patch. Focused Harness filters `workspace files:
 guarded`, `resources: known VBA target`, `tool runtime: exceptions`, `skill packages:
 exact request`, `context continuity:` and `tools: html source read` cover pre-effect
 conflicts, direct VBA resolution, dependency-scoped recovery, source admission and
@@ -2988,9 +2987,11 @@ feedback during format repair, exhaustion, and unchanged `blocked`/`needs_input`
 or no-criteria behavior. The browser runtime
 smoke confirms that verification/read-back do not add file reads; the omitted-read
 smoke confirms that this metadata does not grant overwrite authority.
-`python3 -B tests/cli/task_list_smoke.py` verifies shared Task Lists in Plan/user
-and Agent/native-tool transport: save/reorder/progress/notes/block/close, invalid
-index atomicity, process restart and pinned current context, journal/publication
+`python3 -B tests/cli/task_list_smoke.py` still assumes native tool results and
+the former journal layout. Its pending v8 port is tracked in the
+[risk register](../../docs/stabilization/RISK_REGISTER.md). Its intended coverage
+includes shared Task Lists in Plan and Agent, save/reorder/progress/notes/block/close,
+invalid index atomicity, process restart and pinned current context, journal/publication
 read-back, crash before dispatch and after publication, unknown effect denial,
 retry after a verified change of the refused list's exact logical state,
 identity-free model results and no credit toward file-write acceptance. It uses
@@ -3061,11 +3062,11 @@ unavailable, the CLI hides `web.verify`, advertises no Office tools, returns
 `not-run` for explicit verification and rejects required browser acceptance
 before starting a model or session.
 
-`python3 -B tests/cli/mode_questions_smoke.py` checks the production CLI's Chat,
-Plan and Agent catalogs, rejected skill/write intent in Chat, no Plan writes,
+`python3 -B tests/cli/mode_questions_smoke.py` checks the production CLI's
+Plan and Agent catalogs, rejection of retired Chat mode and a blocked Plan file write,
 mode pinning, typed question stops, same questions after process restart and
 invalid/stale/replayed answer rejection before any durable change or model call.
-It covers single/multiple/free-text constraints, native call/result pairing and
+It covers single/multiple/free-text constraints, grouped v8 call/result pairing and
 runtime-ID removal, acceptance across answers without repeating prior writes, and
 isolation of a new task's counts. This uses scripted HTTP responses. Shared Office
 paths are covered by `plan mode:`, `chat: uses only read-only` and
@@ -3076,13 +3077,13 @@ then submit an explicit test-user choice with `answer`. Keep the two CLI traces,
 actual HTTP/CAS, selected profile/digest and source/binaries. Success proves this
 interaction route, not autonomous clarification quality or full M4/M5 acceptance.
 
-`tests/cli/resource_selectors_smoke.py` still uses pre-v8 responses and schema
-paths; it is not current end-to-end evidence. Its repair is tracked in the
-[risk register](../../docs/stabilization/RISK_REGISTER.md).
+`tests/cli/resource_selectors_smoke.py` resolves local v8 schema definitions and
+checks closed selectors, frozen repair before dispatch, rejected unsafe roots,
+exact file and published skill bodies, and file-only read counts.
 Use the focused `resources: VBA procedure workspace streaming`,
 `resources: JSON tree workspace exact streaming` and
 `resource context: workspace PDF page text` Harness checks for current selector
-admission until that scripted CLI smoke is ported.
+admission in those specialized representations.
 
 
 Conversation v8 has narrow [protocol checks](../RNAssistant.ProtocolTests/README.md)
