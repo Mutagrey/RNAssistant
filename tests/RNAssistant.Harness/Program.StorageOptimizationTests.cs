@@ -437,6 +437,9 @@ namespace RNAssistant.Harness
 
                     // Recovery, not ordinary locator reads, may terminate a valid no-LF frame.
                     using (var tail = new FileStream(journal.SegmentPath(2), FileMode.Open, FileAccess.Write)) tail.SetLength(original.Length - 1);
+                    var mismatch = RuntimeThrows<InvalidDataException>(() => restarted.Read(cursor));
+                    AssertContains(mismatch.Message, "Journal index exceeds segment 2 length", "indexed frame extends beyond the segment");
+                    AssertEqual(original.Length - 1L, new FileInfo(journal.SegmentPath(2)).Length, "indexed reads preserve a shortened frame");
                     var completed = restarted.CatchUp(null, (fact, position) => { }, null);
                     AssertTrue(File.ReadAllBytes(journal.SegmentPath(2)).SequenceEqual(original), "valid no-LF is adopted without losing its fact");
                     File.AppendAllText(journal.SegmentPath(2), "{\"Version\":", new UTF8Encoding(false));

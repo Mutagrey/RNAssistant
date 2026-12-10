@@ -178,6 +178,11 @@ def run_case(root):
         # The segment starts with a header at sequence zero.
         accepted_prefix = b"".join(retained.splitlines(keepends=True)[:receipt["AcceptedSequence"] + 1])
         source.write_bytes(accepted_prefix)
+        # A later index points past the restored segment. Reject before redelivery.
+        rows, error = cli("run", *args, code=5, environment=offline)
+        assert not rows and "Journal index exceeds segment 1 length" in error, error
+        assert f"found {len(accepted_prefix)}" in error, error
+        assert source.read_bytes() == accepted_prefix and len(requests) == count
         discard_index()  # The simulated crash predates all later index entries.
         undelivered = data("run", *args, environment=offline)
         assert undelivered == dict(receipt, DeliveryRecorded=False)

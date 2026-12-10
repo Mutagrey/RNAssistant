@@ -303,6 +303,11 @@ three scopes, addressed restart/index-loss recovery and host/key mismatch refusa
 Production roots now use this router. Windows/Office evidence and cross-process old
 writer quiescence remain open.
 
+Indexed reads check both byte offsets against the open segment before seeking.
+If a restored segment ends before the indexed frame, the reader reports the
+segment, sequence, required length and actual length. Workspace CLI exits with
+code 5 before delivering the input. Only journal recovery may repair a torn suffix.
+
 Accepted chat-frame fingerprints are checked against the stored raw object payload,
 not a typed deserialize/reserialize round-trip. Optional/default properties added to
 current model types therefore cannot invalidate an already accepted frame during

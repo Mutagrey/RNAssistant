@@ -137,8 +137,15 @@ namespace RNAssistant.Core.Storage
 
         internal JournalRecord Read(JournalCursor locator)
         {
-            using (var reader = new JsonlByteReader(SegmentPath(locator.Segment), locator.Start))
+            using (var reader = new JsonlByteReader(SegmentPath(locator.Segment)))
             {
+                if (locator.Start < 0 || locator.End <= locator.Start)
+                    throw new InvalidDataException("Invalid journal locator range.");
+                if (locator.End > reader.Length)
+                    throw new InvalidDataException($"Journal index exceeds segment {locator.Segment} length. " +
+                        $"Record {locator.Sequence} requires {locator.End} bytes, found {reader.Length}. " +
+                        "Check the restored journal and index before retrying.");
+                reader.Seek(locator.Start);
                 var line = reader.ReadLine(MaximumFrameBytes);
                 if (line == null || !line.Terminated || line.NextOffset != locator.End ||
                     Utf8.GetByteCount(line.Text) + 1 != line.NextOffset - line.Offset)
