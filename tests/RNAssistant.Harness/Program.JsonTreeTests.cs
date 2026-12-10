@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
@@ -112,9 +111,7 @@ namespace RNAssistant.Harness
                     retained == new ChatBlobStore(paths).ReadText(first.Evidence.Single().Payload.ToBlobReference()),
                     "external drift creates a new exact revision without changing retained tree bytes");
 
-                var ports = typeof(WorkspaceConversationService).GetNestedType("WorkspacePorts", BindingFlags.NonPublic);
-                var schema = JObject.Parse((string)ports.GetMethod("ResourceSchema", BindingFlags.Static | BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { false, true, true, 2000, false }));
+                var schema = JObject.Parse(WorkspaceResourceSchema.Create(false, true, true, 2000, false));
                 string error;
                 AssertTrue(ToolSchemaSupport.ValidateArguments(new JObject { ["target"] = "large.json", ["representation"] = "tree",
                     ["pointer"] = "", ["depth"] = 0 }, schema, false, out error), "workspace schema admits root pointer");

@@ -661,11 +661,7 @@ namespace RNAssistant.Harness
                             var found = provider.Find(null);
                             AssertEqual(1, found.Items.Count, "accepted selection is discoverable");
                             var target = found.Items.Single().Target;
-                            var ports = typeof(WorkspaceConversationService).GetNestedType("WorkspacePorts",
-                                System.Reflection.BindingFlags.NonPublic);
-                            var schema = JObject.Parse((string)ports.GetMethod("ResourceSchema",
-                                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-                                .Invoke(null, new object[] { false, true, false, 16000, false }));
+                            var schema = JObject.Parse(WorkspaceResourceSchema.Create(false, true, false, 16000, false));
                             string schemaError;
                             AssertTrue(ToolSchemaSupport.ValidateArguments(new JObject {
                                 ["type"] = "attachment", ["target"] = target }, schema, false, out schemaError),

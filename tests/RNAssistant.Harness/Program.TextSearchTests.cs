@@ -28,11 +28,7 @@ namespace RNAssistant.Harness
                 Directory.CreateDirectory(Path.Combine(workspace.RootPath, ".git"));
                 File.WriteAllText(Path.Combine(workspace.RootPath, "src", "invoice.ts"), "needle");
                 File.WriteAllText(Path.Combine(workspace.RootPath, ".git", "hidden.txt"), "hidden");
-                var ports = typeof(RNAssistant.Runtime.WorkspaceConversationService).GetNestedType("WorkspacePorts",
-                    System.Reflection.BindingFlags.NonPublic);
-                var schema = (string)ports.GetMethod("ResourceSchema",
-                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { true, true, false, 2000, false });
+                var schema = RNAssistant.Runtime.WorkspaceResourceSchema.Create(true, true, false, 2000, false);
                 var provider = new WorkspaceFileResourceProvider(new WorkspaceFileService(paths), workspace);
                 var handler = new RNAssistant.Runtime.WorkspaceResourceHandler(provider, null, () => null, true, null, 2000);
                 var fixture = new ToolRuntimeFixture(RuntimeRegistration("core.find", schema: schema));

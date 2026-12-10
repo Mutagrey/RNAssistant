@@ -79,7 +79,7 @@ namespace RNAssistant.Harness
                 var entry = ResourceMutationToolCatalog.GetTools().Single(t => t.Id == ResourceMutationToolCatalog.Patch);
                 var registry = new ToolHandlerRegistry();
                 registry.Register(ToolPackSnapshot.Capture(new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson), entry.Policy, entry.Binding),
-                    new ResourcePatchBatchHandler(new WorkspaceConversationService.FileHandler(files, workspace, entry.Id, new ChatBlobStore(paths), new ResourceSearchObservation(), delivered: observed)));
+                    new ResourcePatchBatchHandler(new WorkspaceFileMutationHandler(files, workspace, entry.Id, new ResourceSearchObservation(), delivered: observed)));
                 var runtime = new ToolRuntime(registry, "agent", false, true);
                 var invalid = new[] { "{", "{\"unexpected\":1}", "{\"targets\":[{\"target\":\"a.txt\",\"edits\":[{\"old\":\"\",\"new\":\"x\"}]}]}" };
                 foreach (var json in invalid)
@@ -742,7 +742,7 @@ namespace RNAssistant.Harness
                     var entry = ResourceMutationToolCatalog.GetTools().Single(t => t.Id == ResourceMutationToolCatalog.Patch);
                     var registry = new ToolHandlerRegistry();
                     registry.Register(ToolPackSnapshot.Capture(new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson), entry.Policy, entry.Binding),
-                        new ResourcePatchBatchHandler(new WorkspaceConversationService.FileHandler(files, workspace, entry.Id, blobs, new ResourceSearchObservation(), delivered: observed)));
+                        new ResourcePatchBatchHandler(new WorkspaceFileMutationHandler(files, workspace, entry.Id, new ResourceSearchObservation(), delivered: observed)));
                     var runtime = new ToolRuntime(registry, "agent", false, true, (ctx, prep) => "approval",
                         dispatchGuard: ctx => { if (scenario == "guard_throw" && ctx.TargetOrdinal == 1) throw new InvalidOperationException("Guard failed before dispatch."); return null; });
                     var second = scenario == "alias" ? "a.txt" : "b.txt";
@@ -937,7 +937,7 @@ namespace RNAssistant.Harness
                 var registry = new ToolHandlerRegistry();
                 foreach (var entry in ResourceMutationToolCatalog.GetTools())
                 {
-                    var handler = new WorkspaceConversationService.FileHandler(files, workspace, entry.Id, blobs, search, delivered: observed);
+                    var handler = new WorkspaceFileMutationHandler(files, workspace, entry.Id, search, delivered: observed);
                     registry.Register(ToolPackSnapshot.Capture(new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson), entry.Policy, entry.Binding),
                         entry.Id == ResourceMutationToolCatalog.Patch ? (IToolHandler)new ResourcePatchBatchHandler(handler) : handler);
                 }

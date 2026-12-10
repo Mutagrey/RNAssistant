@@ -307,11 +307,7 @@ namespace RNAssistant.Harness
                     System.Threading.CancellationToken.None).GetAwaiter().GetResult();
                 AssertContains((string)JObject.Parse(found.Result.DataJson)["items"][0]["usage"],
                     "pageIndex", "workspace discovery explains PDF selector");
-                var ports = typeof(WorkspaceConversationService).GetNestedType("WorkspacePorts",
-                    System.Reflection.BindingFlags.NonPublic);
-                var schema = JObject.Parse((string)ports.GetMethod("ResourceSchema",
-                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { false, true, true, 1000, false }));
+                var schema = JObject.Parse(WorkspaceResourceSchema.Create(false, true, true, 1000, false));
                 string error;
                 AssertTrue(ToolSchemaSupport.ValidateArguments(new JObject {
                     ["target"] = "pages.pdf", ["representation"] = "text", ["pageIndex"] = 1,

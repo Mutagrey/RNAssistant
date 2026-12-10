@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
@@ -167,9 +166,7 @@ namespace RNAssistant.Harness
                     wholeSpan.Result.Text.Length == wholeSpan.Result.TotalCharacters,
                     "a procedure spanning the whole file still grants only selected-source evidence");
 
-                var ports = typeof(WorkspaceConversationService).GetNestedType("WorkspacePorts", BindingFlags.NonPublic);
-                var schema = JObject.Parse((string)ports.GetMethod("ResourceSchema", BindingFlags.Static | BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { false, true, true, 50000, false }));
+                var schema = JObject.Parse(WorkspaceResourceSchema.Create(false, true, true, 50000, false));
                 string error;
                 AssertTrue(ToolSchemaSupport.ValidateArguments(new JObject { ["target"] = "wide.bas" }, schema, false, out error),
                     "unqualified workspace reads retain their original schema branch");

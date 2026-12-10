@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json;
@@ -77,9 +76,7 @@ namespace RNAssistant.Harness
                 AssertEqual("pending,outside,pending", string.Join(",", graph.Edges.Select(edge => edge.Status)),
                     "workspace graph distinguishes incomplete, out-of-folder and unresolved links");
 
-                var ports = typeof(WorkspaceConversationService).GetNestedType("WorkspacePorts", BindingFlags.NonPublic);
-                var schema = JObject.Parse((string)ports.GetMethod("ResourceSchema", BindingFlags.Static | BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { false, true, false, 2000, false }));
+                var schema = JObject.Parse(WorkspaceResourceSchema.Create(false, true, false, 2000, false));
                 string error;
                 AssertTrue(ToolSchemaSupport.ValidateArguments(new JObject { ["target"] = "notes/sample.markdown", ["section"] = "Root" }, schema, false, out error),
                     "published workspace schema admits the new selector");

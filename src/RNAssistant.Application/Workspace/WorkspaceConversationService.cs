@@ -1302,7 +1302,7 @@ namespace RNAssistant.Runtime
                     " Use type=chat to find bounded overviews of saved chats in this project without starting them; query filters title or agent address. Use type=attachment to find accepted message attachments in this chat." +
                     (office == null ? string.Empty : " Use type=office to discover resources in this run's exact Office document.") +
                     (browserSet == null ? string.Empty : " Use type=browser to discover local pages belonging to this chat."),
-                    ResourceSchema(true, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
+                    WorkspaceResourceSchema.Create(true, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
                     new WorkspaceResourceHandler(_resources.Select("file"), _skillPublications, () => _skills, true, _plans,
                         maximumFileReadCharacters,
                         office?.ResourceFind, _chatAttachments, chatCatalog, browserSet?.ResourceFind));
@@ -1313,14 +1313,14 @@ namespace RNAssistant.Runtime
                     " Use type=chat with target=Chat overview: <agent_id> from discovery, representation=text or metadata, and no history selectors to read a bounded historical overview without starting that chat. Use type=attachment with the exact semantic target from discovery to read an immutable attachment; it does not authorize a source edit." +
                     (office == null ? string.Empty : " Use type=office and a semantic target to read the pinned Office document; VBA source supports the same procedure selector with representation=source.") +
                     (browserSet == null ? string.Empty : " Use type=browser and an exact discovered Browser target for text or bounded viewport media. Media is hydrated for the next model request only."),
-                    ResourceSchema(false, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
+                    WorkspaceResourceSchema.Create(false, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null), false,
                     new WorkspaceResourceHandler(_resources.Select("file"), _skillPublications, () => _skills, false, _plans,
                         maximumFileReadCharacters,
                         office?.ResourceRead, _chatAttachments, chatCatalog, browserSet?.ResourceRead));
                 Register(registry, entries, "resources.outline",
                     "Navigate Markdown workspace files by heading level, parent heading and source line. target is a workspace-relative .md/.markdown path. Complete structure analysis is bounded to 1048576 UTF-16 characters; larger sources remain readable by line/character windows. fromPart/limit paginate a 32000-character navigation map; core.read partNumber is for Office artifacts only, not workspace files. Use core.read section for a unique visible heading; use startLine/lineCount for duplicates or nameTruncated=true. This navigation result does not grant mutation evidence." +
                         (office?.ResourceOutline == null ? string.Empty : " Use type=office for an indexed document artifact target."),
-                    MarkdownOutlineSchema(office?.ResourceOutline != null), false,
+                    WorkspaceResourceSchema.MarkdownOutline(office?.ResourceOutline != null), false,
                     new WorkspaceMarkdownOutlineHandler(_resources.Select("file"), office?.ResourceOutline));
                 var searchObservation = new ResourceSearchObservation();
                 var searchHandler = new WorkspaceSearchHandler(_resources.Select("file"), office?.ResourceSearch, searchObservation, browserSet?.ResourceSearch);
@@ -1330,14 +1330,14 @@ namespace RNAssistant.Runtime
                     searchHandler, independentRead: false);
                 if (webHost != null && webHost.IsAvailable)
                     Register(registry, entries, "web.verify", "Load an immutable local HTML/CSS/JS snapshot in an isolated browser; check asset/runtime errors and any functional checks fixed by the accepted task contract.",
-                        Schema("entryPath", true), false,
+                        WorkspaceResourceSchema.WebVerification(), false,
                         new WebVerifierHandler(webHost.Create(_resources, webSnapshots, workspace), session?.Id, acceptance?.WebChecks), requiresConfirmation: true, independentRead: false, executesCode: true);
                 {
                     var maximumPatchTargets = mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets;
                     foreach (var entry in ResourceMutationToolCatalog.GetTools(maximumPatchTargets))
                     {
-                        var handler = new FileHandler(files, workspace,
-                            entry.Id, payloads, searchObservation, office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler, _delivered, _plans.Handler(_delivered), mutationOrigin);
+                        var handler = new WorkspaceFileMutationHandler(files, workspace,
+                            entry.Id, searchObservation, office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler, _delivered, _plans.Handler(_delivered), mutationOrigin);
                         Register(registry, entries, entry, entry.Id == ResourceMutationToolCatalog.Patch ?
                             (IToolHandler)new ResourcePatchBatchHandler(handler, maximumPatchTargets) : handler);
                     }
@@ -1388,22 +1388,17 @@ namespace RNAssistant.Runtime
                 {
                     var prepared = ResourcePatch.ReadPreparation(pending.Call.ArgumentsJson, pending.PreparedStateJson);
                     foreach (var target in prepared.Targets)
-                        if (!target.Target.Contains(": ")) RestoreFileObservation(pending.Call, target.Target, target.State);
+                        if (!WorkspaceFileMutationHandler.IsOffice(target.Target)) RestoreFileObservation(pending.Call, target.Target, target.State);
                     return;
                 }
                 var path = (string)JObject.Parse(pending.Call.ArgumentsJson)["target"];
-                if ((path ?? "").Contains(": ")) return;
+                if (WorkspaceFileMutationHandler.IsOffice(path ?? "")) return;
                 RestoreFileObservation(pending.Call, path, pending.PreparedStateJson);
             }
 
             private void RestoreFileObservation(ToolCall call, string path, string state)
             {
-                if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("Pending file mutation has no semantic path.");
-                var prepared = JsonConvert.DeserializeObject<PreparedFileState>(state ?? "{}");
-                if (prepared?.Version != 2 || prepared.Path != path || prepared.ToolId != call.Name ||
-                    prepared.ArgumentsHash != TextPatternEngine.Sha256(call.ArgumentsJson))
-                    throw new InvalidOperationException("Pending file observation is incompatible or belongs to another call; request a new mutation.");
-                foreach (var source in prepared.Observations())
+                foreach (var source in WorkspaceFileMutationHandler.PendingObservations(call, path, state))
                     _delivered["prepared:" + call.Id + ":" + path + ":" + source.EvidenceId] = source;
             }
 
@@ -1435,251 +1430,6 @@ namespace RNAssistant.Runtime
                 registry.Register(ToolPackSnapshot.Capture(new ToolDescriptor(entry.Id, entry.Description, entry.ArgumentSchemaJson,
                     entry.Exposure, entry.ContractVersion), entry.Policy, entry.Binding), handler);
                 entries.Add(entry);
-            }
-
-            private static string Schema(string first, bool firstRequired,
-                string second = null, bool secondRequired = false, string third = null, bool thirdRequired = false)
-            {
-                var properties = new JObject { [first] = new JObject { ["type"] = "string", ["description"] = first } };
-                var required = new JArray();
-                if (firstRequired) required.Add(first);
-                if (second != null) { properties[second] = new JObject { ["type"] = "string", ["description"] = second }; if (secondRequired) required.Add(second); }
-                if (third != null) { properties[third] = new JObject { ["type"] = "string", ["description"] = third }; if (thirdRequired) required.Add(third); }
-                return new JObject { ["type"] = "object", ["properties"] = properties,
-                    ["required"] = required, ["additionalProperties"] = false }.ToString(Formatting.None);
-            }
-
-            private static string MarkdownOutlineSchema(bool allowOffice)
-            {
-                var types = new JArray("file");
-                if (allowOffice) types.Add("office");
-                return new JObject { ["type"] = "object", ["additionalProperties"] = false,
-                    ["required"] = new JArray("target"), ["properties"] = new JObject {
-                        ["type"] = new JObject { ["type"] = "string", ["enum"] = types },
-                        ["target"] = new JObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 1024,
-                            ["description"] = "Discovered workspace-relative Markdown path; for type=office, the exact artifact target." },
-                        ["fromPart"] = new JObject { ["type"] = "integer", ["minimum"] = 1 },
-                        ["limit"] = new JObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 50 }
-                    } }.ToString(Formatting.None);
-            }
-
-            private static string ResourceSchema(bool find, bool allowSkills, bool allowOffice,
-                int maximumFileReadCharacters, bool allowBrowser = false)
-            {
-                var files = ResourceVariant(find, false, maximumFileReadCharacters);
-                // Complete alternatives: the exact runtime gate and structured output
-                // must reject selectors belonging to the other resource kind.
-                var variants = new JArray(files, AttachmentResourceVariant(find, maximumFileReadCharacters), ChatResourceVariant(find));
-                if (allowSkills) { variants.Add(ResourceVariant(find, true, maximumFileReadCharacters)); variants.Add(PlanResourceVariant(find, maximumFileReadCharacters)); }
-                if (allowOffice) variants.Add(OfficeResourceVariant(find));
-                if (allowBrowser) variants.Add(BrowserResourceSchema.Create(find));
-                return new JObject { ["type"] = "object", ["properties"] = new JObject(),
-                    ["required"] = new JArray(), ["additionalProperties"] = false,
-                    ["anyOf"] = variants }.ToString(Formatting.None);
-            }
-
-            private static JObject ChatResourceVariant(bool find)
-            {
-                var schema = JObject.Parse(find ? Schema("query", false) : Schema("target", true));
-                var properties = (JObject)schema["properties"];
-                properties["type"] = new JObject { ["type"] = "string", ["enum"] = new JArray("chat") };
-                ((JArray)schema["required"]).Add("type");
-                if (!find) properties["representation"] = new JObject { ["type"] = "string",
-                    ["enum"] = new JArray("text", "metadata") };
-                return schema;
-            }
-
-            private static JObject AttachmentResourceVariant(bool find, int maximumTextCharacters)
-            {
-                var schema = JObject.Parse(find ? Schema("query", false) : Schema("target", true));
-                var properties = (JObject)schema["properties"];
-                properties["type"] = new JObject { ["type"] = "string", ["enum"] = new JArray("attachment") };
-                ((JArray)schema["required"]).Add("type");
-                if (find)
-                {
-                    properties["query"]["description"] = "Optional search within accepted message attachments in this chat.";
-                    return schema;
-                }
-                properties["target"]["description"] = "Exact message attachment target returned by type=attachment discovery.";
-                properties["representation"] = new JObject { ["type"] = "string",
-                    ["enum"] = new JArray(ResourceRepresentations.Text) };
-                return TextReadSelectorAlternatives(schema, maximumTextCharacters);
-            }
-
-            private static JObject OfficeResourceVariant(bool find)
-            {
-                if (find) return ResourceModelFindSchema.BoundOffice();
-                var schema = JObject.Parse(ResourceModelReadSchema.Office());
-                var properties = (JObject)schema["properties"];
-                properties["type"] = new JObject { ["type"] = "string", ["enum"] = new JArray("office") };
-                ((JArray)schema["required"]).Add("type");
-                foreach (var branch in ((JArray)schema["anyOf"]).OfType<JObject>())
-                {
-                    ((JObject)branch["properties"])["type"] = properties["type"].DeepClone();
-                    ((JArray)branch["required"]).Add("type");
-                }
-                return schema;
-            }
-
-            private static void AddMarkdownSectionVariant(JObject alternatives, JObject file)
-            {
-                var section = (JObject)file.DeepClone();
-                var properties = (JObject)section["properties"];
-                properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("text") };
-                properties["section"] = new JObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = 200,
-                    ["description"] = "Exact unique visible ATX or Setext heading title from resources.outline; includes descendants. Markdown sources up to 1048576 UTF-16 characters, selected section up to 32000 and the model budget." };
-                ((JArray)section["required"]).Add("section");
-                ((JArray)alternatives["anyOf"]).Add(section);
-            }
-
-            private static void AddProcedureVariant(JObject alternatives, JObject file)
-            {
-                var procedure = (JObject)file.DeepClone();
-                var properties = (JObject)procedure["properties"];
-                AddProcedureSelectors(properties);
-                ((JArray)procedure["required"]).Add("procedure");
-                ((JArray)alternatives["anyOf"]).Add(procedure);
-            }
-
-            private static void AddTreeVariant(JObject alternatives, JObject file)
-            {
-                var tree = (JObject)file.DeepClone();
-                var properties = (JObject)tree["properties"];
-                properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("tree") };
-                properties["pointer"] = new JObject { ["type"] = "string",
-                    ["description"] = "RFC 6901-style JSON/YAML pointer; empty string selects the root." };
-                properties["depth"] = new JObject { ["type"] = "integer", ["minimum"] = 0 };
-                properties["offset"] = new JObject { ["type"] = "integer", ["minimum"] = 0 };
-                properties["limit"] = new JObject { ["type"] = "integer", ["minimum"] = 1 };
-                ((JArray)tree["required"]).Add("representation");
-                ((JArray)tree["required"]).Add("pointer");
-                ((JArray)alternatives["anyOf"]).Add(tree);
-            }
-
-            private static void AddPdfPageVariant(JObject alternatives, JObject file)
-            {
-                var variants = (JArray)alternatives["anyOf"];
-                var page = (JObject)file.DeepClone();
-                var properties = (JObject)page["properties"];
-                properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("text") };
-                properties["pageIndex"] = new JObject { ["type"] = "integer", ["minimum"] = 0,
-                    ["description"] = "Zero-based page of an exact PDF original; extracted text may omit visual content." };
-                ((JArray)page["required"]).Add("representation");
-                ((JArray)page["required"]).Add("pageIndex");
-                var window = (JObject)page.DeepClone();
-                var windowProperties = (JObject)window["properties"];
-                // TextReadSelectorAlternatives starts with whole, lines, chars.
-                var characterProperties = (JObject)((JObject)variants[2])["properties"];
-                windowProperties["startChar"] = characterProperties["startChar"].DeepClone();
-                windowProperties["charCount"] = characterProperties["charCount"].DeepClone();
-                ((JArray)window["required"]).Add("startChar");
-                ((JArray)window["required"]).Add("charCount");
-                var range = (JObject)page.DeepClone();
-                var rangeProperties = (JObject)range["properties"];
-                rangeProperties.Remove("pageIndex");
-                rangeProperties["startPage"] = new JObject { ["type"] = "integer", ["minimum"] = 0,
-                    ["description"] = "Zero-based first PDF page." };
-                rangeProperties["pageCount"] = new JObject { ["type"] = "integer", ["minimum"] = 1,
-                    ["description"] = "Consecutive complete pages; nextPageIndex continues when the model budget fills." };
-                ((JArray)range["required"]).Single(item => (string)item == "pageIndex").Remove();
-                ((JArray)range["required"]).Add("startPage");
-                ((JArray)range["required"]).Add("pageCount");
-                variants.Add(page);
-                variants.Add(window);
-                variants.Add(range);
-            }
-
-            private static void AddProcedureSelectors(JObject properties)
-            {
-                properties["procedure"] = new JObject { ["type"] = "string", ["minLength"] = 1,
-                    ["description"] = "Unique VBA procedure name, case-insensitive, without brackets. Reads the declaration through its terminator from one exact source revision." };
-                properties["procedureKind"] = new JObject { ["type"] = "string",
-                    ["enum"] = new JArray("sub", "function", "property-get", "property-let", "property-set"),
-                    ["description"] = "Optional kind to disambiguate property accessors; conditional duplicate declarations require line/character selectors." };
-            }
-
-            private static JObject PlanResourceVariant(bool find, int maximumFileReadCharacters)
-            {
-                var schema = JObject.Parse(find ? Schema("query", false) : Schema("target", false));
-                var properties = (JObject)schema["properties"];
-                properties["type"] = new JObject { ["type"] = "string", ["enum"] = new JArray("plan") };
-                ((JArray)schema["required"]).Add("type");
-                if (!find)
-                {
-                    properties["target"]["description"] = "Exact plan: target from discovery; omit for the selected plan. Source (default) includes title/status; text is the Markdown body only.";
-                    properties["representation"] = new JObject { ["type"] = "string", ["enum"] = new JArray("source", "text") };
-                    properties["version"] = new JObject { ["type"] = "integer", ["minimum"] = 1,
-                        ["description"] = "Optional user-visible historical version; a historical read never changes the selected plan." };
-                    return TextReadSelectorAlternatives(schema, maximumFileReadCharacters);
-                }
-                return schema;
-            }
-
-            private static JObject ResourceVariant(bool find, bool skill, int maximumFileReadCharacters)
-            {
-                var schema = JObject.Parse(find
-                    ? (skill ? Schema("query", false) : Schema("directory", false, "query", false))
-                    : (skill ? Schema("target", true, "referencePath", false) : Schema("target", true)));
-                var properties = (JObject)schema["properties"];
-                properties["type"] = new JObject { ["type"] = "string", ["enum"] = new JArray(skill ? "skill" : "file"),
-                    ["description"] = skill ? "Select published skills explicitly." : "Resource kind; defaults to file when omitted or null." };
-                if (skill) ((JArray)schema["required"]).Add("type");
-                if (find)
-                {
-                    properties["query"]["description"] = skill ? "Optional skill search text." : "Optional file-name search text within this directory.";
-                    if (!skill)
-                    {
-                        ResourceModelSearchSchema.AddPathFilters(properties);
-                        // Presence selects file-only discovery in WorkspaceResourceHandler.
-                        // Do not let runtime defaults turn ordinary directory browsing into that route.
-                        ((JObject)properties["recursive"]).Property("default").Remove();
-                        properties["recursive"]["description"] = "True includes nested files; false selects immediate files only. Omit recursive and both glob selectors to browse files and directories.";
-                    }
-                    if (!skill) properties["directory"]["description"] = "Workspace-relative directory. Omit or use null/empty for workspace root; never /, ., .. or an absolute path.";
-                }
-                else
-                {
-                    properties["target"]["description"] = skill ? "Enabled skill ID from discovery or the catalog." : "Workspace-relative file path, for example notes.txt or src/app.js.";
-                    if (skill) properties["referencePath"]["description"] = "One listed reference path of this skill. Omit or use null to read its core instructions.";
-                    var alternatives = TextReadSelectorAlternatives(schema, maximumFileReadCharacters);
-                    if (!skill)
-                    {
-                        AddMarkdownSectionVariant(alternatives, schema);
-                        AddProcedureVariant(alternatives, schema);
-                        AddTreeVariant(alternatives, schema);
-                        AddPdfPageVariant(alternatives, schema);
-                    }
-                    return alternatives;
-                }
-                return schema;
-            }
-
-            private static JObject TextReadSelectorAlternatives(JObject whole, int maximumFileReadCharacters)
-            {
-                var lines = (JObject)whole.DeepClone();
-                var lineProperties = (JObject)lines["properties"];
-                lineProperties["startLine"] = new JObject { ["type"] = "integer", ["minimum"] = 1,
-                    ["description"] = "First line, 1-based; use only with lineCount." };
-                lineProperties["lineCount"] = new JObject { ["type"] = "integer", ["minimum"] = 1,
-                    ["maximum"] = int.MaxValue,
-                    ["description"] = "Number of lines; the selected text must fit this run's model input budget." };
-                ((JArray)lines["required"]).Add("startLine");
-                ((JArray)lines["required"]).Add("lineCount");
-
-                var chars = (JObject)whole.DeepClone();
-                var charProperties = (JObject)chars["properties"];
-                charProperties["startChar"] = new JObject { ["type"] = "integer", ["minimum"] = 0,
-                    ["maximum"] = WorkspaceFileService.MaximumWindowTextCharacters,
-                    ["description"] = "Zero-based UTF-16 character offset; use only with charCount." };
-                charProperties["charCount"] = new JObject { ["type"] = "integer", ["minimum"] = 1,
-                    ["maximum"] = maximumFileReadCharacters,
-                    ["description"] = "Maximum UTF-16 characters in the selected excerpt." };
-                ((JArray)chars["required"]).Add("startChar");
-                ((JArray)chars["required"]).Add("charCount");
-
-                return new JObject { ["type"] = "object", ["properties"] = new JObject(),
-                    ["required"] = new JArray(), ["additionalProperties"] = false,
-                    ["anyOf"] = new JArray(whole, lines, chars) };
             }
 
             private SkillCatalogSnapshot VisibleSkills(SkillCatalogSnapshot published)
@@ -2262,304 +2012,6 @@ namespace RNAssistant.Runtime
                 }
                 return activity;
             }
-        }
-
-        private sealed class PreparedFileState
-        {
-            public int Version { get; set; }
-            public string ToolId { get; set; }
-            public string ArgumentsHash { get; set; }
-            public string Path { get; set; }
-            public int? ReplacementCount { get; set; }
-            public ResourceEvidence Source { get; set; }
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public ResourceEvidence[] AdditionalSources { get; set; }
-            public ResourceRef RestoreSource { get; set; }
-
-            public bool CanUse(ResourceEvidence item)
-            {
-                if (item?.Resource?.IsExact != true || item.Payload == null) return false;
-                if (ToolId == ResourceMutationToolCatalog.Move || ToolId == ResourceMutationToolCatalog.Copy ||
-                    ToolId == ResourceMutationToolCatalog.Delete) return true;
-                if (item.View != ResourceRepresentations.Text && item.View != ResourceRepresentations.Source) return false;
-                if (item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole) return true;
-                return ToolId == ResourceMutationToolCatalog.Patch && item.Coverage.Kind == ResourceCoverageKinds.CharacterRange;
-            }
-
-            public IEnumerable<ResourceEvidence> Observations()
-            {
-                if (Source == null && ToolId != ResourceMutationToolCatalog.Patch && AdditionalSources == null) yield break;
-                if (Source?.Resource?.IsExact != true || Source.Payload == null ||
-                    ToolId == ResourceMutationToolCatalog.Patch && !CanUse(Source))
-                    throw new WorkspaceFileException("preparation_invalid", "Missing exact prepared file source.");
-                yield return Source;
-                if (AdditionalSources == null) yield break;
-                foreach (var item in AdditionalSources)
-                {
-                    if (ToolId != ResourceMutationToolCatalog.Patch || !CanUse(item) ||
-                        !Source.ScopeId.Equals(item.ScopeId) || item.Resource.Uri != Source.Resource.Uri ||
-                        item.Resource.Revision != Source.Resource.Revision || item.ContentSha256 != Source.ContentSha256 ||
-                        item.Coverage.Kind != ResourceCoverageKinds.CharacterRange)
-                        throw new WorkspaceFileException("preparation_invalid", "Prepared excerpts must belong to the same exact file.");
-                    yield return item;
-                }
-            }
-
-            public TextPatch CoveredPatch(ToolHandlerContext context)
-            {
-                return TextPatch.FromArguments(context.Arguments).WithCoverage(TextPatch.Coverage(Observations()));
-            }
-        }
-
-        internal sealed class FileHandler : IPlanSourceToolHandler, IPreparableToolHandler, IReplacementSearchOwner
-        {
-            private readonly WorkspaceFileService _files;
-            private readonly WorkspaceDescriptor _workspace;
-            private readonly IReadOnlyDictionary<string, ResourceEvidence> _delivered;
-            private readonly ChatBlobStore _payloads;
-            private readonly string _operation;
-            private readonly ResourceSearchObservation _search;
-            private readonly IToolHandler _office;
-            private readonly PlanResourceToolHandler _plan;
-            private readonly Func<ToolExecutionContext, ResourceMutationOrigin> _mutationOrigin;
-            private static bool IsOffice(string target) => target.Contains(": ");
-            public FileHandler(WorkspaceFileService files, WorkspaceDescriptor workspace,
-                string operation, ChatBlobStore payloads,
-                ResourceSearchObservation search, IToolHandler office = null, IReadOnlyDictionary<string, ResourceEvidence> delivered = null, PlanResourceToolHandler plan = null,
-                Func<ToolExecutionContext, ResourceMutationOrigin> mutationOrigin = null)
-            { _mutationOrigin = mutationOrigin; _plan = plan; _office = (office as ResourcePatchBatchHandler)?.TargetHandler ?? office; _files = files; _workspace = workspace; _delivered = delivered ?? throw new ArgumentNullException(nameof(delivered)); _operation = operation; _payloads = payloads; _search = search; }
-
-            public bool HasMatchingSearch(JObject arguments)
-            {
-                if (arguments["target"]?.Type != JTokenType.String) return false;
-                if (IsOffice((string)arguments["target"]))
-                    return _office is IReplacementSearchOwner owner && owner.HasMatchingSearch(arguments);
-                return _search.MatchesReplacement(arguments);
-            }
-
-            public Task<ToolPreparationResult> PrepareAsync(ToolHandlerContext context, CancellationToken token)
-            {
-                if (PlanSourceDocument.IsTarget(Value(context, "target")) && _plan != null) return _plan.PrepareAsync(context, token);
-                if (_mutationOrigin != null && IsOffice(Value(context, "target")))
-                    return Task.FromResult(new ToolPreparationResult(ToolResult.Error("Journal mutation owner is not connected for this target.")));
-                if (_workspace.ReadOnly) return Task.FromResult(new ToolPreparationResult(ToolResult.Error("This workspace is read-only; only Plan source edits are available.")));
-                if (IsOffice(Value(context, "target")) && _office is IPreparableToolHandler preparable) return preparable.PrepareAsync(context, token);
-                try
-                {
-                    token.ThrowIfCancellationRequested();
-                    var path = Value(context, "target");
-                    var requested = _operation == ResourceMutationToolCatalog.Replace ? Count(context) : null;
-                    var searchPin = requested.HasValue ? _search.Require(path, Value(context, "query"),
-                        Mode(context), Flag(context, "matchCase"), requested.Value,
-                        context.Execution.RunId + ":" + context.Execution.StepId) : null;
-                    var prepared = new PreparedFileState { Version = 2, ToolId = _operation, Path = path,
-                        ArgumentsHash = TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson) };
-                    WorkspaceFileSnapshot current = null;
-                    if (_operation == ResourceMutationToolCatalog.Restore && context.Arguments.TryGetValue("version", out var version) && version != null)
-                        throw new WorkspaceFileException("unsupported_version", "Workspace restore selects the latest managed deletion.");
-                    if (_operation != ResourceMutationToolCatalog.Restore)
-                    {
-                        try { current = _files.CaptureFile(_workspace, path, long.MaxValue, token); }
-                        catch (FileNotFoundException) { if (_operation != ResourceMutationToolCatalog.Write) throw; }
-                        if (current != null)
-                        {
-                            if (_operation == ResourceMutationToolCatalog.Replace)
-                            {
-                                if (searchPin != null && (searchPin.Uri != current.Reference.Uri || searchPin.Revision != current.Reference.Revision))
-                                    throw _search.SourceChanged();
-                                prepared.Source = current.Evidence;
-                            }
-                            else
-                            {
-                                var candidates = _delivered.Values.Where(item => item.ScopeId.Equals(current.Evidence.ScopeId) &&
-                                    item.Resource.Uri == current.Reference.Uri).ToArray();
-                                var usable = candidates.Where(item => item.Resource.Revision == current.Reference.Revision &&
-                                    prepared.CanUse(item) && (_operation != ResourceMutationToolCatalog.Patch || item.ContentSha256 == current.ContentSha256))
-                                    .OrderByDescending(item => item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole).ToArray();
-                                prepared.Source = usable.FirstOrDefault();
-                                if (_operation == ResourceMutationToolCatalog.Patch && usable.Length > 1 &&
-                                    prepared.Source.Coverage.Kind == ResourceCoverageKinds.CharacterRange)
-                                    prepared.AdditionalSources = usable.GroupBy(item => new { item.Coverage.Start, item.Coverage.End })
-                                        .Skip(1).Select(group => group.First()).ToArray();
-                                if (prepared.Source == null && candidates.Any(item => item.Resource.Revision != current.Reference.Revision))
-                                    throw new WorkspaceFileException("target_conflict", "Source changed after the delivered read.");
-                                // A copy to a new path needs only the exact source pin. CopyText
-                                // validates that pin again after confirmation. Never rebase a delivered read.
-                                if (_operation == ResourceMutationToolCatalog.Copy && candidates.Length == 0)
-                                    prepared.Source = current.Evidence;
-                                if (prepared.Source == null)
-                                    throw new WorkspaceFileException("source_observation_required", "Read the current source before editing; core.write requires its complete content.");
-                            }
-                        }
-                    }
-                    List<PatchPreview> patchPreview = null;
-                    if (_operation == ResourceMutationToolCatalog.Patch)
-                        patchPreview = _files.ValidateTextEdits(current, prepared.CoveredPatch(context), token);
-                    TextEditPlan replacementPlan = null;
-                    int? replacementCount = null;
-                    if (_operation == ResourceMutationToolCatalog.Replace)
-                    {
-                        replacementPlan = _files.PlanReplacement(current,
-                            Value(context, "query"), Value(context, "replacement"), Mode(context), Flag(context, "matchCase"), requested, token);
-                        replacementCount = replacementPlan.Edits.Count;
-                    }
-                    var confirmationData = replacementPlan == null ? null :
-                        JsonConvert.SerializeObject(PatchBatchResult.PreparedReplacement(path, replacementPlan.Edits));
-                    prepared.ReplacementCount = replacementCount;
-                    if (_operation == ResourceMutationToolCatalog.Restore)
-                        prepared.RestoreSource = _files.CaptureDeletedTextVersion(_workspace, path);
-                    return Task.FromResult(new ToolPreparationResult(ToolResult.Ok(replacementCount.HasValue
-                            ? "Prepared " + replacementCount.Value + " exact replacements for confirmation."
-                            : "Resource source pinned.", confirmationData),
-                        JsonConvert.SerializeObject(prepared),
-                        patchTarget: patchPreview == null ? null : new PatchTargetPlan {
-                            Source = prepared.Source.Resource, SourceHash = prepared.Source.ContentSha256, Preview = patchPreview }));
-                }
-                catch (Exception error) when (error is IOException || error is ResourceRequestException || error is TextPatternException)
-                {
-                    var failure = PreparationFailure(context, error);
-                    var recovery = Recovery(context, failure);
-                    return Task.FromResult(new ToolPreparationResult(Failure(failure), recovery: recovery, patchDiagnostic: PatchDiagnostic.From(failure),
-                        resourceEvidence: RefreshSource(recovery, token)));
-                }
-            }
-
-            public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
-            {
-                if (PlanSourceDocument.IsTarget(Value(context, "target")) && _plan != null) return _plan.ExecuteAsync(context, token);
-                if (_workspace.ReadOnly) return Task.FromResult(new ToolHandlerResult(ToolResult.Error("This workspace is read-only."), ToolEffectEvidence.None));
-                if (IsOffice(Value(context, "target")) && _office != null) return _office.ExecuteAsync(context, token);
-                try
-                {
-                    token.ThrowIfCancellationRequested();
-                    var path = Value(context, "target");
-                    var state = JsonConvert.DeserializeObject<PreparedFileState>(context.PreparedStateJson ?? "null");
-                    if (state?.Version != 2 || state.Path != path || state.ToolId != _operation ||
-                        state.ArgumentsHash != TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson))
-                        throw new WorkspaceFileException("preparation_invalid", "Resource preparation is missing or incompatible.");
-                    var expected = state.Source?.Resource;
-                    var origin = _mutationOrigin?.Invoke(context.Execution);
-                    WorkspaceFileObservation changed;
-                    if (_operation == ResourceMutationToolCatalog.Delete)
-                    {
-                        var deleted = _files.DeleteText(_workspace, path, expected, context.MarkDispatchPossible, _operation, origin);
-                        return Return(ToolResult.Ok("Resource moved to managed trash and verified.", JsonConvert.SerializeObject(new { path, deleted = true })),
-                            ToolEffectEvidence.VerifiedChange, authorityCommit: deleted.AuthorityCommit);
-                    }
-                    if (_operation == ResourceMutationToolCatalog.Restore)
-                        changed = _files.RestoreDeletedText(_workspace, path, context.MarkDispatchPossible, state.RestoreSource, _operation, origin);
-                    else if (_operation == ResourceMutationToolCatalog.Copy)
-                        changed = _files.CopyText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation, origin);
-                    else if (_operation == ResourceMutationToolCatalog.Move)
-                    {
-                        changed = _files.MoveText(_workspace, path, expected, Value(context, "destination"), context.MarkDispatchPossible, _operation, origin);
-                    }
-                    else if (_operation == ResourceMutationToolCatalog.Write)
-                    {
-                        changed = expected == null ? _files.CreateText(_workspace, path, Value(context, "content"), context.MarkDispatchPossible, _operation, origin)
-                            : _files.ReplaceText(_workspace, path, expected, Value(context, "content"), context.MarkDispatchPossible, _operation, origin);
-                    }
-                    else
-                    {
-                        changed = _operation == ResourceMutationToolCatalog.Patch
-                            ? _files.ApplyTextEdits(_workspace, path, expected, state.CoveredPatch(context),
-                                context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin)
-                            : _files.ReplaceMatches(_workspace, path, expected, Value(context, "query"), Value(context, "replacement"),
-                                Mode(context), Flag(context, "matchCase"), Count(context) ?? state.ReplacementCount ??
-                                    throw new WorkspaceFileException("preparation_invalid", "Replacement count was not prepared."),
-                                context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin);
-                    }
-                    path = changed.RelativePath;
-                    var didChange = expected == null || expected.Uri != changed.Reference.Uri || expected.Revision != changed.Reference.Revision;
-                    return Return(ToolResult.Ok(didChange ? "Resource change verified by read-back." : "Source already matched; no change.",
-                        JsonConvert.SerializeObject(new { path, changed = didChange })),
-                        didChange ? ToolEffectEvidence.VerifiedChange : ToolEffectEvidence.VerifiedNoChange,
-                        changed.Evidence, changed.AuthorityCommit);
-                }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ResourceRequestException || error is TextPatternException)
-                {
-                    var unknown = context.MayHaveDispatched || error is WorkspaceFileException file && file.Code == "effect_unknown";
-                    var failure = unknown ? error : PreparationFailure(context, error);
-                    if (unknown)
-                    {
-                        var identity = (error as WorkspaceFileException)?.InspectionTarget;
-                        var target = _operation == ResourceMutationToolCatalog.Copy || _operation == ResourceMutationToolCatalog.Move
-                            ? Value(context, "destination") : Value(context, "target");
-                        var inspection = identity == null ? null : new ToolRecoveryContract(ToolFailureKind.UnconfirmedEffect,
-                            ToolRetryPolicy.None, identity, ResourceRepresentations.Text, target, readScope: ToolRecoveryReadScope.Whole);
-                        if (inspection != null && error is WorkspaceFileException uncertain && uncertain.InspectionAttemptId != null)
-                        {
-                            var inspected = inspection.InspectCurrent(() =>
-                                new WorkspaceFileResourceProvider(_files, _workspace)
-                                    .InspectModelText(target, 16384, token, uncertain.InspectionAttemptId).Evidence.SingleOrDefault(),
-                                out var observed, out var detail);
-                            return Return(ToolResult.Unknown(error.Message + " " + detail, JsonConvert.SerializeObject(new { target })),
-                                ToolEffectEvidence.Unknown, observed, recovery: inspected);
-                        }
-                        return Return(ToolResult.Unknown(error.Message + (identity == null ? " Manual verification required." :
-                            " Inspect the current file with core.read: " + target)),
-                            ToolEffectEvidence.Unknown, recovery: inspection);
-                    }
-                    var recovery = Recovery(context, failure);
-                    return Return(Failure(failure), ToolEffectEvidence.None,
-                        RefreshSource(recovery, token).FirstOrDefault(), recovery: recovery);
-                }
-            }
-            private static string Value(ToolHandlerContext context, string name)
-            { object value; return context.Arguments.TryGetValue(name, out value) ? Convert.ToString(value) : ""; }
-            private static string Mode(ToolHandlerContext context) { var value = Value(context, "mode"); return value.Length == 0 ? "literal" : value; }
-            private static bool Flag(ToolHandlerContext context, string name) { object value; return context.Arguments.TryGetValue(name, out value) && value != null && Convert.ToBoolean(value); }
-            private static int? Count(ToolHandlerContext context)
-            { object value; return context.Arguments.TryGetValue("expectedMatches", out value) && value != null ? (int?)Convert.ToInt32(value) : null; }
-            private Exception PreparationFailure(ToolHandlerContext context, Exception error)
-            {
-                if (error is WorkspaceFileException conflict && conflict.Code == "target_conflict" &&
-                    _operation == ResourceMutationToolCatalog.Replace && Count(context).HasValue)
-                    return _search.SourceChanged();
-                return error;
-            }
-            private ToolRecoveryContract Recovery(ToolHandlerContext context, Exception error)
-            {
-                var code = error is WorkspaceFileException file ? file.Code : error is ResourceRequestException resource ? resource.ErrorCode :
-                    error is TextPatternException pattern ? pattern.ErrorCode : null;
-                if (code == ResourceSearchObservation.RequiredCode)
-                    return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.MatchingSearch);
-                if (code == "source_observation_required" || code == "observation_required" || code == "target_conflict")
-                {
-                    try
-                    {
-                        var target = Value(context, "target");
-                        var current = _files.Describe(_workspace, target);
-                        return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
-                            current.Reference.Identity, ResourceRepresentations.Text, target,
-                            readScope: _operation == ResourceMutationToolCatalog.Write ? ToolRecoveryReadScope.Whole : ToolRecoveryReadScope.RelevantLines);
-                    }
-                    catch (Exception lookup) when (lookup is IOException || lookup is UnauthorizedAccessException) { }
-                }
-                return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.Replan);
-            }
-            private IReadOnlyList<ResourceEvidence> RefreshSource(ToolRecoveryContract recovery, CancellationToken token)
-            {
-                if (recovery?.RetryPolicy != ToolRetryPolicy.RefreshRequired || recovery.ResourceIdentity == null)
-                    return new ResourceEvidence[0];
-                try
-                {
-                    var read = new WorkspaceFileResourceProvider(_files, _workspace).ReadModelText(recovery.SemanticTarget, 16384, token);
-                    return read.Evidence.Where(e => recovery.ResourceIdentity.Equals(e.Resource.Identity) && e.View == recovery.View).ToArray();
-                }
-                catch (Exception error) when (error is IOException || error is ResourceRequestException || error is UnauthorizedAccessException)
-                { return new ResourceEvidence[0]; }
-            }
-            private static ToolResult Failure(Exception error)
-            {
-                var code = error is WorkspaceFileException file ? file.Code : error is ResourceRequestException resource ? resource.ErrorCode :
-                    error is TextPatternException pattern ? pattern.ErrorCode : "resource_unavailable";
-                return code == "effect_unknown" ? ToolResult.Unknown(error.Message, JsonConvert.SerializeObject(new { code })) : ToolResult.Error(error.Message, JsonConvert.SerializeObject(new { code }));
-            }
-            private static Task<ToolHandlerResult> Return(ToolResult result, ToolEffectEvidence effect,
-                ResourceEvidence evidence = null, ResourceAuthorityCommit authorityCommit = null, ToolRecoveryContract recovery = null)
-            { return Task.FromResult(new ToolHandlerResult(result, effect,
-                resourceEvidence: evidence == null ? null : new[] { evidence }, authorityCommit: authorityCommit, recovery: recovery)); }
         }
 
         private sealed class WebVerifierHandler : IReadOnlyToolHandler
