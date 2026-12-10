@@ -715,6 +715,12 @@ namespace RNAssistant.Core.Storage
 
     internal sealed class AgentMessageAccepted
     {
+        internal bool Resolves(AgentMessageAccepted request)
+        {
+            return request != null && request.Assignment && Resolution.HasValue && ReplyTo == request.MessageId &&
+                Sender == request.Recipient && Recipient == request.Sender && ChainId == request.ChainId && Root == request.Root;
+        }
+
         public string Sender { get; private set; }
         public string Recipient { get; private set; }
         public string RunId { get; private set; }

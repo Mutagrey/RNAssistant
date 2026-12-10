@@ -106,11 +106,33 @@ namespace RNAssistant.Core.Services
 
         public static int PreserveCompletePrefix(IReadOnlyList<ChatMessage> messages, int prefixCount)
         {
-            var safeCount = Math.Max(0, Math.Min(prefixCount, messages == null ? 0 : messages.Count));
-            for (var index = 0; index < safeCount; index++)
+            if (messages == null || prefixCount <= 0) return 0;
+            var end = Math.Min(prefixCount, messages.Count);
+            // A batch can be stored as calls followed by results, or projected as
+            // adjacent pairs. Only cut after every overlapping exchange closes.
+            var lastSibling = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var index = 0; index < messages.Count; index++)
             {
-                var call = messages[index];
-                if (IsCall(call) && !HasAllResults(messages, index, Ids(call), safeCount)) return index;
+                var origin = messages[index]?.AcceptedCallOrigin;
+                if (origin != null && origin.CallCount != 1) lastSibling[origin.ModelAttemptId] = index;
+            }
+            var pending = new HashSet<string>(StringComparer.Ordinal);
+            var batchEnd = -1;
+            var safeCount = 0;
+            for (var index = 0; index < end; index++)
+            {
+                var message = messages[index];
+                if (message?.AcceptedCallOrigin != null && lastSibling.TryGetValue(message.AcceptedCallOrigin.ModelAttemptId, out var last))
+                    batchEnd = Math.Max(batchEnd, last);
+                if (IsCall(message))
+                {
+                    var ids = Ids(message);
+                    if (pending.Overlaps(ids)) break;
+                    pending.UnionWith(ids);
+                }
+                else if (IsResult(message)) pending.ExceptWith(Ids(message));
+                else if (pending.Count != 0 && !IsExchange(message)) break;
+                if (pending.Count == 0 && index >= batchEnd) safeCount = index + 1;
             }
             return safeCount;
         }

@@ -44,9 +44,8 @@ namespace RNAssistant.Core.Storage
                             command.Parameters.AddWithValue("$request", fact.MessageId); command.Parameters.AddWithValue("$through", session.Revision);
                             var operation = command.ExecuteScalar() as string;
                             report = operation == null ? null : FindDelivery(db, "operation", operation);
-                            if (operation != null && (report?.Fact.Input == null || !report.Fact.Resolution.HasValue ||
-                                report.Fact.ReplyTo != fact.MessageId || report.Fact.Sender != fact.Recipient || report.Fact.Recipient != fact.Sender ||
-                                report.Fact.ChainId != fact.ChainId || report.Fact.Root != fact.Root || report.Position.Sequence > session.Revision))
+                            if (operation != null && (report?.Fact.Input == null || !report.Fact.Resolves(fact) ||
+                                report.Position.Sequence > session.Revision))
                                 throw new InvalidDataException("Resolution locator does not identify the exact assignment peers.");
                         }
                         // Only this chat's own input status is exposed. The report

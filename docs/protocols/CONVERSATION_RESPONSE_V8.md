@@ -118,19 +118,18 @@ The kernel can still accept an honest incomplete outcome.
 
 An automatic `resource_observation` identifies its source and `originTool`.
 When the corresponding result is visible, `originEvidence` points to that result.
-The `ref` label describes the version. Only delivered eligible terminal results
-can supply finish citations. Earlier snapshots retain their own freshness labels.
+The `ref` label describes the version. Cite the delivered eligible tool result for that observation. Earlier snapshots retain their own freshness labels.
 
 ### Result claims
 
-`results[]` entries contain exactly `criterion`, `evidence` (issued eligible
-terminal references such as `E1`) and `assessment`: `satisfied`,
+`results[]` entries contain exactly `criterion`, `evidence` (delivered tool references
+such as `E1` or marked assignment reply IDs) and `assessment`: `satisfied`,
 `partially_satisfied`, `unverified` or `not_satisfied`. Criteria describe original
 user requirements; no runtime criterion registry exists. `summary` is rejected.
 Reference lookup is case-insensitive; duplicate `E1`/`e1` within one claim is invalid.
-With no eligible terminal results, including service-only calls, evidence/results
-may be empty. Otherwise at least one delivered eligible reference is required.
-Every `satisfied` claim requires its cited terminal evidence to have `Outcome=Ok`.
+With no eligible tool results, including service-only calls, evidence/results
+may be empty. Otherwise at least one delivered eligible E is required.
+Every tool result cited for `satisfied` must have `Outcome=Ok`.
 If a check failed before a successful repair, describe the earlier failure in
 `message` and cite the successful result that verifies the requested condition.
 Correction feedback distinguishes failed checks from opaque invocations.
@@ -347,6 +346,14 @@ checks and the bounded partial-finish recheck.
 
 ### Admission of evidence and references
 
+A peer report marked `finish_evidence=message_id` supplies its own `m-…` ID.
+Copy that exact ID into `results[].evidence` for receipt of the report.
+The journal checks the applied inbox entry, retained message, sender, recipient,
+chain and original assignment. A fork must retain that entry within its frozen
+ancestry. Only a reported `completed` can support `satisfied`. A dispatch
+receipt covers sending the assignment. Use independent tool evidence for
+edits and verification. The model judges whether the report answers the task.
+
 P5 admission resolves selected E against retained same-chat canonical terminal events,
 trusted eligibility and the successful request's delivered set. T/R, unknown and
 undelivered references fail closed. A `satisfied` claim cannot cite a failed,
@@ -431,12 +438,12 @@ limit still bounds model steps; no extra step is granted beyond it. Confirmation
 the same run ID, limits and accepted-call identities; a confirmation cannot
 claim a continuation under a new run ID.
 
-Before accepting `finish`, the run store resolves selected E aliases from this
+Before accepting `finish`, the run store resolves selected E aliases and marked reply IDs from this
 session against references actually delivered in the successful model request.
 The existing disposable SQLite projection supplies canonical event locators;
 admission rereads the selected accepted/start/terminal JSONL records and checks
 their identities, ordering, trusted eligibility and retained history membership.
-The exact accepted body is hydrated only for cited calls. Current-run accepted
+For tool evidence the exact accepted body is hydrated only for cited calls. Current-run accepted
 IDs must still agree with kernel state and have terminal facts; old errors and
 uncited payloads are not revalidated on every finish. Native forks retain the original
 execution owner through frozen fork ancestry and source revision; admission also

@@ -51,6 +51,8 @@ namespace RNAssistant.Harness
                 var parent = chats.Single(chat => chat.Id == parentId);
                 var sameRun = parent.LastRun?.RunId == (string)outcome["run"];
                 var replies = parent.Messages.Where(m => m.AgentCommunication?.Resolution != null).ToArray();
+                var cited = RunViewStateProjector.Create(parent).ModelResults.SelectMany(claim => claim.Evidence).ToArray();
+                var citedReplies = replies.All(reply => cited.Contains(reply.AgentCommunication.MessageId, StringComparer.OrdinalIgnoreCase));
                 var firstEdit = parent.Messages.FindIndex(m => ResourceMutationToolCatalog.Owns(m.ToolName) &&
                     m.ResourceEffect?.Outcome == ResourceEffectOutcome.VerifiedChanged);
                 var waitedForReplies = firstEdit >= 0 &&
@@ -81,10 +83,10 @@ namespace RNAssistant.Harness
                 var sourcePreserved = File.ReadAllBytes(Path.Combine(project, "sales.csv"))
                     .SequenceEqual(System.Text.Encoding.UTF8.GetBytes(TeamSalesCsv()));
                 var passed = sameRun && chats.Length == participants && replies.Length == participants - 1 &&
-                    completed && correlated && waitedForReplies && sourcePreserved && readSource && onlyCoordinatorEdited;
+                    completed && correlated && citedReplies && waitedForReplies && sourcePreserved && readSource && onlyCoordinatorEdited;
                 File.WriteAllText(Path.Combine(root, "sessions.json"), JsonConvert.SerializeObject(chats, Formatting.Indented));
                 File.WriteAllText(Path.Combine(root, "delivery.json"), JsonConvert.SerializeObject(new {
-                    passed, sameRun, completed, correlated, waitedForReplies, sourcePreserved, readSource, onlyCoordinatorEdited,
+                    passed, sameRun, completed, correlated, citedReplies, waitedForReplies, sourcePreserved, readSource, onlyCoordinatorEdited,
                     participants = chats.Length, replies = replies.Length
                 }));
                 return passed ? 0 : 1;

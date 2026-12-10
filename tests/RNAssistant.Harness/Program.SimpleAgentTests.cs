@@ -4292,6 +4292,52 @@ namespace RNAssistant.Harness
             var oversizedCheckpoint = new ContextCompactionService(completion).EnsureWithinBudgetAsync(
                 oversized, new AppSettings(), null, true, null, CancellationToken.None).GetAwaiter().GetResult();
             AssertTrue(oversizedCheckpoint == null, "oversized message is not partially marked as summarized");
+            CheckDelegatedBatchReplay(checkpoint);
+        }
+
+        private static void CheckDelegatedBatchReplay(ContextCheckpoint checkpoint)
+        {
+            var calls = Enumerable.Range(0, 3).Select(index => new ChatMessage {
+                Role = "assistant", ProtocolMessage = true, RunId = "current", ToolCallId = "call" + index,
+                AcceptedCallOrigin = new AcceptedToolCallOrigin("step", "attempt", index, 3)
+            }).ToArray();
+            var results = calls.Select(call => {
+                var result = AgentJsonProtocol.CreateToolResultMessage(
+                    new ToolInvocation { ToolCallId = call.ToolCallId, ToolId = "core.tools.read" },
+                    RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Read"), ToolResultRoles.User);
+                result.RunId = call.RunId;
+                return result;
+            }).ToArray();
+            var grouped = calls.Concat(results).ToList();
+            var paired = calls.SelectMany((call, index) => new[] { call, results[index] }).ToList();
+            foreach (var batch in new[] { grouped, paired })
+            {
+                for (var cut = 1; cut < batch.Count; cut++)
+                    AssertEqual(0, ToolProtocolMessages.PreserveCompletePrefix(batch, cut), "keep the whole accepted batch");
+                AssertEqual(batch.Count, ToolProtocolMessages.PreserveCompletePrefix(batch, batch.Count), "closed batch can compact");
+            }
+            // Overlapping exchanges also exist without a common attempt identifier.
+            foreach (var call in calls) call.AcceptedCallOrigin = null;
+            AssertEqual(0, ToolProtocolMessages.PreserveCompletePrefix(grouped, 5), "earlier calls still need their results");
+
+            var session = NewSession(FakeOfficeAdapter.ForHost("Excel"));
+            session.Messages.Add(new ChatMessage { Role = "user", Content = "Previous task", RunId = "previous" });
+            var task = new ChatMessage { Role = "user", Content = "Combine both reports", RunId = "current" };
+            session.Messages.Add(task);
+            for (var index = 0; index < 2; index++)
+                session.Messages.Add(new ChatMessage { Role = "user", RunId = "current", Content = "Report " + index,
+                    AgentCommunication = new AgentCommunicationContext { Sender = new AgentChatAddress { ChatId = "peer" + index },
+                        Resolution = AgentAssignmentOutcome.Completed } });
+            session.Messages.AddRange(grouped);
+            checkpoint.ThroughMessageId = calls[1].Id;
+            session.ContextCheckpoints.Add(checkpoint);
+            session.ActiveContextCheckpointId = checkpoint.Id;
+            var replay = ContextCompactionRuntime.BuildActiveWindow(session);
+            AssertTrue(replay.Skip(1).SequenceEqual(session.Messages.Skip(1)),
+                "a saved mid-batch checkpoint restores the task, both replies and every call/result exactly once");
+            checkpoint.ThroughMessageId = task.Id;
+            AssertTrue(ContextCompactionRuntime.BuildActiveWindow(session).Skip(1).SequenceEqual(session.Messages.Skip(1)),
+                "replies already in the tail stay in their original position");
         }
 
         private static string FlattenSimple(IEnumerable<ChatMessage> messages)

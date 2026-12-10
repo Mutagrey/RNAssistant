@@ -49,7 +49,12 @@ def decide(request, groups):
         for reply in replies:
             totals.update(json.loads(reply.split("\n", 1)[1]))
     if "core.write" in names:
-        return finish(request, "Report saved.", historical=True)
+        result = finish(request, "Report saved.", historical=True)
+        if groups:
+            assert all("finish_evidence=message_id" in reply for reply in replies)
+            result["results"].append(dict(criterion="Receive all assigned calculations", assessment="satisfied",
+                                          evidence=[re.search(r'message_id="([^"]+)"', reply)[1] for reply in replies]))
+        return result
     source = next((r["data"]["text"] for r in receipts if r.get("name") == "core.read" and
                    r["data"].get("target") == "index.html"), None)
     if source is None:

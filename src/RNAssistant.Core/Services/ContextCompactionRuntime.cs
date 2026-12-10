@@ -66,7 +66,7 @@ namespace RNAssistant.Core.Services
                 settings, ModelContextBudget.InputBudgetTokens(settings), false).Messages
                 .Where(message => !message.SyntheticResourceObservation).ToList();
             var compileMs = preflightTimer.ElapsedMilliseconds - replayMs;
-            var projectedWindow = window.Select(message => ProjectMessage(session, message)).ToList();
+            var projectedWindow = window.Select(message => _projection.Project(message)).ToList();
             var inputBudget = Math.Max(1024, ModelContextBudget.InputBudgetTokens(settings));
             var activeCheckpoint = ActiveCheckpoint(session);
             var projected = ModelContextBudget.EstimateMessagesTokens(projectedWindow, settings) +
@@ -85,7 +85,7 @@ namespace RNAssistant.Core.Services
                 return null;
             }
 
-            var compactCount = SelectPrefixCount(session, window, inputBudget, force, settings);
+            var compactCount = SelectPrefixCount(window, inputBudget, force, settings);
             if (compactCount <= 0)
             {
                 return null;
@@ -93,7 +93,6 @@ namespace RNAssistant.Core.Services
             var sourceTokenBudget = Math.Max(768, Math.Min(inputBudget / 2, inputBudget - 768));
             compactCount = ToolProtocolMessages.PreserveCompletePrefix(window, compactCount);
             var prefix = TakeFullyIncludedPrefix(
-                session,
                 window.Take(compactCount),
                 Math.Max(384, sourceTokenBudget / 2),
                 settings);
@@ -195,7 +194,7 @@ namespace RNAssistant.Core.Services
                 PromptVersion = ContextCheckpoint.CurrentPromptVersion,
                 SourceMessageCount = prefix.Count,
                 SourceTokens = ModelContextBudget.EstimateMessagesTokens(
-                    prefix.Select(message => ProjectMessage(session, message)),
+                    prefix.Select(message => _projection.Project(message)),
                     settings),
                 SummaryTokens = ModelContextBudget.EstimateTextTokens(summaryMarkdown, settings)
             };
@@ -284,10 +283,18 @@ namespace RNAssistant.Core.Services
                     ContextClaims = checkpoint.Claims.ToList()
                 }
             };
-            // The current user task is an instruction, not an optional model summary.
-            var task = (session.Messages ?? new List<ChatMessage>()).LastOrDefault(item =>
-                IsReplayMessage(item) && !item.ProtocolMessage && item.Role == "user");
-            if (task != null && !messages.Any(item => item.Id == task.Id)) result.Add(task);
+            // Peer deliveries use the user role too. Keep the task, its steering
+            // and exact assignment receipts even when the summary covers them.
+            var inputs = (session.Messages ?? new List<ChatMessage>())
+                .Where(item => ConversationInputMessage.IsUserInput(item) && IsReplayMessage(item)).ToList();
+            var start = inputs.FindLastIndex(item => item.AgentCommunication?.Sender == null || item.AgentCommunication.Assignment);
+            if (start < 0) start = 0;
+            while (start > 0 && !string.IsNullOrEmpty(inputs[start].RunId) && inputs[start - 1].RunId == inputs[start].RunId)
+                start--;
+            var retained = new HashSet<string>(messages.Select(item => item.Id), StringComparer.Ordinal);
+            result.AddRange(inputs.Skip(start).Where(item => !retained.Contains(item.Id) &&
+                (item.AgentCommunication?.Sender == null || item.AgentCommunication.Assignment ||
+                 item.AgentCommunication.Resolution.HasValue || item == inputs.Last())));
             result.AddRange(messages);
             return result;
         }
@@ -304,7 +311,16 @@ namespace RNAssistant.Core.Services
             }
             var throughIndex = messages.FindIndex(message =>
                 message != null && string.Equals(message.Id, checkpoint.ThroughMessageId, StringComparison.OrdinalIgnoreCase));
-            return throughIndex >= 0 ? messages.Skip(throughIndex + 1).ToList() : messages;
+            if (throughIndex < 0) return messages;
+            // Older checkpoints could stop inside overlapping calls. Restore
+            // that exchange from the immutable history without dispatching it.
+            var start = throughIndex + 1;
+            while (start > 0 && ToolProtocolMessages.IsExchange(messages[start - 1])) start--;
+            var end = throughIndex + 1;
+            while (end < messages.Count && ToolProtocolMessages.IsExchange(messages[end])) end++;
+            var exchange = messages.GetRange(start, end - start);
+            var skip = start + ToolProtocolMessages.PreserveCompletePrefix(exchange, throughIndex + 1 - start);
+            return messages.Skip(skip).ToList();
         }
 
         public static ContextCheckpoint ActiveCheckpoint(ChatSession session)
@@ -441,7 +457,6 @@ namespace RNAssistant.Core.Services
         }
 
         private int SelectPrefixCount(
-            ChatSession session,
             IReadOnlyList<ChatMessage> window,
             int inputBudget,
             bool force,
@@ -457,7 +472,7 @@ namespace RNAssistant.Core.Services
             for (var index = window.Count - 1; index >= 0; index--)
             {
                 var cost = ModelContextBudget.EstimateMessageTokens(
-                    ProjectMessage(session, window[index]),
+                    _projection.Project(window[index]),
                     settings);
                 if (recentTokens + cost > target && firstRecent < window.Count)
                 {
@@ -518,7 +533,7 @@ namespace RNAssistant.Core.Services
                     }
                     continue;
                 }
-                var projected = ProjectMessage(session, message);
+                var projected = _projection.Project(message);
                 var toolDependent = !string.IsNullOrEmpty(message.ToolName) || (message.ToolCalls?.Count ?? 0) > 0 || message.ResourceEffect != null;
                 var sourceId = "source-" + (++sourceNumber);
                 ToolResultWireReadResult sourceWire; string sourceError;
@@ -588,7 +603,6 @@ namespace RNAssistant.Core.Services
         }
 
         private List<ChatMessage> TakeFullyIncludedPrefix(
-            ChatSession session,
             IEnumerable<ChatMessage> messages,
             int tokenBudget,
             AppSettings settings)
@@ -599,7 +613,7 @@ namespace RNAssistant.Core.Services
             while (count < source.Count)
             {
                 var cost = Math.Max(1, ModelContextBudget.EstimateMessageTokens(
-                    ProjectMessage(session, source[count]),
+                    _projection.Project(source[count]),
                     settings,
                     null,
                     false));
@@ -608,13 +622,6 @@ namespace RNAssistant.Core.Services
                 count += 1;
             }
             return source.Take(ToolProtocolMessages.PreserveCompletePrefix(source, count)).ToList();
-        }
-
-        private ChatMessage ProjectMessage(ChatSession session, ChatMessage message)
-        {
-            var projected = _projection.Project(message);
-            if (message?.AgentCommunication?.Sender != null) projected.Content = ConversationInputMessage.ModelText(message);
-            return projected;
         }
 
         private static bool SupportsClaimKind(string kind, StructuredContextClaim source)

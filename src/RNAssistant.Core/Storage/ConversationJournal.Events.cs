@@ -243,8 +243,15 @@ namespace RNAssistant.Core.Storage
                     command.Parameters.AddWithValue("$chat", session.Id); command.Parameters.AddWithValue("$run", runId);
                     using (var reader = command.ExecuteReader()) while (reader.Read()) calls.Add(Tuple.Create(session.Id, runId, reader.GetString(0)));
                 }
+                var replies = new Dictionary<string, AgentAssignmentOutcome>(StringComparer.OrdinalIgnoreCase);
                 foreach (var alias in references)
                 {
+                    if (alias?.StartsWith("m-", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        var outcome = FindAssignmentReceipt(db, session.Id, alias.ToLowerInvariant());
+                        if (outcome.HasValue) replies[alias] = outcome.Value;
+                        continue;
+                    }
                     string normalized;
                     if (!ModelReference.TryNormalize(alias, out normalized) || normalized[0] != 'E') continue;
                     var result = FindFinishResult(db, current, normalized);
@@ -255,8 +262,24 @@ namespace RNAssistant.Core.Storage
                 var retained = facts.Select(item => item.Message.Id).Distinct(StringComparer.Ordinal)
                     .Where(id => ChatMessageOperation(db, session.Id, id) != null).ToArray();
                 return new FinishEvidenceSnapshot(new SessionEventPosition(session.Id, current.Position.Sequence, current.Position.Hash),
-                    facts, retained);
+                    facts, retained, replies);
             }, CancellationToken.None);
+        }
+
+        private AgentAssignmentOutcome? FindAssignmentReceipt(SqliteConnection db, string chat, string id)
+        {
+            // A queued resolution can wake a waiter before its text reaches the chat.
+            var entry = ChatEntry(db, chat, id);
+            if (entry?.Header.AgentCommunication?.Resolution == null) return null;
+            var reply = FindDelivery(db, "message", id)?.Fact;
+            if (reply == null) return null;
+            var input = InputState(db, id);
+            if (input?.Status != ConversationInputStatus.Applied || input.Recipient != reply.Recipient ||
+                input.AppliedMessage == null || !InheritedFact(db, chat, input.Recipient, input.AppliedMessage.Sequence)) return null;
+            if (reply.Input == null || !SameRunValue(entry.Header.AgentCommunication, reply.Input.Header.AgentCommunication) ||
+                !SameRunValue(entry.Body, reply.Body) || !reply.Resolves(FindDelivery(db, "message", reply.ReplyTo)?.Fact))
+                throw new InvalidDataException("Assignment receipt disagrees with its canonical delivery.");
+            return reply.Resolution;
         }
 
         private ConversationResultFact FindFinishResult(SqliteConnection db, ConversationChatReceipt chat, string alias)

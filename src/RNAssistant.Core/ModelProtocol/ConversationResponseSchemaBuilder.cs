@@ -64,7 +64,7 @@ namespace RNAssistant.Core.ModelProtocol
                     ["evidence"] = new JObject
                     {
                         ["type"] = "array", ["items"] = NonblankString(),
-                        ["description"] = "Exact short evidence reference (E1, E2) references to terminal results of this chat delivered in this request; never invented IDs."
+                        ["description"] = "Copy delivered tool evidence (E1, E2) or the message_id of a marked assignment reply from this chat."
                     },
                     ["assessment"] = new JObject
                     {

@@ -25,7 +25,9 @@ namespace RNAssistant.Harness
     {
         private static void JournalWaitParity(string scenario)
         {
-            var correlated = scenario == "reply" || scenario == "completion";
+            var assignment = scenario == "completion" || scenario == "declined";
+            var correlated = scenario == "reply" || assignment;
+            var declined = scenario == "declined";
             foreach (var office in new[] { true, false })
             {
                 var settings = new AppSettings { Model = "journal-wait", MaxCollaborationAgents = 4,
@@ -52,7 +54,7 @@ namespace RNAssistant.Harness
                         store.Commit(peer, new ConversationCommit());
                         AcceptJournalPeerCall(store, chat, "request", "request-run");
                         requestReceipt = journal.SendAgent("request", chat.Id, "request-run", "request", AgentChatAddress.IdFor(peer.Id),
-                            chat.Id, "wait-chain", 2, "Please inspect this request", expectReply: true, assignment: scenario == "completion",
+                            chat.Id, "wait-chain", 2, "Please inspect this request", expectReply: true, assignment: assignment,
                             recipientRuntimeKey: peer.WorkspaceId ?? peer.DocumentKey);
                         chat = RecoverJournalRun(store, store.Load(chat.Id), office);
                     }
@@ -74,14 +76,34 @@ namespace RNAssistant.Harness
                                 {
                                     var request = await listener.GetContextAsync().ConfigureAwait(false);
                                     string wire; using (var reader = new StreamReader(request.Request.InputStream)) wire = await reader.ReadToEndAsync().ConfigureAwait(false);
-                                    AssertTrue(++requests <= 2, "wait continuation never repeats the accepted tool call");
+                                    if (++requests > 2)
+                                    {
+                                        request.Response.StatusCode = 400;
+                                        request.Response.Close();
+                                        var last = (string)JObject.Parse(wire)["messages"].Last["content"] ?? "";
+                                        throw new InvalidOperationException("Unexpected request after wait completion: " +
+                                            last.Substring(0, Math.Min(last.Length, 400)));
+                                    }
                                     if (correlated && requests == 2) AssertContains(wire, "Exact peer reply", "the real runtime consumes the received peer text");
+                                    if (assignment && requests == 2)
+                                    {
+                                        var id = journal.AgentReceipt("reply").Fact.MessageId;
+                                        AssertContains(wire, id, "the model received the resolution ID");
+                                        AssertContains(wire, "finish_evidence=message_id", "the resolution is marked as citable");
+                                        var claim = new ConversationResultClaim("Receive the requested result", new[] { id },
+                                            declined ? ConversationAssessment.NotSatisfied : ConversationAssessment.Satisfied);
+                                        await SteeringReply(request, ModelProtocolWire.WriteAcceptedDecision("finish", "The peer answered",
+                                            declined ? "The peer declined." : "Received the result.",
+                                            outcome: declined ? ConversationOutcome.UnableToComplete : ConversationOutcome.Completed,
+                                            results: new[] { claim })).ConfigureAwait(false);
+                                        continue;
+                                    }
                                     await SteeringReply(request, requests == 1
                                         ? ModelProtocolWire.WriteAcceptedCall("Observe incoming input", null, new ConversationToolCall {
                                             Name = "agents.wait",
                                             Arguments = correlated ? new JObject { ["timeout_seconds"] = 10,
                                                 ["requests"] = new JArray(requestReceipt.Fact.MessageId), ["mode"] = "all",
-                                                ["until"] = scenario == "completion" ? "completion" : "reply" } : new JObject { ["timeout_seconds"] = 1 } })
+                                                ["until"] = assignment ? "completion" : "reply" } : new JObject { ["timeout_seconds"] = 1 } })
                                         : ModelProtocolWire.WriteAcceptedDecision("finish", "The observation ended", "Wait finished.",
                                             outcome: ConversationOutcome.UnableToComplete, results: new ConversationResultClaim[0])).ConfigureAwait(false);
                                 }
@@ -132,10 +154,10 @@ namespace RNAssistant.Harness
                                 var input = peerInbox.TakeNext(peer);
                                 PersistPeerInput(store, peer, input, "peer-run"); peerInbox.Applied(peer, input.Id);
                                 AcceptJournalPeerCall(store, peer, "reply", "peer-run",
-                                    scenario == "completion" ? AgentCommunicationToolCatalog.Resolve : AgentCommunicationToolCatalog.Send);
+                                    assignment ? AgentCommunicationToolCatalog.Resolve : AgentCommunicationToolCatalog.Send);
                                 journal.SendAgent("reply", peer.Id, "peer-run", "reply", AgentChatAddress.IdFor(chat.Id), chat.Id, "wait-chain", 2,
                                     "Exact peer reply", replyTo: requestReceipt.Fact.MessageId,
-                                    resolution: scenario == "completion" ? (AgentAssignmentOutcome?)AgentAssignmentOutcome.Completed : null,
+                                    resolution: assignment ? (declined ? AgentAssignmentOutcome.Declined : AgentAssignmentOutcome.Completed) : (AgentAssignmentOutcome?)null,
                                     recipientRuntimeKey: chat.WorkspaceId ?? chat.DocumentKey);
                                 chat = store.Load(chat.Id);
                                 AssertEqual(deadline, chat.LastRun.KernelState.Summary.PendingWait.Condition.DeadlineUtc, "delivery cannot replace the saved wait");
@@ -214,6 +236,36 @@ namespace RNAssistant.Harness
                             AssertEqual(1, finished.LastRun.KernelState.Summary.ToolStepsUsed, "wait charges its budget once");
                             journal.Rebuild();
                             AssertEqual(terminal.Position.Hash, journal.ReadWindow(chat.Id, long.MaxValue, 8).Single().Position.Hash, "rebuild cannot duplicate the terminal");
+                            if (correlated)
+                            {
+                                var restored = store.Load(chat.Id);
+                                var answer = journal.AgentReceipt("reply").Fact.MessageId;
+                                FinishAdmission Admit(string id, params string[] delivered)
+                                {
+                                    return ConversationFinishEvidenceAdmission.Evaluate(journal, restored, runId, restored.LastRun.TurnId,
+                                        new[] { pending.Context.Call.Id }, new[] {
+                                            new ConversationResultClaim("Delegate", new[] { id }, ConversationAssessment.Satisfied)
+                                        }, payloads, delivered);
+                                }
+                                var sent = requestReceipt.Fact.MessageId;
+                                AssertEqual("unknown_evidence", Admit(sent, sent).Code, "the request cannot stand in for a resolution");
+                                if (assignment)
+                                {
+                                    AssertEqual(answer, RunViewStateProjector.Create(restored).ModelResults.Single().Evidence.Single(),
+                                        "the exact peer citation survives restart");
+                                    AssertEqual("undelivered_evidence", Admit(answer).Code, "omitted resolution is unavailable");
+                                    var checkedClaim = Admit(answer.ToUpperInvariant(), answer);
+                                    if (declined) AssertEqual("contradictory_assessment", checkedClaim.Code, "declined cannot support satisfied");
+                                    else AssertTrue(checkedClaim.Accepted, "completed reply is citable after rebuild");
+                                    if (office && !declined)
+                                    {
+                                        var fork = PrepareTextFork(store, restored, restored.Messages.Count);
+                                        store.Commit(fork, new ConversationCommit());
+                                        JournalForkFinishRun(journal, executor, adapter, store.Load(fork.Id), false, answer);
+                                    }
+                                }
+                                else AssertEqual("unknown_evidence", Admit(answer, answer).Code, "ordinary peer text has no assignment proof");
+                            }
                         }
                         finally { journal.Journal.Fault = null; listener.Stop(); AssertTrue(provider.Wait(5000), "wait provider stops"); }
                     }

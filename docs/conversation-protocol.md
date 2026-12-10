@@ -189,6 +189,12 @@ source Prepared уже запрещает новый resolve даже при н�
 Коррекция ранее сообщённого результата — обычное сообщение. Run finish, cancel,
 pause, закрытая вкладка и промежуточный ответ не разрешают поручение.
 
+После применения отчёта к чату его заголовок получает `finish_evidence=message_id`.
+Координатор может сослаться на этот ответ в `results[].evidence`. Журнал
+проверяет доставку, адресата, цепочку и исходное поручение. Для `satisfied`
+подходит отчёт с `reported_outcome=completed`. Изменения и проверки файлов
+подтверждаются результатами соответствующих инструментов.
+
 `until=completion` в agents.wait требует собственные assignment IDs; any/all
 учитывает только terminal reports от точного адресата. ResolutionsReady означает
 получение отчётов, включая failed/declined, а не успешное выполнение работ. Matches
@@ -605,7 +611,8 @@ provider digest to the same shared validator.
 ChatStore assigns `T1`, `T2`, … at accepted-call commit and separate `E1`, `E2`, …
 only to eligible terminal results, using trusted tool policy. T stays internal;
 JSON result batches use `call_index` for pairing and optional E for evidence.
-Finish `results[].criterion` cites delivered E; T/R cannot grant evidence or authority.
+Finish `results[].evidence` accepts delivered E and marked assignment reply IDs.
+T/R cannot grant evidence or authority.
 Lookup normalizes reference case only. Revision 4 is explicit in the format-8 stream;
 missing/older revisions remain read-only and require a new chat. No event rewrite or
 continuation upgrade occurs. P5 admits delivered historical E from retained same-chat
@@ -748,7 +755,11 @@ Prefix boundaries distinguish an accepted call from a typed `CompletedOperation`
 a completed receipt retains its correlation ID but is not an unanswered call.
 It can be summarized together with the following history. Original durable batches
 still require every result before the checkpoint boundary; incomplete calls remain
-outside the summary.
+outside the summary. For overlapping calls the boundary must close every open
+exchange and include all retained siblings from the accepted attempt. On load,
+a boundary inside a group moves back for context projection only. The active
+window retains the task, its steering and applied assignment reports in order,
+including the exact reply IDs. The compiler adds the peer header once.
 
 Agent readiness precedes mutation. The model first maps explicit deliverables,
 required source/current-artifact inspection, dependency order, applicable catalog skills

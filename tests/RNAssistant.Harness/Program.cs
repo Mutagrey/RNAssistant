@@ -861,6 +861,7 @@ namespace RNAssistant.Harness
                 Test("journal peer: atomic Inbox heads and recovery", JournalPeerAtomicInbox),
                 Test("journal peer: correlated reply through consumers", () => JournalWaitParity("reply")),
                 Test("journal peer: completion through consumers", () => JournalWaitParity("completion")),
+                Test("journal peer: declined assignment through consumers", () => JournalWaitParity("declined")),
                 Test("journal feed: Workspace metadata-only consumer", WorkspaceFeedUsesOnlyMetadata),
                 Test("journal feed: Office and Workspace runtime", () => JournalRuntimeHostParity(false, false, true)),
                 Test("journal feed: pages cursors rebuild and restore", JournalFeedPagesAndRecovery),

@@ -15,9 +15,15 @@ namespace RNAssistant.Core.Persistence
         public SessionEventPosition Head { get; private set; }
         public IReadOnlyList<string> RetainedMessageIds { get; private set; }
         internal IReadOnlyList<ConversationFinishEvidenceAdmission.Fact> Facts { get; private set; }
+        internal IReadOnlyDictionary<string, AgentAssignmentOutcome> Replies { get; private set; }
         internal FinishEvidenceSnapshot(SessionEventPosition head, IReadOnlyList<ConversationFinishEvidenceAdmission.Fact> facts,
-            IReadOnlyList<string> retainedMessageIds)
-        { Head = head; Facts = facts; RetainedMessageIds = retainedMessageIds; }
+            IReadOnlyList<string> retainedMessageIds, IReadOnlyDictionary<string, AgentAssignmentOutcome> replies = null)
+        {
+            Head = head;
+            Facts = facts;
+            RetainedMessageIds = retainedMessageIds;
+            Replies = replies ?? new Dictionary<string, AgentAssignmentOutcome>();
+        }
     }
 
     // The store validates the stream and selects canonical events through its
@@ -56,22 +62,24 @@ namespace RNAssistant.Core.Persistence
             var current = calls.Values.Where(fact => fact.RunId == runId).ToArray();
             if (current.Length != expected.Count || current.Any(fact => fact.TurnId != turnId || !expected.Contains(fact.CallId)))
                 throw new InvalidOperationException("Durable current-run accepted calls differ from kernel state.");
-            var available = string.Join(", ", byAlias.Values.Where(fact => delivered.Contains(fact.Reference) &&
-                retained.Contains(fact.Message.Id)).Take(16).Select(fact => fact.Reference + " (" +
-                    fact.Message.Activity.ToolId + ": " + fact.Message.ExecutionProgress.Outcome + ")"));
+            var available = string.Join(", ", snapshot.Replies.Where(pair => delivered.Contains(pair.Key))
+                .Select(pair => pair.Key + " (assignment reply: " + pair.Value + ")")
+                .Concat(byAlias.Values.Where(fact => delivered.Contains(fact.Reference) && retained.Contains(fact.Message.Id))
+                    .Select(fact => fact.Reference + " (" + fact.Message.Activity.ToolId + ": " + fact.Message.ExecutionProgress.Outcome + ")"))
+                .Take(16));
             var hint = available.Length == 0 ? " No terminal references are available in this request." :
-                " Available: " + available + ". Correct the citation without repeating tools.";
+                " Available terminal references: " + available + ". Correct the citation without repeating tools.";
             foreach (var reference in references)
             {
                 var claimIndex = Enumerable.Range(0, results.Count).First(index =>
                     results[index].Evidence.Contains(reference, StringComparer.OrdinalIgnoreCase));
-                Fact terminal;
-                if (!byAlias.TryGetValue(reference, out terminal))
+                if (!byAlias.TryGetValue(reference, out var terminal) && !snapshot.Replies.ContainsKey(reference))
                     return FinishAdmission.Reject("unknown_evidence", "results[" + claimIndex + "].evidence: " + reference +
-                        " is not an eligible terminal result of this chat. T/R are not evidence." + hint, claimIndex);
+                        " is not a retained eligible tool result or assignment reply of this chat. T/R are not evidence." + hint, claimIndex);
                 if (!delivered.Contains(reference))
                     return FinishAdmission.Reject("undelivered_evidence", "results[" + claimIndex + "].evidence: " + reference +
                         " was not delivered in this request." + hint, claimIndex);
+                if (terminal == null) continue;
                 Fact call;
                 if (!calls.TryGetValue(terminal.CallId, out call) || !retained.Contains(call.Message.Id) || !retained.Contains(terminal.Message.Id))
                     return FinishAdmission.Reject("unknown_evidence", "results[" + claimIndex + "].evidence: " + reference +
@@ -85,16 +93,21 @@ namespace RNAssistant.Core.Persistence
             var currentEligible = terminals.Values.Any(fact => fact.RunId == runId && fact.Reference != null);
             if (currentEligible && results.Count == 0)
                 return FinishAdmission.Reject("missing_finish_results", "Report the outcomes of the accepted calls." + hint);
-            if (currentEligible && references.Length == 0)
-                return FinishAdmission.Reject("missing_finish_evidence", "Cite at least one delivered eligible result (E1, E2)." + hint);
+            if (currentEligible && !references.Any(byAlias.ContainsKey))
+                return FinishAdmission.Reject("missing_finish_evidence", "Cite at least one delivered eligible tool result (E1, E2)." + hint);
             for (var index = 0; index < results.Count; index++)
             {
                 var claim = results[index];
                 if (claim.Assessment != ConversationAssessment.Satisfied) continue;
-                if (claim.Evidence.Count > 0 && claim.Evidence.All(id => byAlias[id].Message.ExecutionProgress.ObservedAfterInput))
+                foreach (var id in claim.Evidence)
+                    if (snapshot.Replies.TryGetValue(id, out var outcome) && outcome != AgentAssignmentOutcome.Completed)
+                        return FinishAdmission.Reject("contradictory_assessment", "results[" + index + "] cites an assignment reported as " +
+                            outcome + ". Describe the limitation or cite the successful result that fulfilled the requirement.", index);
+                var tools = claim.Evidence.Where(byAlias.ContainsKey).ToArray();
+                if (tools.Length > 0 && tools.All(id => byAlias[id].Message.ExecutionProgress.ObservedAfterInput))
                     return FinishAdmission.Reject("contradictory_assessment", "This evidence confirms completed Browser input and an observation. " +
                         "Cite a result that verifies the requested condition, or report the observed limitation.", index);
-                var invalid = claim.Evidence.FirstOrDefault(id => byAlias[id].Message.ExecutionProgress.Outcome != ToolExecutionOutcome.Ok);
+                var invalid = tools.FirstOrDefault(id => byAlias[id].Message.ExecutionProgress.Outcome != ToolExecutionOutcome.Ok);
                 if (invalid != null)
                 {
                     var progress = byAlias[invalid].Message.ExecutionProgress;

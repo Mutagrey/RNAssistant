@@ -4,6 +4,7 @@ using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Services;
 
 namespace RNAssistant.Core.ModelProtocol
 {
@@ -93,6 +94,7 @@ namespace RNAssistant.Core.ModelProtocol
                     (message.EvidenceReference?.Kind == ModelReferenceKind.Evidence && message.AcceptedCallOrigin == null &&
                      (message.CompletedOperation != null || message.ToolResultProtocolVersion != 0)
                         ? new List<string> { message.EvidenceReference.Alias } : new List<string>()))
+                .Concat(messages.Select(ConversationInputMessage.DeliveredAssignmentReceipt).Where(id => id != null))
                 .Distinct(StringComparer.Ordinal).ToArray());
         }
 
