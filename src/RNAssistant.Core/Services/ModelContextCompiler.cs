@@ -638,6 +638,56 @@ namespace RNAssistant.Core.Services
                     if (!atom.MustKeep) optionalReceipts++;
                 }
             }
+            FoldHistoricalResults(atoms, receipt);
+            var requirements = workingSet?.Requirements;
+            if (requirements != null && (requirements.UnknownEffects || requirements.RecoveryRequired))
+                atoms.Add(Atom("context-requirements", new ChatMessage { Role = "user", ProtocolMessage = true,
+                    Content = "CONTEXT_REQUIREMENTS:\n" + JsonConvert.SerializeObject(new {
+                        unknownEffects = requirements.UnknownEffects, recoveryRequired = requirements.RecoveryRequired,
+                        instruction = "Unresolved operations remain in the runtime registry. Inspect the specific operation before attempting it; missing details do not prove success or permit repeating an uncertain effect. Unrelated work may continue." }) }, true));
+            ApplyMessageBudget(atoms, settings, budget, enforceBudget, receipt, omittedTargets, omitArchivedBody, token);
+            ReconcileRetainedBodies(atoms);
+
+            var messages = atoms.SelectMany(item => item.PromptMessages).ToList();
+            receipt.Messages = DescribeMessages(atoms, required, (facts ?? new ChatMessage[0])
+                .Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() : workingSet.Operations.Concat(workingSet.Bodies)
+                    .SelectMany(item => new[] { item.Call, item.Source })), exclusions, receipt);
+            receipt.OperationReceipts = messages.Count(message => message.CompletedOperation != null);
+            receipt.EstimatedTokens = ModelContextBudget.EstimateMessagesTokens(messages, settings);
+            receipt.AtomCounts = atoms.GroupBy(item => item.Kind).ToDictionary(group => group.Key, group => group.Count());
+            if (enforceBudget && receipt.EstimatedTokens > budget)
+                throw new PromptBudgetExceededException("Current evidence and causal frames use approximately " +
+                    receipt.EstimatedTokens + " tokens at a message budget of " + budget +
+                    " after correctness filtering. Compact context or select a narrower resource view.", true);
+            // A media read is authority only while its exact image is in this request.
+            // RequireWireImages rejects the request before model execution if hydration is omitted.
+            var mediaFrames = (facts ?? new ChatMessage[0]).Concat(required ?? new ChatMessage[0])
+                .Concat(browserFrame == null ? Enumerable.Empty<ChatMessage>() : new[] { browserFrame }).Where(media =>
+                media.ProtocolMessage && media.Role == "user" && (media.Content ?? "").StartsWith(ResourceMediaMessages.Prefix, StringComparison.Ordinal)).ToArray();
+            var mediaReads = (facts ?? new ChatMessage[0]).Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() :
+                    workingSet.Operations.Concat(workingSet.Bodies).Select(item => item.Source))
+                .Where(source => source != null && source.Role != "assistant")
+                .SelectMany(source => (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(evidence => evidence.View == "media" && evidence.Payload != null &&
+                    (source.ToolName == "core.read" || evidence.BrowserOrigin == BrowserObservationOrigin.AfterAction) &&
+                    mediaFrames.Any(media => media.RunId == source.RunId &&
+                        media.ResourceRefs.Any(reference => reference.Uri == evidence.Resource.Uri && reference.Revision == evidence.Resource.Revision) &&
+                        messages.Any(projected => projected.Id == media.Id && projected.Attachments.Any(attachment =>
+                            attachment.Kind == "image" && attachment.ContentSha256 == evidence.Payload.Sha256 &&
+                            (!evidence.BrowserOrigin.HasValue || attachment.ExactBrowserImage))))))
+                .Where(evidence => _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current).ToArray();
+            DescribeBrowserMedia(messages, mediaReads);
+            var delivered = atoms.SelectMany(atom => atom.PromptMessages.Where(message => message.SyntheticResourceObservation ||
+                    message.ToolName == "core.read" && atom.ReadBody.IsSuccessfulResourceRead(message) &&
+                        (atom.ReadBody.HasVisibleBody(message) || selectedSkillReads.Contains(message.Id))))
+                .SelectMany(message => message.ResourceEvidence ?? new List<ResourceEvidence>())
+                .Where(evidence => evidence.View != "media" && _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current)
+                .Concat(DeliveredBrowserActionText(messages, authority.Resources))
+                .Concat(mediaReads).GroupBy(evidence => evidence.EvidenceId, StringComparer.Ordinal).Select(group => group.First());
+            return new ModelContextSnapshot(authority, messages, receipt, delivered);
+        }
+
+        private static void FoldHistoricalResults(List<ContextAtom> atoms, ContextReceipt receipt)
+        {
             // Fold only after complete result hydration and model projection. Data
             // carries target, changed/no-op facts and structured recovery (including
             // patch locations); retaining only a success/error sentence loses them.
@@ -679,57 +729,58 @@ namespace RNAssistant.Core.Services
                     Reason = "Identical source bytes and coverage are included in the later result. Reuse that body." });
                 receipt.Deduplicated++;
             }
-            var requirements = workingSet?.Requirements;
-            if (requirements != null && (requirements.UnknownEffects || requirements.RecoveryRequired))
-                atoms.Add(Atom("context-requirements", new ChatMessage { Role = "user", ProtocolMessage = true,
-                    Content = "CONTEXT_REQUIREMENTS:\n" + JsonConvert.SerializeObject(new {
-                        unknownEffects = requirements.UnknownEffects, recoveryRequired = requirements.RecoveryRequired,
-                        instruction = "Unresolved operations remain in the runtime registry. Inspect the specific operation before attempting it; missing details do not prove success or permit repeating an uncertain effect. Unrelated work may continue." }) }, true));
+        }
+
+        private void ApplyMessageBudget(List<ContextAtom> atoms, AppSettings settings, int budget, bool enforceBudget,
+            ContextReceipt receipt, List<string> omittedTargets, Action<ContextAtom, ContextExclusionKind> omitArchivedBody,
+            CancellationToken token)
+        {
             ContextAtom workingSetNotice = null;
-            Action updateWorkingSetNotice = () => {
+            void UpdateWorkingSetNotice()
+            {
                 if (workingSetNotice != null) workingSetNotice.Messages[0].Content = "WORKING_SET:\n" +
                     JsonConvert.SerializeObject(new { includedBodies = receipt.RetainedBodies, omittedBodies = receipt.EvictedBodies,
                         omittedTargets, instruction = "Omitted bodies are outside this request budget, not missing resources." });
-            };
+            }
             if (receipt.RetainedBodies + receipt.EvictedBodies > 0)
             {
                 workingSetNotice = Atom("working-set", new ChatMessage { Role = "user", ProtocolMessage = true }, false);
-                updateWorkingSetNotice();
+                UpdateWorkingSetNotice();
                 atoms.Add(workingSetNotice);
             }
             var cost = new ModelContextBudget.MessageTokenCost();
-            Action<ContextAtom> measure = atom =>
+            void Measure(ContextAtom atom)
             {
                 var updated = ModelContextBudget.MeasureMessages(atom.PromptMessages, settings);
                 cost.Replace(atom.TokenCost, updated);
                 atom.TokenCost = updated;
-            };
+            }
             foreach (var atom in atoms)
             {
                 token.ThrowIfCancellationRequested();
-                measure(atom);
+                Measure(atom);
             }
             // Old write arguments are often the largest historical bodies. Fold
             // whole older frames only when needed; short receipts remain complete.
             foreach (var atom in atoms.Where(a => a.Kind == "terminal-mutation" && !a.KeepPair && a.Messages.Count == 2))
             {
                 if (!atom.FoldForBudget && (!enforceBudget || cost.Estimate(settings) <= budget)) continue;
-                if (TryFoldCompletedOperation(atom, settings)) measure(atom);
+                if (TryFoldCompletedOperation(atom, settings)) Measure(atom);
             }
             if (enforceBudget && cost.Estimate(settings) > budget)
             {
                 foreach (var atom in atoms.Where(item => item.ArchivedBody && item.Messages.Count > 0))
                 {
                     if (cost.Estimate(settings) <= budget) break;
-                    omitArchivedBody(atom, ContextExclusionKind.Budget); receipt.RetainedBodies--; measure(atom);
+                    omitArchivedBody(atom, ContextExclusionKind.Budget); receipt.RetainedBodies--; Measure(atom);
                 }
-                updateWorkingSetNotice();
-                if (workingSetNotice != null) measure(workingSetNotice);
+                UpdateWorkingSetNotice();
+                if (workingSetNotice != null) Measure(workingSetNotice);
                 var invariantCost = ModelContextBudget.EstimateMessagesTokens(atoms.Where(a => a.Kind == "system-invariant" || a.Kind == "selected-skill" ||
                     a.Kind == "user-instruction").SelectMany(a => a.PromptMessages), settings);
                 foreach (var atom in atoms.Where(a => a.Messages.Count > 0 && a.TokenCost.Estimate(settings) + invariantCost > budget))
                 {
-                    if (OmitSourceBody(atom) || ReplaceOversizedExactReadEvidence(atom)) measure(atom);
+                    if (OmitSourceBody(atom) || ReplaceOversizedExactReadEvidence(atom)) Measure(atom);
                 }
                 // Individually affordable reads can overflow as a batch. Evict
                 // older complete bodies, retaining each call/result and an explicit
@@ -738,9 +789,13 @@ namespace RNAssistant.Core.Services
                     (a.Kind == "tool-interaction" || a.Kind == "current-source")))
                 {
                     if (cost.Estimate(settings) <= budget) break;
-                    if (OmitSourceBody(atom, aggregateBudget: true)) measure(atom);
+                    if (OmitSourceBody(atom, aggregateBudget: true)) Measure(atom);
                 }
             }
+        }
+
+        private static void ReconcileRetainedBodies(List<ContextAtom> atoms)
+        {
             // A later budget decision can omit the only full copy. Do not leave
             // earlier read receipts pointing at a body absent from this request.
             foreach (var atom in atoms.Where(item => item.Kind == "repeated-read"))
@@ -755,9 +810,7 @@ namespace RNAssistant.Core.Services
                 var observation = (JObject)data["observation"];
                 observation.Remove("retainedAt");
                 observation["reason"] = "Read completed; the matching body was also omitted from this request.";
-                var json = ToolResultWire.WriteParsed(wire.ToolCallId, wire.Name, wire.Result, data);
-                result.Content = json;
-                measure(atom);
+                result.Content = ToolResultWire.WriteParsed(wire.ToolCallId, wire.Name, wire.Result, data);
             }
             // Required terminal receipts must survive a later body eviction.
             // Remove their duplicate only once final body retention is known.
@@ -766,42 +819,6 @@ namespace RNAssistant.Core.Services
             foreach (var atom in atoms.Where(atom => atom.ArchivedOperation && atom.Messages.Count > 0 &&
                 retainedArchivedMessages.Contains(atom.Messages[0].Id)))
             { atom.ClearMessages(); atom.BodyParts.Clear(); }
-            var messages = atoms.SelectMany(item => item.PromptMessages).ToList();
-            receipt.Messages = DescribeMessages(atoms, required, (facts ?? new ChatMessage[0])
-                .Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() : workingSet.Operations.Concat(workingSet.Bodies)
-                    .SelectMany(item => new[] { item.Call, item.Source })), exclusions, receipt);
-            receipt.OperationReceipts = messages.Count(message => message.CompletedOperation != null);
-            receipt.EstimatedTokens = ModelContextBudget.EstimateMessagesTokens(messages, settings);
-            receipt.AtomCounts = atoms.GroupBy(item => item.Kind).ToDictionary(group => group.Key, group => group.Count());
-            if (enforceBudget && receipt.EstimatedTokens > budget)
-                throw new PromptBudgetExceededException("Current evidence and causal frames use approximately " +
-                    receipt.EstimatedTokens + " tokens at a message budget of " + budget +
-                    " after correctness filtering. Compact context or select a narrower resource view.", true);
-            // A media read is authority only while its exact image is in this request.
-            // RequireWireImages rejects the request before model execution if hydration is omitted.
-            var mediaFrames = (facts ?? new ChatMessage[0]).Concat(required ?? new ChatMessage[0])
-                .Concat(browserFrame == null ? Enumerable.Empty<ChatMessage>() : new[] { browserFrame }).Where(media =>
-                media.ProtocolMessage && media.Role == "user" && (media.Content ?? "").StartsWith(ResourceMediaMessages.Prefix, StringComparison.Ordinal)).ToArray();
-            var mediaReads = (facts ?? new ChatMessage[0]).Concat(workingSet == null ? Enumerable.Empty<ChatMessage>() :
-                    workingSet.Operations.Concat(workingSet.Bodies).Select(item => item.Source))
-                .Where(source => source != null && source.Role != "assistant")
-                .SelectMany(source => (source.ResourceEvidence ?? new List<ResourceEvidence>()).Where(evidence => evidence.View == "media" && evidence.Payload != null &&
-                    (source.ToolName == "core.read" || evidence.BrowserOrigin == BrowserObservationOrigin.AfterAction) &&
-                    mediaFrames.Any(media => media.RunId == source.RunId &&
-                        media.ResourceRefs.Any(reference => reference.Uri == evidence.Resource.Uri && reference.Revision == evidence.Resource.Revision) &&
-                        messages.Any(projected => projected.Id == media.Id && projected.Attachments.Any(attachment =>
-                            attachment.Kind == "image" && attachment.ContentSha256 == evidence.Payload.Sha256 &&
-                            (!evidence.BrowserOrigin.HasValue || attachment.ExactBrowserImage))))))
-                .Where(evidence => _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current).ToArray();
-            DescribeBrowserMedia(messages, mediaReads);
-            var delivered = atoms.SelectMany(atom => atom.PromptMessages.Where(message => message.SyntheticResourceObservation ||
-                    message.ToolName == "core.read" && atom.ReadBody.IsSuccessfulResourceRead(message) &&
-                        (atom.ReadBody.HasVisibleBody(message) || selectedSkillReads.Contains(message.Id))))
-                .SelectMany(message => message.ResourceEvidence ?? new List<ResourceEvidence>())
-                .Where(evidence => evidence.View != "media" && _reducer.Reduce(evidence, authority.Resources).State == EvidenceState.Current)
-                .Concat(DeliveredBrowserActionText(messages, authority.Resources))
-                .Concat(mediaReads).GroupBy(evidence => evidence.EvidenceId, StringComparer.Ordinal).Select(group => group.First());
-            return new ModelContextSnapshot(authority, messages, receipt, delivered);
         }
 
         private ChatMessage PrepareBrowserMedia(List<ChatMessage> facts, ContextWorkingSet workingSet, string runId, AppSettings settings)
