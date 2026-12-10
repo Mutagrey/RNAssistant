@@ -179,7 +179,12 @@ namespace RNAssistant.Harness
 
         private static ChatSession AssertKernelReplay(ChatSession session)
         {
-            var loaded = new ChatStore(FixturePaths.Value).Load(session.Host, session.DocumentKey, session.Id);
+            return AssertKernelReplay(session, new ChatStore(FixturePaths.Value));
+        }
+
+        private static ChatSession AssertKernelReplay(ChatSession session, IConversationStore store)
+        {
+            var loaded = store.Load(session.Host, session.DocumentKey, session.Id);
             AssertEqual(JsonConvert.SerializeObject(session.LastRun.KernelState), JsonConvert.SerializeObject(loaded.LastRun.KernelState),
                 "fresh event replay preserves lifecycle, health, counts, limits and pending policy/call");
             var projectionSettings = new JsonSerializerSettings { DateTimeZoneHandling = DateTimeZoneHandling.Utc };
@@ -193,7 +198,7 @@ namespace RNAssistant.Harness
             var clone = ChatCloneService.CloneSessionSnapshot(loaded);
             AssertEqual(JsonConvert.SerializeObject(loaded.LastRun.KernelState), JsonConvert.SerializeObject(clone.LastRun.KernelState), "session clone retains authority");
             AssertEqual(acceptedCalls, AcceptedCallIdentitiesJson(clone), "session clone retains accepted call IDs and origins");
-            AssertEqual(loaded.LastRun.Status, new ChatStore(FixturePaths.Value).ListHeaders().Single(header => header.Id == loaded.Id).RunStatus, "header projection uses same lifecycle");
+            AssertEqual(loaded.LastRun.Status, store.ListHeaders().Single(header => header.Id == loaded.Id).RunStatus, "header projection uses same lifecycle");
             return loaded;
         }
 

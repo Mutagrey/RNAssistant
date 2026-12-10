@@ -1525,8 +1525,9 @@ and `document Plan: shared publication and competing writers` through real consu
 Pair with document-original restart/GC, unavailable-resource discovery, document
 removal/restart, shared HTML metadata pages and the tombstone page check. These
 exercise existing publication/ownership/body guards; no new store or read model.
-The old shared Markdown lifecycle fixture still calls removed `markdown.save`;
-its independently reproduced failure is recorded in Backlog.
+Use `shared Markdown:` for `core.write`, stale addresses, competing approvals,
+restore, failed chat links and journal replay. Pair it with
+`artifacts: prompt uses observed logical heads` for repeated titles and revisions.
 
 `chat sessions: diagnostics do not hydrate or recover history` forbids catalog/full
 loads and verifies typed immutable metadata, unchanged history/selection and an

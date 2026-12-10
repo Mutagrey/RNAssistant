@@ -509,13 +509,15 @@ remain open; indexed discovery is a separate slice.
 
 ### Implemented independent Markdown — 2026-09-08
 
-Agent mode exposes `common.markdown_save` and `common.markdown_restore`. Save
-requires a title, a grounded description of purpose/contents, and the complete
-Markdown (without a separate source-character ceiling). Omitting `target` creates an independent
-logical document. Supplying the exact semantic target returned by common resource
-discovery replaces that document's current revision; titles alone are not targets.
-An uploaded `.md` remains immutable. Ordinary Markdown replies remain messages.
-Chat mode stays read-only; this slice does not change Plan mode's workflow.
+Agent mode uses `core.write` with the complete Markdown and a target such as
+`note: Architecture.md`. A new title creates a document. A unique existing title
+selects its current version. For duplicate titles, use the full address from
+`core.find`. The final `[created …]` timestamp identifies a specific version.
+When that address becomes stale, the write fails before publication, even if a
+different note has the old address as its literal title. Read the current target
+before editing again. Use `resources.restore` with a version number to restore
+an earlier body. Uploaded originals remain immutable.
+[Text mutations](text-mutations.md)
 
 `MarkdownDocumentService` prepares a typed runtime intent with exact base and
 optional restore source. `ToolRuntime` supplies the same prepared state to the
@@ -533,8 +535,8 @@ an exact Markdown link (**«Подключить MD»**); each logical document 
 history and membership. The same shared Gateway provides find/read and the existing
 sanitized Markdown/source viewer. Discovery and the bounded prompt index expose the
 authored description as untrusted metadata. Full text is read on demand, through
-bounded exact pages; reopening a chat reconstructs history metadata without loading
-all Markdown bodies. Fork and dialogue changes preserve shared identities/history.
+bounded exact pages. Reopening a chat loads linked metadata. The document
+journal supplies revision history on demand. Fork and dialogue changes preserve shared identities/history.
 Unlink is chat-local and still works with missing body bytes; origin-chat deletion
 and CAS collection retain published revisions.
 
@@ -1357,7 +1359,7 @@ The original upload remains immutable. New versions preserve UTF-8/UTF-16/UTF-32
 encoding, BOM and untouched line endings; unsupported or lossy decoding fails
 explicitly. Raw export uses the verified exact body and filename, so an uploaded
 10 MiB code file can become an editable/exportable `.md` without placing its body in
-model arguments. Standalone `common.markdown_save` follows the same source-size
+model arguments. Standalone Markdown through `core.write` follows the same source-size
 policy, while its create/replace contract still requires the complete new Markdown.
 
 Chat reopening keeps authored `File` bodies lazy, independently of MIME.

@@ -2529,40 +2529,43 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) => {
                 var session = NewSession(adapter);
                 var tools = executor.GetControllerTools().ToList();
-                var chats = new ChatStore(FixturePaths.Value);
-                string target = null;
+                executor.BindResourceAuthority(session);
+                var chats = OpenDocumentJournal(FixturePaths.Value, session);
+                var resources = new ResourceJournal(FixturePaths.Value);
+                var artifacts = new DocumentArtifactStore(resources, resources, executor.Payloads);
+                var links = new ArtifactWorkingSetService(artifacts, resources);
+                Action<ChatSession> persist = chat => chats.Commit(chat, new ConversationCommit());
+                var target = "note: Repeated note";
                 ResourceRef first = null;
                 for (var revision = 1; revision <= 14; revision++)
                 {
-                    var command = Command(MarkdownDocumentToolCatalog.SaveToolId, "title", "Repeated note",
-                        "description", "Design decisions", "markdown", "# Revision " + revision);
-                    if (target != null) command.Arguments["target"] = target;
-                    var saved = executor.ExecuteManual(command, tools, new AppSettings(), false, false, session);
+                    var command = Command(ResourceMutationToolCatalog.Write, "target", target, "content", "# Revision " + revision);
+                    var saved = executor.ExecuteManual(command, tools, new AppSettings(), false, true, session);
                     AssertTrue(saved.Success, "save Markdown revision: " + saved.Message);
                     target = (string)JObject.Parse(saved.DataJson)["target"];
                     if (first == null) first = executor.ResourceGateway.ResolveIntentTarget(session, target).Reference;
-                    saved = executor.ExecuteManual(PlanWriteCommand( "title", "Repeated Plan",
-                        "markdown", "# Plan revision " + revision, "status", "draft"), tools, new AppSettings(), false, false, session);
+                    saved = executor.ExecuteManual(PlanWriteCommand("title", "Repeated Plan",
+                        "markdown", "# Plan revision " + revision, "status", "draft"), tools, new AppSettings(), false, true, session);
                     AssertTrue(saved.Success, "save Plan revision: " + saved.Message);
                 }
-                AssertTrue(executor.ExecuteManual(Command(MarkdownDocumentToolCatalog.SaveToolId, "title", "Repeated note",
-                    "description", "Independent resource", "markdown", "# Independent"), tools, new AppSettings(), false, false, session).Success,
-                    "same-title resources retain separate identities");
+                var independent = artifacts.ImportAuthored(session, null, "Repeated note", "# Independent",
+                    ChatArtifactKinds.Markdown, Guid.NewGuid().ToString("N"));
+                links.Change(session, LinkRequest(session, ChatResourceUri.CreateArtifactRevisionUri(session, independent), false), persist);
                 session.Messages.Add(new ChatMessage { Role = "assistant", Content = "Historical reference", ResourceRefs = new List<ResourceRef> { first } });
-                chats.Save(session); session = chats.Load(session.Id);
+                chats.Commit(session, new ConversationCommit(session.Messages));
+                session = chats.Load(session.Id);
                 var prompt = ChatResourcePromptIndex.Build(session, 5000);
                 AssertContains(prompt, "showing=3/3", "history cannot crowd out current resource targets");
                 foreach (var row in prompt.Split('\n').Where(line => line.StartsWith("- target=", StringComparison.Ordinal)))
                 {
                     var encoded = row.Substring(9, row.IndexOf(" | type=", StringComparison.Ordinal) - 9);
                     var resolved = executor.ResourceGateway.ResolveIntentTarget(session, JsonConvert.DeserializeObject<string>(encoded));
-                    var artifact = chats.DocumentArtifacts.Read(ConversationMetadata.From(session), resolved.Reference);
+                    var artifact = artifacts.Read(ConversationMetadata.From(session), resolved.Reference);
                     AssertTrue(artifact.Revision == 14 || artifact.InlineText == "# Independent", "every advertised target resolves to an observed head");
                 }
-                AssertEqual("# Revision 1", chats.DocumentArtifacts.Read(ConversationMetadata.From(session), first).InlineText, "historical exact access is preserved");
-                var current = chats.DocumentArtifacts.Read(ConversationMetadata.From(session), executor.ResourceGateway.ResolveIntentTarget(session, target).Reference);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(FixturePaths.Value));
-                links.Change(session, LinkRequest(session, ChatResourceUri.CreateArtifactRevisionUri(session, current), true), chats.Save);
+                AssertEqual("# Revision 1", artifacts.Read(ConversationMetadata.From(session), first).InlineText, "historical exact access is preserved");
+                var current = artifacts.Read(ConversationMetadata.From(session), executor.ResourceGateway.ResolveIntentTarget(session, target).Reference);
+                links.Change(session, LinkRequest(session, ChatResourceUri.CreateArtifactRevisionUri(session, current), true), persist);
                 AssertContains(ChatResourcePromptIndex.Build(session, 5000), "showing=2/2", "detaching a lineage leaves its same-title peer and Plan visible");
             });
         }

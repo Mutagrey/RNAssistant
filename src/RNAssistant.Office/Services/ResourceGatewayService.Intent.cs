@@ -1090,16 +1090,29 @@ namespace RNAssistant.Office.Services
                     : descriptor.Title.Trim());
         }
 
+        private const string CreatedMarker = " [created ";
+        private const string CreatedFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
+
+        internal static bool IsDatedNoteTarget(string target)
+        {
+            target = (target ?? string.Empty).Trim();
+            if (!target.StartsWith("note: ", StringComparison.Ordinal) ||
+                !target.EndsWith("]", StringComparison.Ordinal)) return false;
+            var marker = target.LastIndexOf(CreatedMarker, StringComparison.Ordinal);
+            if (marker < 0) return false;
+            var start = marker + CreatedMarker.Length;
+            return DateTime.TryParseExact(target.Substring(start, target.Length - start - 1),
+                CreatedFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        }
+
         internal static string IntentTarget(ResourceDescriptor descriptor)
         {
             if (descriptor?.Kind == ExternalBrowserResourceProvider.ObservationKind) return descriptor.SnapshotTarget;
             if (!string.IsNullOrWhiteSpace(descriptor?.CurrentTarget)) return descriptor.CurrentTarget;
             var value = IntentBaseTarget(descriptor);
             value = descriptor != null && descriptor.CreatedUtc.HasValue
-                ? value + " [created " + descriptor.CreatedUtc.Value
-                    .ToUniversalTime().ToString(
-                        "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
-                        CultureInfo.InvariantCulture) + "]"
+                ? value + CreatedMarker + descriptor.CreatedUtc.Value.ToUniversalTime()
+                    .ToString(CreatedFormat, CultureInfo.InvariantCulture) + "]"
                 : value;
             return descriptor != null && ChatHtmlResourceCatalog.SupportsKind(descriptor.Kind) &&
                 !string.IsNullOrWhiteSpace(descriptor.ParentTarget)
@@ -1153,7 +1166,7 @@ namespace RNAssistant.Office.Services
             var value = (target ?? string.Empty).Trim();
             var separator = value.IndexOf(": ", StringComparison.Ordinal);
             if (separator >= 0) value = value.Substring(separator + 2);
-            var created = value.IndexOf(" [created ", StringComparison.Ordinal);
+            var created = value.IndexOf(CreatedMarker, StringComparison.Ordinal);
             if (created >= 0) value = value.Substring(0, created);
             return value.Trim();
         }

@@ -1,8 +1,15 @@
 # RNAssistant backlog
 
+## Импорт Markdown без описания — 2026-12-10
+
+Владелец — публикация Markdown в Office. После импорта запись по точному
+адресу возвращает `markdown_document_unavailable`. В метаданных отсутствует
+описание, а обработчик ожидает заполненное поле. Проверить редактирование
+и восстановление исходной версии импортированной заметки.
+
 ## Очередь стабилизации — 2026-12-10
 
-1. Сверить оставшиеся 56 сценариев прежнего прогона. После исправлений
+1. Сверить оставшийся 51 сценарий прежнего прогона. После исправлений
    повторить полный Harness на одном коммите. [Результаты прогонов](PROGRESS.md).
 2. Поставка требует проверки [локальности зависимостей](../dependencies.md),
    Windows и Office. Открытые условия перечислены в [рисках](RISK_REGISTER.md).
@@ -1158,13 +1165,6 @@ Owners: Harness fixtures and the corresponding domain owners. The 24 failures at
 storage/protocol fixes closed part of that set; do not present it as today's list.
 The [2026-10-15 correction](RISK_REGISTER.md#baseline-test-failures-during-architecture-follow-through--2026-10-15)
 also does not establish that later changes remain green.
-
-2026-11-11, scoped resource reads: `shared Markdown: lifecycle and competing chats`
-fails on removed `markdown.save` before reaching its lifecycle assertions. Identical
-failure in the saved pre-slice build (`ae730868` + the page-read fix from `478edb71`)
-and the scoped-read candidate based on `478edb71`. Owner: Harness shared Markdown
-fixture. Migrate its invocation to current semantic `core.write`, retaining exact
-revision, foreign-scope and stale-writer assertions; do not restore the removed tool.
 
 2026-11-11, P1 common projection: eight selected failures reproduce with and without
 the shared projection on isolated e8d719b6 + owned changes through `5b0df48c`, with

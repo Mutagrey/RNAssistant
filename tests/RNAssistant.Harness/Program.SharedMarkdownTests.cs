@@ -26,18 +26,21 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Excel"), (executor, adapter) =>
             {
                 var paths = FixturePaths.Value;
-                var store = new ChatStore(paths);
-                var links = new ArtifactWorkingSetService(store.DocumentArtifacts, new ResourceMutationJournal(paths));
-                var catalog = executor.GetControllerTools().ToList();
                 var a = NewSession(adapter);
-                Func<ChatSession, string, string, ToolRunResult> save = (chat, selectedTarget, markdown) => {
-                    var command = Command(MarkdownDocumentToolCatalog.SaveToolId, "title", "Architecture.md",
-                        "description", "System responsibilities, protocols and recovery procedures.", "markdown", markdown);
-                    if (selectedTarget != null) command.Arguments["target"] = selectedTarget;
-                    return executor.ExecuteManual(command, catalog, new AppSettings(), false, false, chat);
-                };
+                executor.BindResourceAuthority(a);
+                var journal = new ConversationJournal(paths, "document:" + a.DocumentAuthorityId);
+                IConversationStore store = journal;
+                var resources = new ResourceJournal(paths);
+                var artifacts = new DocumentArtifactStore(resources, resources, executor.Payloads);
+                var links = new ArtifactWorkingSetService(artifacts, resources);
+                var library = new ArtifactCatalogService(new DocumentAuthorityRegistry(paths), artifacts, links, resources, executor.Payloads);
+                Action<ChatSession> persist = chat => store.Commit(chat, new ConversationCommit());
+                var catalog = executor.GetControllerTools().ToList();
+                Func<ChatSession, string, string, ToolRunResult> save = (chat, targetName, markdown) =>
+                    executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write, "target", targetName, "content", markdown),
+                        catalog, new AppSettings(), false, true, chat);
                 var body = "# Архитектура\r\n\r\n" + new string('Ж', 40000) + "\n```csharp\nvar path = @\"C:\\docs\";\n```\n";
-                var created = save(a, null, body);
+                var created = save(a, "note: Architecture.md", body);
                 AssertTrue(created.Success, "native authored Markdown creation: " + created.Message);
                 var first = a.Artifacts.Single(item => item.Kind == ChatArtifactKinds.Markdown);
                 var exact = ChatResourceUri.CreateArtifactRevision(a, first);
@@ -46,12 +49,12 @@ namespace RNAssistant.Harness
                 AssertTrue(!created.DataJson.Contains(body) && !created.DataJson.Contains("rna://"), "model result is compact and semantic");
                 AssertTrue(string.IsNullOrEmpty(a.ActivePlanDocumentArtifactId) && string.IsNullOrEmpty(a.ActiveHtmlArtifactId), "MD never occupies Plan or HTML selection");
                 a.Messages.Add(new ChatMessage { Role = "assistant", Content = "Documentation", ResourceRefs = new List<ResourceRef> { exact } });
-                store.Save(a);
+                store.Commit(a, new ConversationCommit(a.Messages));
                 var b = NewSession(adapter); b.DocumentAuthorityId = a.DocumentAuthorityId;
                 var found = executor.ResourceGateway.Find(b, "Architecture", "document");
                 AssertEqual(target, found.Items.Single().Target, "another chat discovers the same exact target");
-                AssertContains(found.Items.Single().Description, "recovery", "authored purpose is available for discovery");
-                links.Change(b, LinkRequest(b, exact.Uri, false), store.Save);
+                AssertContains(found.Items.Single().Description, "Architecture.md", "the note description is available for discovery");
+                links.Change(b, LinkRequest(b, exact.Uri, false), persist);
                 b = store.Load(b.Id);
                 var currentRead = executor.ResourceGateway.Read(b, new ResourceReadRequest { Reference = exact, Representation = "text", MaxChars = 32000 });
                 var reconstructed = currentRead.Result.Text;
@@ -67,92 +70,118 @@ namespace RNAssistant.Harness
                 var updated = save(b, target, "# Updated\n\nSecond version.\n");
                 AssertTrue(updated.Success, "second chat edits the same MD: " + updated.Message);
                 var currentTarget = (string)JObject.Parse(updated.DataJson)["target"];
-                AssertTrue(!save(a, target, "# Must not overwrite").Success, "an old semantic snapshot target is rejected");
-                AssertEqual(body, store.DocumentArtifacts.Read(ConversationMetadata.From(b), exact).InlineText, "first revision remains exact");
+                var stale = save(a, target, "# Must not overwrite");
+                AssertTrue(!stale.Success, "an old semantic snapshot target is rejected: " + stale.DataJson);
+                AssertEqual("resource_target_not_found", (string)JObject.Parse(stale.DataJson)["code"], "the missing exact target is reported");
+                AssertEqual(1, library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id })
+                    .Items.Count(item => item.Kind == ChatArtifactKinds.Markdown), "stale writes cannot create a second note");
+                AssertEqual(body, artifacts.Read(ConversationMetadata.From(b), exact).InlineText, "first revision remains exact");
                 AssertContains(executor.ResourceGateway.Read(b, new ResourceReadRequest { Reference = exact, Representation = "text", MaxChars = 128 }).Result.Text,
                     "# Архитектура", "common Gateway still reads historical Markdown after logical-head drift");
-                var head = store.DocumentArtifacts.CurrentSnapshot(b, logical);
+                var head = artifacts.CurrentSnapshot(b, logical);
                 AssertTrue(head.Uri != exact.Uri, "edit publishes a new shared head");
-                AssertEqual(1, WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Count(item => item.Kind == ChatArtifactKinds.Markdown), "picker lists one current version per MD");
                 var c = NewSession(adapter); c.DocumentAuthorityId = b.DocumentAuthorityId;
                 var writers = new[] { b, c }.Select((chat, index) => Task.Run(() => save(chat, currentTarget, "# Writer " + index))).ToArray();
                 Task.WaitAll(writers);
                 AssertEqual(1, writers.Count(task => task.Result.Success), "competing MD writers publish one child");
-                AssertEqual(3, store.DocumentArtifacts.SnapshotHistory(ConversationMetadata.From(b), MarkdownDocumentIdentity.LogicalId(first.Id)).Count, "stale refusal adds no revision");
-                var current = store.DocumentArtifacts.Read(ConversationMetadata.From(b), store.DocumentArtifacts.CurrentSnapshot(b, logical));
+                AssertEqual(3, artifacts.SnapshotHistory(ConversationMetadata.From(b), MarkdownDocumentIdentity.LogicalId(first.Id)).Count, "stale refusal adds no revision");
+                var current = artifacts.Read(ConversationMetadata.From(b), artifacts.CurrentSnapshot(b, logical));
                 currentTarget = ResourceGatewayService.IntentTarget(new ResourceDescriptor { Kind = current.Kind, Title = current.Title, CreatedUtc = current.CreatedUtc });
-                var restored = executor.ExecuteManual(Command(MarkdownDocumentToolCatalog.RestoreToolId, "target", currentTarget, "version", 1),
-                    catalog, new AppSettings(), false, false, b);
+                var restored = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Restore, "target", currentTarget, "version", 1),
+                    catalog, new AppSettings(), false, true, b);
                 AssertTrue(restored.Success, "restore through the same document authority: " + restored.Message);
-                var restoredRef = store.DocumentArtifacts.CurrentSnapshot(b, logical);
-                var restoredArtifact = store.DocumentArtifacts.Read(ConversationMetadata.From(b), restoredRef);
+                var restoredRef = artifacts.CurrentSnapshot(b, logical);
+                var restoredArtifact = artifacts.Read(ConversationMetadata.From(b), restoredRef);
                 AssertEqual(body, restoredArtifact.InlineText, "restore preserves every source character");
                 AssertEqual(current.Id, restoredArtifact.ParentArtifactId, "restore advances causal parent");
                 AssertEqual(exact.Uri, executor.ResourceAuthority.Revisions.GetRevision(executor.ResourceAuthority.Scope(b, true), restoredRef).RestoredFrom.Uri,
                     "restore retains exact source provenance");
-                var independent = save(b, null, "# Independent\nDifferent document with the same title.");
-                AssertTrue(independent.Success, "second MD with the same title coexists");
-                AssertEqual(2, WorkingSetCatalog(links).List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Count(item => item.Kind == ChatArtifactKinds.Markdown), "independent MD resources remain distinct");
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), store.DocumentArtifacts);
+                var independent = library.Import(b, System.Text.Encoding.UTF8.GetBytes("# Independent"), "Architecture.md",
+                    "text/markdown", Guid.NewGuid().ToString("N"));
+                AssertEqual(first.Title, independent.Title, "independent Markdown documents can share a title");
+                AssertEqual(2, library.List(b, new ArtifactCatalogRequest { Scope = "document", ChatId = b.Id }).Items.Count(item => item.Kind == ChatArtifactKinds.Markdown), "independent MD resources remain distinct");
+                // Older builds could create a note whose literal title is a stale target.
+                var collision = artifacts.ImportAuthored(b, null, target.Substring("note: ".Length), "# Separate",
+                    ChatArtifactKinds.Markdown, Guid.NewGuid().ToString("N"));
+                AssertTrue(!save(b, target, "# Wrong document").Success, "a dated target never binds by title alone");
+                var collisionId = MarkdownDocumentIdentity.LogicalId(collision.Id);
+                AssertEqual(1, artifacts.SnapshotHistory(ConversationMetadata.From(b), collisionId).Count,
+                    "the same-title note did not receive the stale edit");
+                var collisionTarget = executor.ResourceGateway.Find(b, "Architecture", "document").Items
+                    .Single(item => item.Reference.Uri == ChatResourceUri.CreateArtifactRevisionUri(b, collision)).Target;
+                AssertEqual(ChatResourceUri.CreateArtifactRevisionUri(b, collision),
+                    executor.ResourceGateway.ResolveIntentTarget(b, collisionTarget).Reference.Uri,
+                    "the same-title note remains addressable by its full target");
+
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(paths), artifacts);
                 var original = ingestion.Stage(ConversationMetadata.From(b), "uploaded.md", "text/markdown", System.Text.Encoding.UTF8.GetBytes("# Immutable original"));
                 var originalMessage = new ChatMessage { Role = "user", Content = "Original", Attachments = ingestion.LoadDrafts(b, new[] { original.Id }).ToList() };
                 b.Messages.Add(originalMessage); ingestion.CommitAndLink(b, originalMessage, 0);
                 var originalTarget = executor.ResourceGateway.Find(b, "uploaded.md", "document").Items.Single().Target;
                 AssertTrue(!save(b, originalTarget, "# Must stay original").Success, "a .md extension never grants mutation authority to an uploaded original");
-                var fork = NewSession(adapter); fork.DocumentAuthorityId = b.DocumentAuthorityId; fork.ParentSessionId = b.Id;
-                fork.Messages = ChatCloneService.CloneMessages(a.Messages);
-                ChatCloneService.PrepareForkResources(b, fork, store.LoadArtifactBody, new ResourceForkService(executor.ResourceAuthority, executor.Payloads));
-                AssertEqual(exact.Uri, fork.Messages.Single().ResourceRefs.Single().Uri, "fork retains historical document identity");
-                store.Save(b); b = store.Load(b.Id);
-                AssertEqual(4, b.Artifacts.Count(item => MarkdownDocumentIdentity.LogicalId(item.Id) == MarkdownDocumentIdentity.LogicalId(first.Id)), "library reload reconstructs complete committed MD history");
-                AssertTrue(b.Artifacts.Where(item => MarkdownDocumentIdentity.LogicalId(item.Id) != null).All(item => item.InlineText == null), "opening a chat loads Markdown metadata rather than every historical body");
-                links.Change(b, LinkRequest(b, restoredRef.Uri, true), store.Save);
+                store.Commit(b, ConversationCommit.UserInput(originalMessage));
+                var fork = ForkSharedJournal(paths, journal, resources, store.Load(a.Id), 1);
+                AssertEqual(exact.Uri, store.Load(fork.Id).Messages.Single().ResourceRefs.Single().Uri, "fork retains historical document identity");
+                b = OpenDocumentJournal(paths, b).Load(b.Id);
+                AssertEqual(4, artifacts.SnapshotHistory(ConversationMetadata.From(b), MarkdownDocumentIdentity.LogicalId(first.Id)).Count,
+                    "library reload reconstructs complete committed MD history");
+                AssertTrue(b.Artifacts.Any(item => item.Id == restoredArtifact.Id) &&
+                    b.Artifacts.Where(item => MarkdownDocumentIdentity.LogicalId(item.Id) != null).All(item => item.InlineText == null),
+                    "opening a chat retains the linked Markdown metadata without loading bodies");
+                links.Change(b, LinkRequest(b, restoredRef.Uri, true), persist);
                 AssertTrue(ArtifactWorkingSet.IsDetached(b, restoredArtifact), "unlink applies to the entire logical MD");
-                AssertEqual(restoredRef.Uri, store.DocumentArtifacts.CurrentSnapshot(b, logical).Uri, "unlink preserves document head");
-                store.Delete(a.Host, a.DocumentKey, a.Id);
+                AssertEqual(restoredRef.Uri, artifacts.CurrentSnapshot(b, logical).Uri, "unlink preserves document head");
+                AssertTrue(store.Delete(a.Host, a.DocumentKey, a.Id), "delete the originating chat before collection");
                 var gc = CasService(paths, new ChatStore(paths), new VbaJournalStore(paths), () => StorageProtector.None).Collect();
                 AssertTrue(gc.Completed && gc.Health.MissingBlobCount == 0, "origin deletion and GC preserve document bytes");
-                AssertEqual(body, new ChatStore(paths).DocumentArtifacts.Read(ConversationMetadata.From(b), exact).InlineText, "history survives a fresh store");
+                var reopened = new ResourceJournal(paths);
+                var retained = new DocumentArtifactStore(reopened, reopened, new ChatBlobStore(paths));
+                AssertEqual(body, retained.Read(ConversationMetadata.From(b), exact).InlineText, "history survives a fresh store");
                 var foreign = NewSession(adapter); foreign.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                RuntimeThrows<System.IO.InvalidDataException>(() => store.DocumentArtifacts.Read(ConversationMetadata.From(foreign), exact));
-                links.Change(c, LinkRequest(c, restoredRef.Uri, false), store.Save);
+                RuntimeThrows<System.IO.InvalidDataException>(() => artifacts.Read(ConversationMetadata.From(foreign), exact));
+                links.Change(c, LinkRequest(c, restoredRef.Uri, false), persist);
                 System.IO.File.Delete(executor.Payloads.PathFor(restoredArtifact.ContentSha256));
-                RuntimeThrows<System.IO.InvalidDataException>(() => store.DocumentArtifacts.Read(ConversationMetadata.From(c), restoredRef));
-                links.Change(c, LinkRequest(c, restoredRef.Uri, true), store.Save);
+                RuntimeThrows<System.IO.InvalidDataException>(() => artifacts.Read(ConversationMetadata.From(c), restoredRef));
+                links.Change(c, LinkRequest(c, restoredRef.Uri, true), persist);
                 AssertTrue(ArtifactWorkingSet.IsDetached(c, restoredArtifact), "missing MD bytes never prevent unlinking the chat reference");
-                AssertEqual(0, new ResourceMutationJournal(paths).Unresolved().Count, "all MD effects and refusals are terminal");
+                AssertEqual(0, resources.Unresolved().Count, "all MD effects and refusals are terminal");
             });
         }
 
         private static void SharedMarkdownKernelReplay()
         {
-            WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
+            WithOfficeJournalScope("Word", ".docx", (paths, adapter, identities, router, sessions) =>
             {
+                IConversationStore store = router;
+                var resources = new ResourceJournal(paths);
+                var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths), paths: paths,
+                    resourceAuthorityStore: resources, resourceMutationJournal: resources,
+                    resourceOrigin: router.MutationOrigin, persistResourceFacts: store.Commit);
                 var body = "# Detailed documentation\r\n" + new string('x', 40000) + "\nEnd.\n";
                 var responses = new Queue<string>(new[] {
-                    LoadToolSchemaResponse(MarkdownDocumentToolCatalog.SaveToolId),
                     ModelProtocolWire.WriteAcceptedCall("Save the requested complete documentation.",
                         "I will save the complete documentation as a reusable Markdown document.",
-                        new ConversationToolCall { Name = MarkdownDocumentToolCatalog.SaveToolId,
-                            Arguments = new JObject { ["title"] = "Detailed.md", ["description"] = "Detailed system documentation.", ["markdown"] = body } }) });
-                var session = NewSession(adapter);
+                        new ConversationToolCall { Name = ResourceMutationToolCatalog.Write,
+                            Arguments = new JObject { ["target"] = "note: Detailed.md", ["content"] = body } }) });
+                var session = sessions.CreatePersistentChat("Markdown");
                 var finishCount = 0;
-                var service = CreateConversationRunService(adapter, executor,
+                var service = new ConversationRunService(adapter, executor, store, router,
                     (settings, messages, options, stream, token) => Task.FromResult(new LlmCompletionResult {
                         Content = responses.Count > 0 ? responses.Dequeue() : ++finishCount == 1
                             ? ScriptedVerifiedFinish(session, "The document save completed.", "Documentation saved.",
-                                "Detailed documentation was saved.", MarkdownDocumentToolCatalog.SaveToolId)
+                                "Detailed documentation was saved.", ResourceMutationToolCatalog.Write)
                             : throw new InvalidOperationException("Unexpected model request after Markdown finish.")
-                    }));
+                    }), null);
                 var result = service.ExecuteWithApprovalsAsync(ChatModes.Agent, "Create detailed Markdown documentation.", session, NewContext(adapter),
                     new AppSettings { AutoConfirmToolActions = true, ContextWindowOverrideTokens = 131072 },
                     OfficeToolCatalog.ForHost(adapter.HostName).Concat(executor.GetControllerTools()).ToList(), null).GetAwaiter().GetResult();
-                AssertEqual(RunViewLifecycles.Completed, result.RunViewState.Lifecycle, "the complete agent cycle discovers and executes the native Markdown tool: " + JsonConvert.SerializeObject(result.RunViewState));
+                AssertEqual(RunViewLifecycles.Completed, result.RunViewState.Lifecycle, "the agent writes Markdown through core.write: " + result.AssistantText);
                 AssertEqual(1, finishCount, "Markdown run accepts one evidence-citing finish");
-                var replayed = AssertKernelReplay(session);
+                var replayed = AssertKernelReplay(session, OpenDocumentJournal(FixturePaths.Value, session));
+                var owner = new DocumentArtifactStore(resources, resources, executor.Payloads);
                 var artifact = replayed.Artifacts.Single(item => item.Kind == ChatArtifactKinds.Markdown);
                 AssertTrue(artifact.InlineText == null, "replay remains metadata-only for Markdown");
-                AssertEqual(body, new ChatStore(FixturePaths.Value).DocumentArtifacts.Read(ConversationMetadata.From(replayed), ChatResourceUri.CreateArtifactRevision(replayed, artifact)).InlineText,
+                AssertEqual(body, owner.Read(ConversationMetadata.From(replayed), ChatResourceUri.CreateArtifactRevision(replayed, artifact)).InlineText,
                     "large accepted-call text survives publication, event replay and exact CAS read");
                 AssertTrue(replayed.ArtifactLinks.Any(link => !link.Detached && link.Reference.Uri == ChatResourceUri.CreateArtifactRevisionUri(replayed, artifact)),
                     "the agent persists a document link without duplicate body ownership");
@@ -164,38 +193,46 @@ namespace RNAssistant.Harness
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
             {
                 var session = NewSession(adapter);
-                var definition = executor.GetControllerTools().Single(item => item.Id == MarkdownDocumentToolCatalog.SaveToolId);
-                var runtime = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings(), ChatModes.Agent, false, manualRun: true);
+                var definition = executor.GetControllerTools().Single(item => item.Id == ResourceMutationToolCatalog.Write);
+                var runtime = executor.CreateNativeRuntime(session, new[] { definition },
+                    new AppSettings { AutoConfirmToolActions = true }, ChatModes.Agent, false, manualRun: true);
                 var records = new List<ToolExecutionRecord>();
                 foreach (var id in new[] { "batch-a", "batch-b" })
                 {
-                    var call = new ToolCall(id, definition.Id, "{\"title\":\"Same name\",\"description\":\"Independent reference guide.\",\"markdown\":\"# Content\"}");
+                    var call = new ToolCall(id, definition.Id, new JObject {
+                        ["target"] = "note: " + id + " [created yesterday]", ["content"] = "# Content"
+                    }.ToString(Formatting.None));
                     var batchContext = new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", "same-model-step", DateTime.UtcNow, false, 2);
                     var record = runtime.ExecuteAsync(batchContext, CancellationToken.None).GetAwaiter().GetResult();
-                    AssertEqual(ToolExecutionOutcome.Ok, record.Outcome, "two calls in one model step remain independent");
+                    AssertEqual(ToolExecutionOutcome.Ok, record.Outcome, "two calls in one model step remain independent: " + record.Result?.Message);
                     AssertTrue(ReferenceEquals(batchContext, record.Context), "preparation preserves the kernel execution identity");
                     records.Add(record);
                 }
                 AssertEqual(2, session.Artifacts.Select(item => MarkdownDocumentIdentity.LogicalId(item.Id)).Distinct().Count(), "operation receipts include runtime call identity");
-                var owner = new ChatStore(FixturePaths.Value).DocumentArtifacts;
-                var service = new MarkdownDocumentService(executor.ResourceGateway, owner);
                 var target = (string)JObject.Parse(records[0].Result.DataJson)["target"];
-                var args = new Dictionary<string, object> { ["target"] = target, ["title"] = "Updated", ["description"] = "Current guide.", ["markdown"] = "# Next" };
-                var staleCall = new ToolCall("stale-prepared", definition.Id, JsonConvert.SerializeObject(args));
-                var context = new ToolExecutionContext(staleCall, runtime.Describe(staleCall), "run", "turn", "stale-step", DateTime.UtcNow, false, 1);
-                var prepared = service.Prepare(session, new ToolHandlerContext(context, args));
-                var winnerCall = new ToolCall("winner", definition.Id, JsonConvert.SerializeObject(args));
-                AssertEqual(ToolExecutionOutcome.Ok, ExecuteNative(runtime, winnerCall, runtime.Describe(winnerCall)).Outcome, "intervening writer succeeds");
-                context = new ToolExecutionContext(staleCall, runtime.Describe(staleCall), "run", "turn", "stale-step", DateTime.UtcNow, false, 1, JsonConvert.SerializeObject(prepared));
-                using (new ResourceMutationJournal(FixturePaths.Value).AcquireScope(executor.ResourceAuthority.Scope(session, true)))
-                {
-                    var rejected = RuntimeThrows<ToolMutationPreparationException>(() => MarkdownDocumentService.PreparePublication(session, context, JsonConvert.SerializeObject(prepared), owner, executor.ResourceAuthority));
-                    AssertEqual("RESOURCE_REVISION_CHANGED", rejected.Code, "exact prepared base is rechecked under the publication lease");
-                }
+                var args = new JObject { ["target"] = target, ["content"] = "# Next" }.ToString(Formatting.None);
+                var staleCall = new ToolCall("stale-prepared", definition.Id, args);
+                var approval = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings(), ChatModes.Agent, false,
+                    (execution, preparation) => "pending", manualRun: true);
+                var pending = ExecuteNative(approval, staleCall, approval.Describe(staleCall));
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Outcome, "prepare the observed Markdown base: " + pending.Result?.Message);
+                var winnerCall = new ToolCall("winner", definition.Id, args);
+                var winner = ExecuteNative(runtime, winnerCall, runtime.Describe(winnerCall));
+                AssertEqual(ToolExecutionOutcome.Ok, winner.Outcome, "intervening writer succeeds: " + winner.Result?.Message);
+                var rejected = approval.ExecuteAsync(new ToolExecutionContext(staleCall, pending.Context.Policy,
+                    "run", "turn", staleCall.Id, DateTime.UtcNow, true, 1, pending.PreparedStateJson),
+                    CancellationToken.None).GetAwaiter().GetResult();
+                AssertEqual(ToolDispatchEvidence.NotDispatched, rejected.Evidence.Dispatch, "stale approval never dispatches");
+                AssertContains(rejected.Result.DataJson, "RESOURCE_REVISION_CHANGED", "exact prepared base is rechecked");
                 session.MutationPolicy = MutationPolicy.Deny;
                 var readOnly = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings(), ChatModes.Agent, false);
-                AssertEqual(ToolExecutionOutcome.Error, ExecuteNative(readOnly, winnerCall, readOnly.Describe(winnerCall)).Outcome, "Deny remains read-only");
-                AssertEqual(0, new ResourceMutationJournal(FixturePaths.Value).Unresolved().Count, "stale preparation never crosses dispatch");
+                var deniedCall = new ToolCall("denied", definition.Id, new JObject {
+                    ["target"] = "note: New", ["content"] = "# Denied"
+                }.ToString(Formatting.None));
+                var denied = ExecuteNative(readOnly, deniedCall, readOnly.Describe(deniedCall));
+                AssertEqual(ToolExecutionOutcome.Error, denied.Outcome, "Deny remains read-only");
+                AssertEqual(ToolDispatchEvidence.NotDispatched, denied.Evidence.Dispatch, "Deny stops creation before dispatch");
+                AssertEqual(0, new ResourceJournal(FixturePaths.Value).Unresolved().Count, "stale preparation never crosses dispatch");
             });
         }
 
@@ -207,18 +244,22 @@ namespace RNAssistant.Harness
                 var executor = new OfficeToolExecutor(adapter, new VbaJournalStore(paths), new SkillStore(paths), paths: paths,
                     persistResourceFacts: (saved, commit) => { throw new System.IO.IOException("Injected link save failure."); });
                 var session = NewSession(adapter);
-                var definition = executor.GetControllerTools().Single(item => item.Id == MarkdownDocumentToolCatalog.SaveToolId);
-                var runtime = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings(), ChatModes.Agent, false, manualRun: true);
-                var call = new ToolCall("md-failed-link", MarkdownDocumentToolCatalog.SaveToolId,
-                    "{\"title\":\"Guide\",\"description\":\"Deployment guide.\",\"markdown\":\"# Guide\\nRetained\"}");
-                RuntimeThrows<System.IO.IOException>(() => ExecuteNative(runtime, call, runtime.Describe(call)));
+                var definition = executor.GetControllerTools().Single(item => item.Id == ResourceMutationToolCatalog.Write);
+                var runtime = executor.CreateNativeRuntime(session, new[] { definition }, new AppSettings { AutoConfirmToolActions = true },
+                    ChatModes.Agent, false, manualRun: true);
+                var call = new ToolCall("md-failed-link", ResourceMutationToolCatalog.Write,
+                    new JObject { ["target"] = "note: Guide", ["content"] = "# Guide\nRetained" }.ToString(Formatting.None));
+                var failure = RuntimeThrows<System.IO.IOException>(() => ExecuteNative(runtime, call, runtime.Describe(call)));
+                AssertEqual("Injected link save failure.", failure.Message, "publication reached the chat-link save");
                 session.Artifacts.Clear(); session.ArtifactLinks.Clear();
                 var retry = ExecuteNative(runtime, call, runtime.Describe(call));
                 AssertContains(retry.Result.DataJson, "markdown_attempt_already_published", "lost chat link cannot replay a published operation");
                 AssertEqual(ToolDispatchEvidence.NotDispatched, retry.Evidence.Dispatch, "duplicate creation rejected before dispatch");
-                var owner = new ChatStore(paths).DocumentArtifacts;
-                AssertEqual(1, owner.List(ConversationMetadata.From(session)).Count, "one publication only");
-                AssertContains(owner.Read(ConversationMetadata.From(session), ChatResourceUri.CreateArtifactRevision(session, owner.List(ConversationMetadata.From(session)).Single())).InlineText, "Retained", "body survives failed actor save");
+                var owner = new DocumentArtifactStore(executor.ResourceAuthority.Store, executor.ResourceAuthority.Revisions, executor.Payloads);
+                var metadata = ConversationMetadata.From(session);
+                var published = owner.List(metadata).Single();
+                AssertEqual("# Guide\nRetained", owner.Read(metadata, ChatResourceUri.CreateArtifactRevision(session, published)).InlineText,
+                    "one complete publication survives the failed chat link");
             });
         }
     }

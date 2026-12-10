@@ -82,15 +82,7 @@ namespace RNAssistant.Office.Tools
                     var searchPin = requested.HasValue ? _search.Require(target, Value(context.Arguments, "query"),
                         Mode(context), Flag(context, "matchCase"), requested.Value,
                         context.Execution.RunId + ":" + context.Execution.StepId) : null;
-                    ResourceIntentTarget selected = null;
-                    try { selected = ResolveTarget(target); }
-                    catch (ResourceRequestException ex) when (_id == ResourceMutationToolCatalog.Write &&
-                        (ex.ErrorCode == "RESOURCE_NOT_FOUND" || ex.ErrorCode == "resource_not_found" || ex.ErrorCode == "resource_target_not_found"))
-                    {
-                        if (target.StartsWith("HTML file: ", StringComparison.Ordinal) &&
-                            (!target.Contains(" in HTML workspace: ") || target.Contains(" in HTML snapshot: "))) throw;
-
-                    }
+                    var selected = ResolveTarget(target, allowCreate: _id == ResourceMutationToolCatalog.Write);
                     if (selected != null && context.Execution.ExpectedTargetAbsent)
                         throw new InvalidDataException("The requested new resource already exists.");
                     RequireHtmlTarget(selected);
@@ -270,9 +262,18 @@ namespace RNAssistant.Office.Tools
                 selected.Descriptor.Metadata["logicalMemberKey"]);
         }
 
-        private ResourceIntentTarget ResolveTarget(string target)
+        private ResourceIntentTarget ResolveTarget(string target, bool allowCreate = false)
         {
-            return _gateway.ResolveIntentTarget(_session, target, allowUniqueBase: true);
+            // A dated note identifies one revision, even if another note has that literal title.
+            var exactNote = ResourceGatewayService.IsDatedNoteTarget(target);
+            try { return _gateway.ResolveIntentTarget(_session, target, allowUniqueBase: !exactNote); }
+            catch (ResourceRequestException ex) when (allowCreate && !exactNote &&
+                (ex.ErrorCode == "RESOURCE_NOT_FOUND" || ex.ErrorCode == "resource_not_found" || ex.ErrorCode == "resource_target_not_found"))
+            {
+                if (_id == ResourceMutationToolCatalog.Write && target.StartsWith("HTML file: ", StringComparison.Ordinal) &&
+                    (!target.Contains(" in HTML workspace: ") || target.Contains(" in HTML snapshot: "))) throw;
+                return null;
+            }
         }
 
         private void RequireHtmlTarget(ResourceIntentTarget selected)
@@ -284,8 +285,8 @@ namespace RNAssistant.Office.Tools
 
         private void RequireAbsent(string target)
         {
-            try { ResolveTarget(target); throw new InvalidDataException("The destination already exists: " + target); }
-            catch (ResourceRequestException ex) when (ex.ErrorCode == "RESOURCE_NOT_FOUND" || ex.ErrorCode == "resource_not_found" || ex.ErrorCode == "resource_target_not_found") { }
+            if (ResolveTarget(target, allowCreate: true) != null)
+                throw new InvalidDataException("The destination already exists: " + target);
         }
 
         private ResourceReadResult Read(ResourceRef reference, CancellationToken token)
