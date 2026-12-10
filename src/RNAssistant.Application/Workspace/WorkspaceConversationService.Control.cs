@@ -69,8 +69,7 @@ namespace RNAssistant.Runtime
                 if (session?.LastRun?.RunId != request.RunId || ConversationEventFeed.Cursor(session) != request.Cursor)
                     throw new InvalidOperationException("stale_run_checkpoint: inspect the session before requesting continuation.");
                 ConversationRunPolicy.ForAcceptedRun(session);
-                settings = ChatSettingsResolver.ResolveAcceptedRun(settings, session);
-                ChatSettingsResolver.ValidateAcceptedRun(session, settings, modelDigest);
+                settings = ResolveContinuationSettings(session, settings, modelDigest);
                 RegisterAgentScope(workspace, settings, apiKeyProvider);
                 if (session.LastRun.InterruptedToolId != null || session.LastRun.InterruptedEffectPossible ||
                     session.Messages.Any(item => item.RunId == request.RunId && item.ProtocolMessage && item.ExcludeFromModelContext))

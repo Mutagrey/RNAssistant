@@ -2237,8 +2237,11 @@ must contain closed, ordered call/result exchanges. An in-flight tool, excluded
 current-run protocol exchange, pending approval, unknown write, terminal model
 decision or exhausted iteration limit rejects continuation without model dispatch.
 Task criteria and model/endpoint/digest/context/protocol/thinking settings stay
-bound to the accepted run. Current source authority is refreshed through existing
-owners and the frozen compiler. New model calls are allowed; old calls never replay.
+bound to the accepted run. Workspace captures and checks the endpoint hash after
+removing trailing slashes. Approval and continuation both require a recorded
+endpoint hash, positive context budget and protocol roles. An incomplete Workspace
+configuration requires a new turn. Current source authority is refreshed through
+existing owners and the frozen compiler. New model calls are allowed; old calls never replay.
 
 Workspace compaction uses the same Core checkpoint/artifact owner as Office. The
 CLI saves its checkpoint in the conversation journal before emitting `compacted` or sending

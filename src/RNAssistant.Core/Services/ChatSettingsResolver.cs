@@ -23,14 +23,15 @@ namespace RNAssistant.Core.Services
             return ResolveModel(settings, model);
         }
 
-        public static ModelRunMetadata CaptureRunConfiguration(AppSettings settings, ChatSession session)
+        public static ModelRunMetadata CaptureRunConfiguration(AppSettings settings, ChatSession session, string modelDigest = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             if (session == null) throw new ArgumentNullException(nameof(session));
             return new ModelRunMetadata
             {
                 Model = settings.Model,
-                EndpointSha256 = EndpointSha256(settings.BaseUrl),
+                Digest = modelDigest,
+                EndpointSha256 = RunEndpointSha256(session, settings.BaseUrl),
                 ContextWindowTokens = ModelContextBudget.ContextWindowTokens(settings),
                 AgentResponseMode = settings.AgentResponseMode,
                 SystemPromptRole = settings.SystemPromptRole,
@@ -47,14 +48,14 @@ namespace RNAssistant.Core.Services
             if (accepted == null) return;
             if (settings.Model != accepted.Model ||
                 modelDigest != accepted.Digest ||
-                !string.IsNullOrEmpty(accepted.EndpointSha256) && EndpointSha256(settings.BaseUrl) != accepted.EndpointSha256 ||
+                !string.IsNullOrEmpty(accepted.EndpointSha256) && RunEndpointSha256(session, settings.BaseUrl) != accepted.EndpointSha256 ||
                 accepted.ContextWindowTokens > 0 && ModelContextBudget.ContextWindowTokens(settings) != accepted.ContextWindowTokens ||
                 settings.AgentResponseMode != accepted.AgentResponseMode ||
                 settings.SystemPromptRole != accepted.SystemPromptRole ||
                 settings.ToolResultRole != accepted.ToolResultRole ||
                 settings.ReasoningRequestMode != accepted.ReasoningRequestMode ||
                 session.ReasoningEnabled != accepted.ReasoningEnabled)
-                throw new InvalidOperationException("Continuation must keep the accepted endpoint, model, context and protocol roles/settings.");
+                throw new InvalidOperationException("Continuation must keep the accepted endpoint, model, digest, context, response mode, instruction role, tool result role and reasoning settings.");
         }
 
         public static void RequireEditablePreferences(ChatSession session)
@@ -71,6 +72,12 @@ namespace RNAssistant.Core.Services
             var effective = (settings ?? new AppSettings()).Clone();
             if (!string.IsNullOrWhiteSpace(model)) effective.Model = model.Trim();
             return effective;
+        }
+
+        private static string RunEndpointSha256(ChatSession session, string baseUrl)
+        {
+            // Workspace journals hash the endpoint without trailing slashes. Office stores the exact URL hash.
+            return EndpointSha256(session.Host == "Workspace" ? baseUrl?.TrimEnd('/') : baseUrl);
         }
 
         internal static string EndpointSha256(string baseUrl)

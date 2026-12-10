@@ -199,7 +199,7 @@ def main():
             env["RNA_TOOL_RESULT_ROLE"] = "user"
             start = len(requests)
             pending = cli("run", "--workspace", str(workspace), "--message", "Delete victim.txt",
-                          "--response-mode", "json_object")
+                          "--base-url", env["RNA_BASE_URL"] + "/", "--response-mode", "json_object")
             assert pending.returncode == 3, (pending.stdout, pending.stderr)
             state = json.loads(pending.stdout.splitlines()[-1])["data"]
             assert state["pendingTool"] == "resources.delete", state
@@ -212,6 +212,8 @@ def main():
             assert json.loads(inspected.stdout)["data"]["modelConfiguration"]["ToolResultRole"] == "user"
             approval_args = ("approve", "--workspace", str(workspace), "--session", state["SessionId"],
                              "--pending", state["pendingId"])
+            changed = cli(*approval_args, "--base-url", env["RNA_BASE_URL"] + "/other")
+            assert changed.returncode == 5 and "endpoint" in changed.stderr, changed
             changed = cli(*approval_args, "--instruction-role", "developer")
             assert changed.returncode == 5 and "instruction role" in changed.stderr, changed
             changed = cli(*approval_args, "--tool-result-role", "tool")

@@ -180,8 +180,10 @@ def run_case(root):
         released.set()
         assert cli("cancel", *control(checkpoint), code=3)["Status"] == "Unconfirmed"
         assert inspect(session2)["modelProgressUnavailable"] is True
+        cli("resume", "--continue", *control(checkpoint), "--base-url", env["RNA_BASE_URL"] + "/other", code=5)
+        assert inspect(session2)["Cursor"] == checkpoint["Cursor"]
         reply(DONE)
-        result = cli("resume", "--continue", *control(checkpoint))
+        result = cli("resume", "--continue", *control(checkpoint), "--base-url", env["RNA_BASE_URL"] + "/")
         assert result["RunId"] == checkpoint["RunId"] and result["IterationsUsed"] == 2
         facts = history(session2)
         # The interrupted HTTP request stays in its original invocation.

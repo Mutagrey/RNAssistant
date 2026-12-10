@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -491,6 +489,18 @@ namespace RNAssistant.Runtime
                 throw new ArgumentException("Workspace tool results require role user, developer or tool.", nameof(settings));
         }
 
+        private static AppSettings ResolveContinuationSettings(ChatSession session, AppSettings settings, string modelDigest)
+        {
+            var accepted = session.LastRun.ModelConfiguration;
+            if (string.IsNullOrWhiteSpace(accepted?.EndpointSha256) || accepted.ContextWindowTokens <= 0 ||
+                string.IsNullOrWhiteSpace(accepted.SystemPromptRole) || string.IsNullOrWhiteSpace(accepted.ToolResultRole))
+                throw new InvalidOperationException("The saved Workspace run configuration is incomplete. Submit a new turn.");
+
+            var resolved = ChatSettingsResolver.ResolveAcceptedRun(settings, session);
+            ChatSettingsResolver.ValidateAcceptedRun(session, resolved, modelDigest);
+            return resolved;
+        }
+
         private WorkspacePorts CreateRunPorts(WorkspaceDescriptor workspace, ChatSession session, string runId,
             WorkspaceOfficeRunTarget officeTarget, bool pluginSource, AppSettings settings, Func<string> apiKeyProvider,
             Action<WorkspaceRunEvent> progress, WorkspaceRunAcceptance acceptance, ConversationRunPolicy policy = null,
@@ -652,18 +662,7 @@ namespace RNAssistant.Runtime
                     ProvisionalTitle = settings.SmartChatTitles ? provisionalTitle : null,
                     SelectedSkills = selectedSkills,
                     ResponseProtocolVersion = ConversationResponse.ProtocolVersion,
-                    ModelConfiguration = new ModelRunMetadata
-                    {
-                        Model = settings.Model,
-                        Digest = modelDigest,
-                        EndpointSha256 = EndpointSha256(settings.BaseUrl),
-                        ContextWindowTokens = ModelContextBudget.ContextWindowTokens(settings),
-                        AgentResponseMode = settings.AgentResponseMode,
-                        SystemPromptRole = settings.SystemPromptRole,
-                        ToolResultRole = settings.ToolResultRole,
-                        ReasoningRequestMode = settings.ReasoningRequestMode,
-                        ReasoningEnabled = session.ReasoningEnabled
-                    },
+                    ModelConfiguration = ChatSettingsResolver.CaptureRunConfiguration(settings, session, modelDigest),
                     WorkspaceAcceptance = acceptedContract };
                 session.Messages.Add(userMessage);
                 if (userMessage.Attachments.Count > 0)
@@ -709,7 +708,6 @@ namespace RNAssistant.Runtime
             if (approve && (settings == null || string.IsNullOrWhiteSpace(settings.BaseUrl)))
                 throw new ArgumentException("The LLM endpoint and model are required after approval.", nameof(settings));
             if (approve) ValidateMessageRoles(settings);
-            if (approve) RegisterAgentScope(workspace, settings, apiKeyProvider);
             using (var runReservation = ReserveRun(sessionId, wait: waitForLease, cancellationToken: cancellationToken))
             {
                 var session = _workspaces.LoadSession(_conversationStore, workspace, sessionId);
@@ -718,28 +716,14 @@ namespace RNAssistant.Runtime
                 if (run?.Summary.Lifecycle != RunLifecycle.AwaitingConfirmation ||
                     run.Summary.PendingConfirmation?.PendingId != pendingId)
                     throw new InvalidOperationException("Pending confirmation was not found or was already resolved.");
-                if (approve) settings = ChatSettingsResolver.ResolveAcceptedRun(settings, session);
-                if (approve && ChatModes.Require(session.Mode) != ChatModes.Agent)
-                    throw new InvalidOperationException("This mode cannot approve a file mutation.");
-                var modelConfiguration = session.LastRun.ModelConfiguration;
-                if (approve && string.IsNullOrWhiteSpace(modelConfiguration?.SystemPromptRole))
-                    throw new InvalidOperationException("The accepted run has no recorded instruction role. Deny the pending call and submit a new turn.");
-                if (approve && string.IsNullOrWhiteSpace(modelConfiguration?.ToolResultRole))
-                    throw new InvalidOperationException("The accepted run has no recorded tool result role. Deny the pending call and submit a new turn.");
-                if (approve && modelConfiguration != null &&
-                    (ModelContextBudget.ContextWindowTokens(settings) != modelConfiguration.ContextWindowTokens ||
-                     EndpointSha256(settings.BaseUrl) != modelConfiguration.EndpointSha256 ||
-                     !string.Equals(modelDigest, modelConfiguration.Digest, StringComparison.Ordinal) ||
-                     !string.Equals(settings.AgentResponseMode,
-                         modelConfiguration.AgentResponseMode ?? AgentResponseModes.JsonSchema,
-                         StringComparison.Ordinal) ||
-                     !string.Equals(settings.SystemPromptRole, modelConfiguration.SystemPromptRole,
-                         StringComparison.Ordinal) ||
-                     !string.Equals(settings.ToolResultRole, modelConfiguration.ToolResultRole,
-                         StringComparison.Ordinal) ||
-                     !string.Equals(settings.ReasoningRequestMode, modelConfiguration.ReasoningRequestMode,
-                         StringComparison.Ordinal)))
-                    throw new InvalidOperationException("Approval must continue with the accepted run's endpoint, model digest, context, response mode, instruction role, tool result role and reasoning mode.");
+                if (approve)
+                {
+                    if (ChatModes.Require(session.Mode) != ChatModes.Agent)
+                        throw new InvalidOperationException("This mode cannot approve a file mutation.");
+                    var resolved = ResolveContinuationSettings(session, settings, modelDigest);
+                    RegisterAgentScope(workspace, settings, apiKeyProvider);
+                    settings = resolved;
+                }
                 var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
                 var continuation = AgentRunContinuation.Restore(run, 0, history);
                 var acceptance = session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance();
@@ -897,15 +881,6 @@ namespace RNAssistant.Runtime
             }
             ConversationResponseHistoryReader.RequireCompleteBatch(previousAccepted);
             return history;
-        }
-
-        private static string EndpointSha256(string baseUrl)
-        {
-            using (var sha = SHA256.Create())
-            {
-                var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes((baseUrl ?? string.Empty).TrimEnd('/')));
-                return BitConverter.ToString(bytes).Replace("-", string.Empty).ToLowerInvariant();
-            }
         }
 
         private sealed class WorkspaceCapabilityHandler : IReadOnlyToolHandler
