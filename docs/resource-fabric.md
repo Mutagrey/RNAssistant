@@ -866,9 +866,10 @@ The only size bound is the model output budget; source parsing itself is streame
 Provider-specific tree views remain separate work.
 
 Within-target search requires an advertised `text` or `source` representation.
-A VBA project exposes its component inventory as `structure`; search its module
-names and code with `core.find(scope=vba, query=...)`, then use
-`core.search` on a returned VBA module target for literal occurrences.
+A VBA project exposes its component inventory as `structure`. Use
+`core.search(scope=vba, query=...)` for literal or regex matches across modules.
+Use `core.find(scope=vba, query=...)` to discover modules by name or content,
+then pass a returned module target to `core.search` to narrow the search.
 Project discovery and tool guidance expose this route. A structure-only target
 fails with non-retryable `resource_search_unsupported` and actionable guidance
 before a text read; it is never silently searched as a different scope.
@@ -1261,9 +1262,10 @@ semantic discovery is the only continuation path.
 Gateway publishes each captured view through the shared authority before binding
 bounded match evidence to that exact logical revision. Zero-match scans therefore
 publish observed drift too. Complete captures stay in the existing CAS for historical
-reads; bounded VBA prefixes retain only character-range coverage. Backup searches
-can retain an already-materialized whole body while honestly reporting a truncated
-search prefix. Metadata-only discovery neither reads nor publishes source bodies;
+reads. A complete VBA module scan publishes its full source even when only a short
+snippet is returned. A partial scan retains its actual coverage. Backup searches
+can retain an already-materialized whole body separately from scan coverage.
+Metadata-only discovery neither reads nor publishes source bodies;
 it may advertise an existing authority head, never a provider hash as a revision.
 Discovery consumes ordinary list continuations before claiming completeness.
 `Truncated=true` on a terminal provider page remains incomplete source coverage,

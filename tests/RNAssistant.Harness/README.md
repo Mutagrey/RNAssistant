@@ -3523,7 +3523,8 @@ refusal to infer a unique semantic target from incomplete enumeration. Use with
 
 `resource search:` covers generic live document/VBA zero-match drift publication,
 exact retained pages without Office reads, missing-CAS refusal, bounded snippet vs
-whole-capture coverage, truncated VBA prefixes and body-free backup metadata.
+whole-capture coverage, matches near the end of large VBA modules and body-free
+backup metadata. Project-target refusal points to scoped search and module discovery.
 Use with `resources: live Office and VBA` and `resources: gateway reads searches`
 for changes to the shared search capture/publication contract.
 

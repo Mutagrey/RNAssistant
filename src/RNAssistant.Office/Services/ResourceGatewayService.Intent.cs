@@ -49,15 +49,13 @@ namespace RNAssistant.Office.Services
                     if (!selected.Descriptor.Mutable && selected.Reference.IsExact) return selected.Reference;
                     // Live resources can drift outside RNAssistant. The first ordinary read supplies the
                     // same exact revision as ReadWhole without assembling its remaining pages.
-                    var representation = selected.Descriptor.Representations.Contains(ResourceRepresentations.Source)
-                        ? ResourceRepresentations.Source : ResourceRepresentations.Text;
+                    var representation = SearchRepresentation(selected);
                     return Read(session, new ResourceReadRequest { Reference = new ResourceRef(selected.Reference.Uri),
                         Representation = representation, MaxChars = InternalReadCharacters }, cancellation).Result.Resource.Reference;
                 }, Open = cancellation => {
                     cancellation.ThrowIfCancellationRequested();
                     var selected = ResolveIntentTarget(session, currentTarget);
-                    var representation = selected.Descriptor.Representations.Contains(ResourceRepresentations.Source)
-                        ? ResourceRepresentations.Source : ResourceRepresentations.Text;
+                    var representation = SearchRepresentation(selected);
                     var reference = selected.Descriptor.Mutable ? new ResourceRef(selected.Reference.Uri) : selected.Reference;
                     var read = ReadWhole(session, reference, representation, cancellation).Result;
                     if (read.Text == null) throw new ResourceRequestException("Target has no text/source.", "resource_search_unsupported", false);
@@ -66,6 +64,17 @@ namespace RNAssistant.Office.Services
                 } });
             }
             return search.SearchModel(request, sources, token);
+        }
+
+        private static string SearchRepresentation(ResourceIntentTarget selected)
+        {
+            var views = selected.Descriptor.Representations;
+            if (views.Contains(ResourceRepresentations.Source)) return ResourceRepresentations.Source;
+            if (views.Contains(ResourceRepresentations.Text)) return ResourceRepresentations.Text;
+            throw new ResourceRequestException("This target has no searchable text/source representation. " +
+                (IntentUsage(selected.Type, selected.Descriptor) ??
+                    "Use core.find with a query, then search a returned text/source target."),
+                "resource_search_unsupported", false);
         }
 
         internal ResourceWithinSearchPage SearchWithin(ChatSession session, string target, string query,
@@ -96,15 +105,7 @@ namespace RNAssistant.Office.Services
                 return page;
             }
             var reference = selected.Descriptor.Mutable ? new ResourceRef(selected.Reference.Uri) : selected.Reference;
-            var representation = selected.Descriptor.Representations.Contains(ResourceRepresentations.Source)
-                ? ResourceRepresentations.Source
-                : selected.Descriptor.Representations.Contains(ResourceRepresentations.Text)
-                    ? ResourceRepresentations.Text : null;
-            if (representation == null)
-                throw new ResourceRequestException("This target has no searchable text/source representation. " +
-                    (IntentUsage(selected.Type, selected.Descriptor) ??
-                        "Use core.find with a query, then search a returned text/source target."),
-                    "resource_search_unsupported", false);
+            var representation = SearchRepresentation(selected);
             var read = ReadWhole(session, reference, representation, cancellationToken).Result;
             if (read.Text == null)
                 throw new ResourceRequestException("This target has no searchable text representation.", "resource_search_unsupported", false);

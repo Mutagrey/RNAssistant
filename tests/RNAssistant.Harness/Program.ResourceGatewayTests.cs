@@ -199,6 +199,7 @@ namespace RNAssistant.Harness
                 AssertEqual("resource_search_unsupported", (string)error["code"], "project search rejects before choosing an unavailable representation");
                 AssertEqual(false, (bool)error["retryable"], "the same project search is not retryable");
                 AssertContains(rejected.Message, "core.find", "failure gives the project-wide search tool");
+                AssertContains(rejected.Message, "core.search", "failure offers project-wide occurrence search");
                 AssertContains(rejected.Message, "scope=vba", "failure gives the search scope");
                 AssertEqual(reads, adapter.CountVbaCalls(FakeVbaOperation.ReadModule), "rejection does not silently search module source");
 
@@ -206,6 +207,10 @@ namespace RNAssistant.Harness
                 AssertEqual(ToolExecutionOutcome.Ok, inventory.Outcome, "VBA discovery succeeds");
                 var project = JObject.Parse(inventory.Result.DataJson)["items"].Single(item => (string)item["type"] == "VBA project");
                 AssertContains((string)project["usage"], "core.find", "project discovery advertises its code search route");
+
+                var across = execute(ResourceToolCatalog.SearchToolId, new { scope = "vba", query = "ParentPath" });
+                AssertEqual(ToolExecutionOutcome.Ok, across.Outcome, "the suggested project-wide search succeeds");
+                AssertEqual(3, (int)JObject.Parse(across.Result.DataJson)["totalMatches"], "scope search counts both modules");
 
                 var found = execute(ResourceToolCatalog.FindToolId, new { scope = "vba", query = "ParentPath" });
                 AssertEqual(ToolExecutionOutcome.Ok, found.Outcome, "project-wide code discovery succeeds");
@@ -215,8 +220,13 @@ namespace RNAssistant.Harness
                 var searched = execute(ResourceToolCatalog.SearchToolId, new { target, query = "ParentPath", limit = 1 });
                 AssertEqual(ToolExecutionOutcome.Ok, searched.Outcome, "within-module search reads source");
                 var page = JObject.Parse(searched.Result.DataJson);
-                AssertEqual(2, (int)page["totalMatches"], "case-insensitive search counts beyond the snippet limit");
                 AssertEqual(1, page["matches"].Count(), "snippet limit is honored");
+                AssertTrue(!(bool)page["totalMatchesExact"], "a limited page does not claim a final count");
+                var full = execute(ResourceToolCatalog.SearchToolId, new { target, query = "ParentPath" });
+                AssertEqual(ToolExecutionOutcome.Ok, full.Outcome, "complete module search succeeds");
+                page = JObject.Parse(full.Result.DataJson);
+                AssertTrue((bool)page["totalMatchesExact"], "complete search reports the exact count");
+                AssertEqual(2, (int)page["totalMatches"], "case-insensitive search includes both spellings");
                 AssertTrue((bool)page["scanComplete"] && (bool)page["sourceComplete"], "complete module source is searched");
                 var exactCase = execute(ResourceToolCatalog.SearchToolId, new { target, query = "ParentPath", matchCase = true });
                 AssertEqual(ToolExecutionOutcome.Ok, exactCase.Outcome, "case-sensitive module search succeeds");
@@ -271,12 +281,20 @@ namespace RNAssistant.Harness
                 var retained = gateway.Read(session, new ResourceReadRequest { Reference = match.Reference, Representation = "source", MaxChars = 1000 }).Result;
                 AssertTrue(retained.Text.StartsWith("needle"), "complete VBA scan retained after drift");
                 AssertEqual(reads, adapter.CountVbaCalls(FakeVbaOperation.ReadModule), "retained VBA search view does no COM reads");
-                adapter.SetVbaModule("ScanModule", "needle " + new string('x', 140000), "StdModule");
-                var partial = gateway.Search(session, "vba", "needle", VbaResourceProvider.ComponentKind, 20, 128);
-                var scan = partial.Scans.Single(s => s.Resource.Title == "ScanModule");
-                AssertTrue(!partial.ScanTruncated && scan.Complete && scan.CompleteViewPayload != null && scan.ReturnedCharacters == 140007,
+                var largeSource = new string('x', 140000) + " needle";
+                adapter.SetVbaModule("ScanModule", largeSource, "StdModule");
+                var large = gateway.Search(session, "vba", "needle", VbaResourceProvider.ComponentKind, 20, 128);
+                var scan = large.Scans.Single(s => s.Resource.Title == "ScanModule");
+                AssertTrue(!large.ScanTruncated && scan.Complete && scan.ReturnedCharacters == largeSource.Length,
                     "VBA scans the complete source beyond the former prefix limit");
                 AssertEqual(ResourceCoverageKinds.Whole, scan.Coverage.Kind, "complete scan has whole-source coverage");
+                var tail = large.Matches.Single(m => m.Title == "ScanModule");
+                AssertEqual(140001, tail.MatchOffset, "search finds the occurrence at the end of the module");
+                adapter.SetVbaModule("ScanModule", "changed again", "StdModule");
+                reads = adapter.CountVbaCalls(FakeVbaOperation.ReadModule);
+                var historical = gateway.ReadWhole(session, tail.Reference, ResourceRepresentations.Source).Result;
+                AssertTrue(historical.Text == largeSource, "the exact search revision retains the complete source");
+                AssertEqual(reads, adapter.CountVbaCalls(FakeVbaOperation.ReadModule), "historical paging avoids live reads");
                 var backups = gateway.Search(session, "vba", "needle", VbaResourceProvider.BackupKind, 20, 128);
                 AssertTrue(!backups.ScanTruncated && backups.Scans.Single().Complete && backups.Scans.Single().CompleteViewPayload != null,
                     "backup search scans the complete captured backup");
