@@ -244,18 +244,33 @@ namespace RNAssistant.Core.Storage
             var incoming = receipt.Fact.Recipient == chat;
             return new SessionEvent { SessionId = chat, Sequence = receipt.Position.Sequence, EventId = receipt.Operation,
                 CreatedUtc = receipt.Fact.CreatedUtc, Hash = receipt.Position.Hash,
-                Type = incoming ? SessionEventTypes.ConversationInputChanged : "agent.accepted",
+                Type = incoming ? SessionEventTypes.ConversationInputChanged : AgentAcceptedEvent,
                 RunId = incoming ? null : receipt.Fact.RunId, TurnId = incoming ? null : receipt.Fact.RunId,
                 Payload = incoming ? receipt.Fact.Body.ToBlobReference() : null,
                 Data = incoming ? JObject.FromObject(ProjectQueueControl(receipt.Fact.Control, receipt.Fact.Input.Header)) : JObject.FromObject(receipt.Fact) };
         }
 
-        private const string ChatEventQuery = "SELECT operation,sequence FROM chat_write WHERE stream=$stream AND chat=$chat AND sequence>$after AND sequence<=$through" +
-            " UNION ALL SELECT operation,sequence FROM agent_delivery AS d WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through AND NOT EXISTS(SELECT 1 FROM agent_spawn AS s WHERE s.stream=d.stream AND s.operation=d.operation)" +
-            " UNION ALL SELECT operation,sequence FROM agent_delivery AS d WHERE stream=$stream AND recipient=$chat AND sequence>$after AND sequence<=$through AND NOT EXISTS(SELECT 1 FROM agent_spawn AS s WHERE s.stream=d.stream AND s.operation=d.operation)" +
-            " UNION ALL SELECT operation,sequence FROM agent_spawn WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through" +
-            " UNION ALL SELECT operation,sequence FROM control_fact WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through" +
-            " UNION ALL SELECT operation,sequence FROM control_fact WHERE stream=$stream AND chat=$chat AND native=1 AND sequence>$after AND sequence<=$through";
+        private const string AgentAcceptedEvent = "agent.accepted";
+        private const string AgentSpawnedEvent = "agent.spawned";
+        private const string AgentControlEvent = "agent.control";
+
+        // A delivery or control has a different type in each chat. Use TEXT for event_type
+        // in every UNION branch so SQLite can apply the filter inside the indexed queries.
+        private const string ChatEventQuery =
+            "SELECT operation,sequence,event_type FROM chat_write" +
+            " WHERE stream=$stream AND chat=$chat AND sequence>$after AND sequence<=$through" +
+            " UNION ALL SELECT operation,sequence,CAST('" + AgentAcceptedEvent + "' AS TEXT) FROM agent_delivery AS d" +
+            " WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through" +
+            " AND NOT EXISTS(SELECT 1 FROM agent_spawn AS s WHERE s.stream=d.stream AND s.operation=d.operation)" +
+            " UNION ALL SELECT operation,sequence,CAST('" + SessionEventTypes.ConversationInputChanged + "' AS TEXT) FROM agent_delivery AS d" +
+            " WHERE stream=$stream AND recipient=$chat AND sequence>$after AND sequence<=$through" +
+            " AND NOT EXISTS(SELECT 1 FROM agent_spawn AS s WHERE s.stream=d.stream AND s.operation=d.operation)" +
+            " UNION ALL SELECT operation,sequence,CAST('" + AgentSpawnedEvent + "' AS TEXT) FROM agent_spawn" +
+            " WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through" +
+            " UNION ALL SELECT operation,sequence,CAST('" + AgentControlEvent + "' AS TEXT) FROM control_fact" +
+            " WHERE stream=$stream AND sender=$chat AND sequence>$after AND sequence<=$through" +
+            " UNION ALL SELECT operation,sequence,CAST('" + SessionEventTypes.ConversationInputChanged + "' AS TEXT) FROM control_fact" +
+            " WHERE stream=$stream AND chat=$chat AND native=1 AND sequence>$after AND sequence<=$through";
 
         private JournalCursor ChatPosition(SqliteConnection db, string chat, long sequence)
         {

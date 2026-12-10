@@ -63,9 +63,9 @@ namespace RNAssistant.Office
                 };
             }
             var raw = request.ToQueryRequest();
-            var sequenceOnly = (raw.EventTypes == null || raw.EventTypes.Count == 0) &&
-                new[] { raw.Search, raw.RunId, raw.TurnId, raw.StepId, raw.ResourceUri, raw.ToolCallId, raw.ArtifactId, raw.Status, raw.Visibility }.All(string.IsNullOrWhiteSpace);
-            var page = sequenceOnly && session.Revision > 0 ? _conversationRouter.ReadRawPage(session, raw, token) :
+            var indexedFilters = new[] { raw.Search, raw.RunId, raw.TurnId, raw.StepId, raw.ResourceUri,
+                raw.ToolCallId, raw.ArtifactId, raw.Status, raw.Visibility }.All(string.IsNullOrWhiteSpace);
+            var page = indexedFilters && session.Revision > 0 ? _conversationRouter.ReadRawPage(session, raw, token) :
                 _trajectoryQuery.Query(_conversationRouter.Read(session, SessionEventReadMode.Validated, token), raw);
             return new ChatTrajectoryResponse
             {

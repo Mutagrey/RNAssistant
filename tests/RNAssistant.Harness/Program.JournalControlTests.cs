@@ -315,6 +315,11 @@ namespace RNAssistant.Harness
                         var events = (IEventStore)journal;
                         var sourceEvents = events.Read(ConversationMetadata.From(source), SessionEventReadMode.RequireComplete);
                         AssertEqual(rejected ? 1 : 2, sourceEvents.Count(item => item.Type == "agent.control"), "one source notice per accepted control");
+                        CheckRawPage(journal, ConversationMetadata.From(source), sourceEvents,
+                            new TrajectoryQueryRequest { EventTypes = { "agent.control" } });
+                        var recipient = ConversationMetadata.From(store.Load(target.Id));
+                        CheckRawPage(journal, recipient, events.Read(recipient, SessionEventReadMode.RequireComplete),
+                            new TrajectoryQueryRequest { EventTypes = { SessionEventTypes.ConversationInputChanged } });
                         var cursor = new SessionEventPosition(source.Id, receipt.Position.Sequence, receipt.Position.Hash);
                         var page = events.OpenReader(ConversationMetadata.From(source)).Read(cursor, null, 100, CancellationToken.None);
                         AssertTrue(page.HighWater.Sequence == source.Revision, "native control is an exact feed anchor");

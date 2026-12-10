@@ -1,5 +1,13 @@
 # Session event stream
 
+## Indexed event types — 2026-12-10
+
+Disposable index v31 records the projected event type for each chat write.
+Peer, spawn and control locators supply the type for each participating chat.
+Opening an older index triggers the existing local rebuild from the canonical
+journals. The journal frames and CAS retain their formats.
+[Raw page semantics](trajectory-query.md)
+
 ## Exact native operation resolution — 2026-11-16
 
 An operation that can outlive the caller carries a runtime-created
@@ -169,7 +177,7 @@ The receipt is keyed by exact chat/source/revision. Repeated import returns the
 prior receipt without overwriting later edits. `getLegacyChatImport` is read-only;
 after an unknown acknowledgement UI reconciles through it without replay. Receipts
 remain available after subsequent messages or deletion; `targetDeleted` prevents
-reopening a deleted chat. Current indexes are disposable (schema v29), while the
+reopening a deleted chat. Indexes are disposable, while the
 journal and CAS remain authoritative. Legacy journals are not rewritten or deleted,
 and normal reads do not silently fall back to them. Migration is explicit rather
 than automatic on startup. Real Windows/Office/DPAPI qualification remains open.

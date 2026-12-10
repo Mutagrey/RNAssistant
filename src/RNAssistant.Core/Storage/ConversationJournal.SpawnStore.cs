@@ -118,7 +118,7 @@ namespace RNAssistant.Core.Storage
             if (receipt?.Fact.Chat == null) throw new InvalidDataException("Spawn is outside the native chat path.");
             return new SessionEvent { SessionId = receipt.Fact.Sender, Sequence = receipt.Position.Sequence,
                 EventId = receipt.Operation, CreatedUtc = receipt.Fact.Child.CreatedUtc, Hash = receipt.Position.Hash,
-                Type = "agent.spawned", RunId = receipt.Fact.RunId, TurnId = receipt.Fact.RunId };
+                Type = AgentSpawnedEvent, RunId = receipt.Fact.RunId, TurnId = receipt.Fact.RunId };
         }
     }
 }

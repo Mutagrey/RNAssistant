@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -28,6 +29,21 @@ namespace RNAssistant.Harness
 
         private static void JournalRuntimeToolParity()
         { JournalRuntimeHostParity(true); }
+
+        private static TrajectoryQueryPage CheckRawPage(ConversationJournal journal, ConversationMetadata chat,
+            IReadOnlyList<SessionEvent> history, TrajectoryQueryRequest request)
+        {
+            var actual = journal.ReadRawPage(chat, request, CancellationToken.None);
+            var expected = new EventStreamTrajectoryQuery().Query(history, request);
+            AssertEqual(expected.TotalEvents, actual.TotalEvents, "whole snapshot count");
+            AssertEqual(expected.TotalMatches, actual.TotalMatches, "filtered count before cursor");
+            AssertEqual(expected.NextCursor, actual.NextCursor, "raw continuation cursor");
+            AssertEqual(expected.HasMore, actual.HasMore, "raw continuation flag");
+            AssertTrue(actual.Records.Select(row => new { row.Event.EventId, row.Event.Type, row.Visibility })
+                .SequenceEqual(expected.Records.Select(row => new { row.Event.EventId, row.Event.Type, row.Visibility })),
+                "ordered events and visibility agree with full reconstruction");
+            return actual;
+        }
 
         private static void JournalRuntimeHostParity(bool tools, bool inputs = false, bool feed = false, bool paused = false)
         {
@@ -207,38 +223,48 @@ namespace RNAssistant.Harness
                                 Console.WriteLine("journal finish {0} turn={1}: records={2}, bytes={3}, history bodies=0", office ? "Office" : "Workspace",
                                     turn, journal.Journal.ReadRecords - records, journal.Journal.ReadBytes - readBytes);
                             }
-                            var manifests = ((IEventStore)journal).Read(ConversationMetadata.From(retained), SessionEventReadMode.Validated)
+                            var beforeFullRead = journal.Journal.ReadRecords;
+                            var history = ((IEventStore)journal).Read(ConversationMetadata.From(retained), SessionEventReadMode.Validated);
+                            var fullReads = journal.Journal.ReadRecords - beforeFullRead;
+                            if (tools)
+                            {
+                                var filter = new TrajectoryQueryRequest { PageSize = 2,
+                                    EventTypes = { " " + SessionEventTypes.LlmRequest.ToUpperInvariant(), SessionEventTypes.LlmRequest } };
+                                var beforePage = journal.Journal.ReadRecords;
+                                var first = CheckRawPage(journal, ConversationMetadata.From(retained), history, filter);
+                                var pageReads = journal.Journal.ReadRecords - beforePage;
+                                AssertTrue(pageReads <= 3 + first.Records.Count, "type filtering reads only snapshot metadata and page receipts");
+                                Console.WriteLine("raw type {0} events={1} full reads={2} page rows={3} page reads={4}",
+                                    office ? "Office" : "Workspace", history.Count, fullReads, first.Records.Count,
+                                    pageReads);
+                            }
+                            var manifests = history
                                 .Where(item => item.Type == SessionEventDescriptors.For(SessionEventKind.ModelRequestPrepared).Type).ToArray();
                             AssertEqual((turn == 0 ? 2 : 3) + (tools ? 1 : 0), manifests.Length, "each actual HTTP request has a durable manifest");
                             AssertTrue(manifests.All(item => item.Payload == null && item.Data["Manifest"] != null), "raw traffic remains outside durable history");
                             if (tools && turn == 0)
                             {
                                 var events = ((IEventStore)new ConversationJournal(paths, scope)).Read(ConversationMetadata.From(retained), SessionEventReadMode.RequireComplete);
-                                var rawQuery = new TrajectoryQueryRequest { PageSize = 4 };
-                                var indexed = journal.ReadRawPage(ConversationMetadata.From(retained), rawQuery, CancellationToken.None);
-                                var reference = new EventStreamTrajectoryQuery().Query(events, rawQuery);
-                                AssertEqual(reference.TotalEvents, indexed.TotalEvents, "raw page retains the complete snapshot count");
-                                AssertEqual(reference.NextCursor, indexed.NextCursor, "raw page retains sequence pagination");
-                                AssertTrue(indexed.Records.Select(row => row.Event.EventId + row.Visibility)
-                                    .SequenceEqual(reference.Records.Select(row => row.Event.EventId + row.Visibility)), "indexed raw visibility agrees with full reconstruction");
                                 var address = ConversationMetadata.From(retained);
+                                CheckRawPage(journal, address, events, new TrajectoryQueryRequest { PageSize = 4 });
                                 var range = new TrajectoryQueryRequest { MinSequence = events[1].Sequence, MaxSequence = events[3].Sequence, PageSize = 2 };
                                 foreach (var expectedSize in new[] { 2, 1, 0 })
                                 {
-                                    var expected = new EventStreamTrajectoryQuery().Query(events, range);
                                     var reads = journal.Journal.ReadRecords;
-                                    var actual = journal.ReadRawPage(address, range, CancellationToken.None);
-                                    var loaded = journal.Journal.ReadRecords - reads;
-                                    AssertTrue(loaded <= 3 + expectedSize, "range reads only snapshot metadata and the requested receipts");
+                                    var actual = CheckRawPage(journal, address, events, range);
+                                    AssertTrue(journal.Journal.ReadRecords - reads <= 3 + expectedSize, "bounded range reads");
                                     AssertEqual(expectedSize, actual.Records.Count, "inclusive range and exclusive cursor");
-                                    AssertEqual(events.Count, actual.TotalEvents, "full count outside the range");
-                                    AssertEqual(3, actual.TotalMatches, "range count before cursor");
-                                    AssertEqual(expected.NextCursor, actual.NextCursor, "range cursor");
-                                    AssertEqual(expected.HasMore, actual.HasMore, "range continuation");
-                                    AssertTrue(actual.Records.Select(row => row.Event.EventId + row.Visibility)
-                                        .SequenceEqual(expected.Records.Select(row => row.Event.EventId + row.Visibility)), "visibility uses the full snapshot");
                                     range.Cursor = actual.NextCursor ?? "seq:1";
                                 }
+
+                                var filtered = new TrajectoryQueryRequest {
+                                    MinSequence = events[1].Sequence, MaxSequence = manifests.Last().Sequence,
+                                    EventTypes = { SessionEventTypes.ChatCommitted, SessionEventTypes.LlmRequest, "unknown" }, PageSize = 2 };
+                                var firstPage = CheckRawPage(journal, address, events, filtered);
+                                AssertTrue(firstPage.HasMore, "mixed types span multiple pages");
+                                filtered.Cursor = firstPage.NextCursor;
+                                CheckRawPage(journal, address, events, filtered);
+                                CheckRawPage(journal, address, events, new TrajectoryQueryRequest { EventTypes = { "unknown' OR 1=1 --" } });
                                 range.MinSequence = range.MaxSequence + 1;
                                 RuntimeThrows<ArgumentException>(() => journal.ReadRawPage(address, range, CancellationToken.None));
                                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))

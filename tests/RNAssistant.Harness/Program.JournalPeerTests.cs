@@ -77,6 +77,13 @@ namespace RNAssistant.Harness
                 AssertEqual(0, events.ReadAgentRequests(ConversationMetadata.From(target), new[] { receipt.Fact.MessageId }).Count, "foreign request cannot be used for correlation");
                 AssertEqual(target.Id, events.ReadAgentRequests(ConversationMetadata.From(source), new[] { receipt.Fact.MessageId }).Single().Target.ChatId, "own request is addressed exactly");
                 journal.Rebuild(); target = store.Load(target.Id);
+                foreach (var chat in new[] { source, target })
+                {
+                    var address = ConversationMetadata.From(chat);
+                    var history = events.Read(address, SessionEventReadMode.RequireComplete);
+                    CheckRawPage(journal, address, history, new TrajectoryQueryRequest { EventTypes = { "AGENT.ACCEPTED" } });
+                    CheckRawPage(journal, address, history, new TrajectoryQueryRequest { EventTypes = { SessionEventTypes.ConversationInputChanged } });
+                }
                 var inbox = new ConversationInboxService(journal);
                 AssertTrue(inbox.Snapshot(target).Paused && !inbox.TryStartWorker(target), "restart never auto-delivers queued peer input");
                 inbox.Resume(target); var input = inbox.TakeNext(target);

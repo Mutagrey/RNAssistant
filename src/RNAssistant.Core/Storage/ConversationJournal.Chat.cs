@@ -276,8 +276,13 @@ namespace RNAssistant.Core.Storage
                     foreach (var key in targets) { target.Value = key; update.ExecuteNonQuery(); }
                 }
             }
-            using (var command = Command(db, "INSERT INTO chat_write VALUES($stream,$chat,$operation,$fingerprint,$segment,$start,$end,$sequence,$hash,$first)", tx))
-            { command.Parameters.AddWithValue("$chat", fact.Card.ChatId); AddDeliveryPosition(command, record, position); command.ExecuteNonQuery(); }
+            using (var command = Command(db, "INSERT INTO chat_write VALUES($stream,$chat,$operation,$fingerprint,$segment,$start,$end,$sequence,$hash,$first,$type)", tx))
+            {
+                command.Parameters.AddWithValue("$chat", fact.Card.ChatId);
+                command.Parameters.AddWithValue("$type", ChatEventType(fact));
+                AddDeliveryPosition(command, record, position);
+                command.ExecuteNonQuery();
+            }
             using (var command = Command(db, "INSERT OR REPLACE INTO chat_card VALUES($stream,$chat,$alias,$operation,$fingerprint,$segment,$start,$end,$sequence,$hash,$first)", tx))
             {
                 command.Parameters.AddWithValue("$chat", fact.Card.ChatId); command.Parameters.AddWithValue("$alias", AgentChatAddress.IdFor(fact.Card.ChatId));

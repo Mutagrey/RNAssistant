@@ -193,7 +193,7 @@ namespace RNAssistant.Core.Storage
             var incoming = receipt.Fact.ChatId == chat;
             return new SessionEvent { SessionId = chat, Sequence = receipt.Position.Sequence, EventId = receipt.Operation,
                 Hash = receipt.Position.Hash, CreatedUtc = receipt.Fact.ChangedUtc,
-                Type = incoming ? SessionEventTypes.ConversationInputChanged : "agent.control",
+                Type = incoming ? SessionEventTypes.ConversationInputChanged : AgentControlEvent,
                 RunId = incoming ? receipt.Fact.RunId : receipt.Fact.Origin.RunId,
                 Data = incoming ? JObject.FromObject(ProjectQueueControl(receipt.Fact)) : JObject.FromObject(receipt.Fact) };
         }

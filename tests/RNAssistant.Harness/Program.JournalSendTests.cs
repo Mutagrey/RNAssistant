@@ -191,6 +191,8 @@ namespace RNAssistant.Harness
                             var events = (IEventStore)journal;
                             var sourceEvents = events.Read(ConversationMetadata.From(source), SessionEventReadMode.RequireComplete);
                             AssertEqual(1, sourceEvents.Count(item => item.EventId == receipt.Operation), "spawn appears once in source history");
+                            CheckRawPage(journal, ConversationMetadata.From(source), sourceEvents,
+                                new TrajectoryQueryRequest { EventTypes = { "agent.spawned" } });
                             var feed = events.OpenReader(ConversationMetadata.From(source)).Read(sourceAnchor, null, 100, CancellationToken.None);
                             AssertEqual(1, feed.Events.Count(item => item.EventId == receipt.Operation && item.Type == "agent.spawned"), "source feed projects native spawn once");
                             AssertEqual(receipt.Position.Hash, target.StorageHeadHash, "child chat and initial input share one frame");

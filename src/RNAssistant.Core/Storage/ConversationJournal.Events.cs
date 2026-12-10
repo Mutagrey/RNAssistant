@@ -69,20 +69,26 @@ namespace RNAssistant.Core.Storage
             }
         }
 
+        private static string ChatEventType(ConversationChatCommit fact)
+        {
+            if (fact.Control != null) return SessionEventTypes.ConversationInputChanged;
+            return fact.ModelEvent == null ? SessionEventTypes.ChatCommitted : SessionEventDescriptors.For(fact.ModelEvent.Kind).Type;
+        }
+
         private SessionEvent ProjectChatEvent(ConversationChatReceipt receipt)
         {
             var item = receipt.Fact.ModelEvent;
             if (receipt.Fact.Control != null) return new SessionEvent {
                 SessionId = receipt.Fact.Card.ChatId, Sequence = receipt.Position.Sequence,
                 EventId = receipt.Operation, CreatedUtc = receipt.Fact.CreatedUtc, Hash = receipt.Position.Hash,
-                Type = SessionEventTypes.ConversationInputChanged, Payload = receipt.Fact.Input?.Body.ToBlobReference(),
+                Type = ChatEventType(receipt.Fact), Payload = receipt.Fact.Input?.Body.ToBlobReference(),
                 RunId = receipt.Fact.Input?.RunId, TurnId = receipt.Fact.Input?.RunId,
                 Data = JObject.FromObject(ProjectQueueControl(receipt.Fact.Control, receipt.Fact.Input?.Header)) };
             return new SessionEvent { SessionId = receipt.Fact.Card.ChatId, Sequence = receipt.Position.Sequence,
                 EventId = receipt.Operation, CreatedUtc = receipt.Fact.CreatedUtc, Hash = receipt.Position.Hash,
                 NativeCommitOperations = item == null ? new Lazy<JArray>(() => DiagnosticOperations(receipt.Fact)) : null,
                 ReadCommittedMessage = item == null ? new Func<string, ChatMessage>(id => ReadText(receipt.Fact.Messages.Single(entry => entry.Header.Id == id))) : null,
-                Type = item == null ? SessionEventTypes.ChatCommitted : SessionEventDescriptors.For(item.Kind).Type,
+                Type = ChatEventType(receipt.Fact),
                 RunId = item?.RunId ?? receipt.Fact.Run?.RunId, TurnId = item?.TurnId ?? receipt.Fact.Run?.TurnId, StepId = item?.StepId ?? receipt.Fact.Tools?.StepId,
                 Data = item == null ? JObject.FromObject(receipt.Fact) : JObject.Parse(ReadChatBody(item.Body)) };
         }
@@ -391,13 +397,33 @@ namespace RNAssistant.Core.Storage
                 item.Item4 != null ? ProjectControlEvent(item.Item4, chat) : ProjectPeerEvent(item.Item2, chat);
         }
 
-        private int CountChatEvents(SqliteConnection db, string chat, long after, long through)
+        private SqliteCommand RawEventSelection(SqliteConnection db, string chat, long after, long through,
+            IReadOnlyList<string> types)
         {
-            using (var command = Command(db, "SELECT COUNT(*) FROM (" + ChatEventQuery + ")"))
+            var command = Command(db, ChatEventQuery);
+            command.Parameters.AddWithValue("$chat", chat);
+            command.Parameters.AddWithValue("$after", after);
+            command.Parameters.AddWithValue("$through", through);
+            if (types != null && types.Count > 0)
             {
-                command.Parameters.AddWithValue("$chat", chat);
-                command.Parameters.AddWithValue("$after", after);
-                command.Parameters.AddWithValue("$through", through);
+                var names = new string[types.Count];
+                for (var i = 0; i < types.Count; i++)
+                {
+                    names[i] = "$type" + i;
+                    command.Parameters.AddWithValue(names[i], types[i]);
+                }
+                command.CommandText = "SELECT operation,sequence FROM (" + ChatEventQuery +
+                    ") WHERE event_type COLLATE NOCASE IN (" + string.Join(",", names) + ")";
+            }
+            return command;
+        }
+
+        private int CountChatEvents(SqliteConnection db, string chat, long after, long through,
+            IReadOnlyList<string> types = null)
+        {
+            using (var command = RawEventSelection(db, chat, after, through, types))
+            {
+                command.CommandText = "SELECT COUNT(*) FROM (" + command.CommandText + ")";
                 return Convert.ToInt32(command.ExecuteScalar());
             }
         }
@@ -414,14 +440,15 @@ namespace RNAssistant.Core.Storage
                 var page = Access((db, cursor) => {
                     RequireChatRevision(session, TextChat(db, session.Id));
                     var total = CountChatEvents(db, session.Id, 0, session.Revision);
-                    var matches = after == 0 && through == session.Revision ? total : CountChatEvents(db, session.Id, after, through);
+                    var matches = after == 0 && through == session.Revision && request.EventTypes.Count == 0
+                        ? total : CountChatEvents(db, session.Id, after, through, request.EventTypes);
+                    var pageThrough = before.HasValue ? Math.Min(through, before.Value - 1) : through;
                     var operations = new List<KeyValuePair<string, bool>>();
-                    using (var command = Command(db, "SELECT e.operation,EXISTS(SELECT 1 FROM chat_diagnostic_current c WHERE c.stream=$stream AND c.chat=$chat AND c.sequence=e.sequence) FROM (" +
-                        ChatEventQuery + " ORDER BY sequence DESC LIMIT $limit) e ORDER BY e.sequence DESC"))
+                    using (var command = RawEventSelection(db, session.Id, after, pageThrough, request.EventTypes))
                     {
-                        command.Parameters.AddWithValue("$chat", session.Id);
-                        command.Parameters.AddWithValue("$after", after);
-                        command.Parameters.AddWithValue("$through", before.HasValue ? Math.Min(through, before.Value - 1) : through);
+                        command.CommandText = "SELECT e.operation,EXISTS(SELECT 1 FROM chat_diagnostic_current c " +
+                            "WHERE c.stream=$stream AND c.chat=$chat AND c.sequence=e.sequence) FROM (" +
+                            command.CommandText + " ORDER BY sequence DESC LIMIT $limit) e ORDER BY e.sequence DESC";
                         command.Parameters.AddWithValue("$limit", limit + 1);
                         using (var reader = command.ExecuteReader()) while (reader.Read())
                             operations.Add(new KeyValuePair<string, bool>(reader.GetString(0), reader.GetBoolean(1)));

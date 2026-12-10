@@ -1,10 +1,15 @@
 # Trajectory query projection
 
-Raw queries with only inclusive sequence bounds use the same index as the
-unfiltered page. Total events count the whole snapshot. Matches count the range
-before the exclusive cursor. Visibility includes later commits outside the
-range. More complex raw filters still read history, select sequence and event
-type before projecting details, and retain only the requested result page.
+Office and Workspace use the journal index for raw pages filtered by event
+type, inclusive sequence bounds, or both. Multiple types match by case-insensitive
+OR. A peer delivery or control has a sender type and a recipient input type.
+The index selects the type for the requested chat before applying the page limit.
+
+Total events count the whole snapshot. Matches count the filtered range before
+the exclusive cursor. Visibility accounts for later commits outside the range.
+Reading journal records costs the snapshot checks plus the selected receipts.
+SQLite can still scan index entries for exact counts and ordering. Filters on
+content, visibility, status or correlations still read history.
 
 Native raw pages use sequence locators in the disposable journal index. The Inspector request list uses per-chat request ordinals and the optional run and step identifiers. Opening a payload validates the exact event locator and chat revision. In the run view, typed operations in a verified `chat.committed` frame supply accepted calls, results and runtime acceptance. The accepted response text is read from its addressed CAS body when needed. The selected run uses indexed event locators for that run, including tool, input, peer and control correlations. Its counts refer to that run. Pagination binds a cursor to the chat, run and frozen source sequence. Whole-chat derived correlations and free-text filters still reconstruct the complete projection.
 
@@ -36,8 +41,8 @@ shared scope check used by Model Context; its old private workspace loader is re
 Office and workspace scope resolution reads only stored identity/authority/revision
 from the verified projection, without hydrating a conversation or recovering its run.
 Contention returns `chat_storage_busy`; the UI may request the read again explicitly.
-Raw event validation still scans the journal under the document boundary; no new
-snapshot store, automatic retry or reduced integrity check is introduced.
+Indexed raw pages validate the chat revision and resolve the selected journal
+receipts under the same document boundary.
 Workspace payload/export leases use `trajectory-payload:<workspaceId>` and
 `trajectory-export:<workspaceId>`. Office owners remain unchanged.
 
