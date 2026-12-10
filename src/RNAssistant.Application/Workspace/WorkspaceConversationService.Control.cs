@@ -88,37 +88,48 @@ namespace RNAssistant.Runtime
                 acceptance.Error = null;
                 session.LastRun.Phase = null;
                 session.LastRun.CurrentAction = null;
-                using (var input = new WorkspaceInputChannel(this, session, workspace, queuedWait))
-                using (var control = OpenRunControl(session, runReservation, cancellationToken, input))
-                {
-                    // Bind this leased session before the resume append. A queue
-                    // worker may still hold an older projection of the same chat.
-                    if (!queuedWait) _conversationInbox.Resume(session);
-                    var result = await ConversationRunCoordinator.ContinueAsync(continuation,
-                        ports, ports.Tools, ports, control.Token, input, () => _titleLifetime.IsCancellationRequested, _executionAdmission).ConfigureAwait(false);
-                    StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return BuildRunResult(workspace, session, result.Summary, acceptance);
-                }
+                return await RunControlledAsync(ports, apiKeyProvider, runReservation,
+                    cancellationToken, (token, channel) =>
+                    {
+                        // Bind the leased session before the resume append. A queue worker may hold an older projection.
+                        if (!queuedWait) _conversationInbox.Resume(session);
+                        return ConversationRunCoordinator.ContinueAsync(continuation, ports, ports.Tools, ports,
+                            token, channel, SuspendOnCancellation, _executionAdmission);
+                    }, queuedWait: queuedWait).ConfigureAwait(false);
             }
         }
 
-        private WorkspaceRunControl OpenRunControl(ChatSession session, ConversationRunReservation reservation,
-            CancellationToken cancellationToken, WorkspaceInputChannel input = null)
+        private bool SuspendOnCancellation() => _titleLifetime.IsCancellationRequested;
+
+        private async Task<WorkspaceRunResult> RunControlledAsync(WorkspacePorts ports, Func<string> apiKeyProvider,
+            ConversationRunReservation reservation, CancellationToken cancellationToken,
+            Func<CancellationToken, IRunInputChannel, Task<AgentRunResult>> execute,
+            WorkspaceInputReceipt receipt = null, bool acceptInput = true, bool queuedWait = false)
         {
-            var initialRevision = session.Revision;
-            var run = reservation.Activate(session.LastRun.RunId, cancellationToken);
-            _activeRuns.UpdateIdentity(session, session.LastRun.RunId);
-            try
+            var session = ports.Session;
+            var workspace = ports.Workspace;
+            using (var input = acceptInput ? new WorkspaceInputChannel(this, session, workspace, queuedWait) : null)
+            using (var run = reservation.Activate(session.LastRun.RunId, cancellationToken))
             {
-                return new WorkspaceRunControl(_paths.WorkspaceDirectory, session.Id, session.LastRun.RunId,
-                    cursor => (session.LastRun.KernelState?.Summary.Lifecycle == RunLifecycle.Running || session.LastRun.KernelState?.Summary.Lifecycle == RunLifecycle.Waiting) &&
-                        session.Revision > initialRevision && ConversationEventFeed.Cursor(session) == cursor,
-                    () => LocalModelProgress(session), run,
+                var initialRevision = session.Revision;
+                _activeRuns.UpdateIdentity(session, run.RunId);
+                bool Matches(string cursor)
+                {
+                    var lifecycle = session.LastRun.KernelState?.Summary.Lifecycle;
+                    return (lifecycle == RunLifecycle.Running || lifecycle == RunLifecycle.Waiting) &&
+                        session.Revision > initialRevision && ConversationEventFeed.Cursor(session) == cursor;
+                }
+
+                using (new WorkspaceRunControl(_paths.WorkspaceDirectory, run, Matches, () => LocalModelProgress(session),
                     input == null ? null : new Func<WorkspaceSubmitInputRequest, WorkspaceInputReceipt>(input.Submit),
-                    () => input != null && input.Accepting,
-                    command => ChangeInbox(session, command));
+                    () => input != null && input.Accepting, command => ChangeInbox(session, command)))
+                {
+                    var result = await execute(run.Token, input).ConfigureAwait(false);
+                    StartTitleGeneration(workspace, session, ports.Settings, apiKeyProvider, result.Summary, ports.Progress);
+                    return new WorkspaceRunResult(session.Id, result.Summary, ports.Acceptance, GetPendingQuestions(session),
+                        receipt, ConversationEventFeed.Cursor(session), Presentation(workspace, session), RunViewStateProjector.Create(session));
+                }
             }
-            catch { run.Dispose(); throw; }
         }
 
         private static void ValidateControl(WorkspaceRunControlRequest request)

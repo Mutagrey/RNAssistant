@@ -2797,8 +2797,10 @@ kernel/event path. No second run store or tool replay is introduced.
 The same Application owner selects and drains Office FIFO input from the shared
 inbox. Its Office port reloads the bound document, validates its runtime key and
 prepares a new turn or exact pending confirmation; it does not select the next
-input. Workspace submit and confirmation use the same tracked operation lifetime,
-but their input still enters a direct run under the exact workspace lease. Workspace
+input. Workspace submit and confirmation share one tracked operation that starts queued
+input after the direct run releases its session lease. New turns, confirmations
+and explicit continuations use the same scope for the input channel, active run
+and control listener. The listener closes before the active run is released. Workspace
 FIFO admission and the common Web conversation controller remain separate work.
 
 Office bridge confirmations now enter the same tracked Application owner. Its queue port,
@@ -2813,7 +2815,8 @@ separate controller lifecycle for this continuation.
 Approval continuation (`resolveProjectChat`) uses the same tracked Application
 owner. It returns a canonical snapshot after the kernel's first persisted resume
 checkpoint consumes the exact pending confirmation, before waiting for dispatch
-and the next model response. The UI admission path refuses an occupied session
+and the next model response. The run store signals admission immediately after
+that commit, independently of progress delivery. The UI admission path refuses an occupied session
 lease without waiting; under the acquired lease it reloads and validates the
 pending ID and accepted run configuration. A duplicate cannot dispatch the call
 again, including after restart; it gets a busy/stale error rather than an invented

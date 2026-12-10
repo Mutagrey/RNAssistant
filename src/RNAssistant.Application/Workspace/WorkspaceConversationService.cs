@@ -441,13 +441,6 @@ namespace RNAssistant.Runtime
         public TaskListStateProjection GetTaskList(ChatSession session)
         { return _storage.TaskLists(_conversationStore, session).Inspect(); }
 
-        private WorkspaceRunResult BuildRunResult(WorkspaceDescriptor workspace, ChatSession session, RunSummary summary,
-            WorkspaceRunAcceptance acceptance, WorkspaceInputReceipt receipt = null)
-        {
-            return new WorkspaceRunResult(session.Id, summary, acceptance, GetPendingQuestions(session),
-                receipt, ConversationEventFeed.Cursor(session), Presentation(workspace, session), RunViewStateProjector.Create(session));
-        }
-
         public WorkspaceUserInput GetPendingQuestions(ChatSession session)
         {
             var pending = UserQuestionAnswers.Pending(session, _storage.Payloads);
@@ -685,16 +678,12 @@ namespace RNAssistant.Runtime
                 progress?.Invoke(new WorkspaceRunEvent("InputApplied", null, null,
                     ConversationEventFeed.Cursor(session), receipt));
 
-                using (var inputChannel = new WorkspaceInputChannel(this, session, workspace))
-                using (var control = OpenRunControl(session, runReservation, cancellationToken, inputChannel))
-                {
-                    var result = await ConversationRunCoordinator.RunAsync(
+                return await RunControlledAsync(ports, apiKeyProvider, runReservation,
+                    cancellationToken, (token, channel) => ConversationRunCoordinator.RunAsync(
                         new AgentRunRequest(runId, runId, ConversationInputMessage.ModelText(userMessage),
                             new AgentRunLimits(Math.Max(1, settings.MaxAgentIterations), Math.Max(1, settings.MaxAgentToolSteps), settings.MaxConsecutiveReflections)),
-                        ports, ports.Tools, ports, control.Token, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return BuildRunResult(workspace, session, result.Summary, acceptedContract, receipt);
-                }
+                        ports, ports.Tools, ports, token, channel, SuspendOnCancellation, _executionAdmission),
+                    receipt: receipt).ConfigureAwait(false);
             }
         }
 
@@ -726,34 +715,19 @@ namespace RNAssistant.Runtime
                 }
                 var history = RestoreAcceptedHistory(session, _storage.Payloads, currentRunOnly: true);
                 var continuation = AgentRunContinuation.Restore(run, 0, history);
-                var acceptance = session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance();
-                var pendingCursor = ConversationEventFeed.Cursor(session);
-                Action<WorkspaceRunEvent> report = value =>
-                {
-                    // Resume's first persisted kernel checkpoint consumes this
-                    // pending confirmation before tool dispatch (or rejection).
-                    if (admitted != null && value.Summary?.RunId == run.Summary.RunId &&
-                        (value.Summary.Lifecycle == RunLifecycle.Running || value.Summary.Lifecycle == RunLifecycle.Waiting) &&
-                        value.Summary.PendingConfirmation == null && value.Cursor != pendingCursor)
-                    {
-                        admitted();
-                        admitted = null;
-                    }
-                    progress?.Invoke(value);
-                };
                 var ports = CreateRunPorts(workspace, session, session.LastRun.RunId, session.LastRun.OfficeTarget,
-                    IsPluginSource(workspace), settings ?? new AppSettings(), apiKeyProvider, report, acceptance,
+                    IsPluginSource(workspace), settings ?? new AppSettings(), apiKeyProvider, progress,
+                    session.LastRun.WorkspaceAcceptance ?? new WorkspaceRunAcceptance(),
                     restorePendingObservation: approve, diagnostics: ReportModelRequestDiagnostics);
-                using (var inputChannel = approve ? new WorkspaceInputChannel(this, session, workspace) : null)
-                using (var control = OpenRunControl(session, runReservation, cancellationToken, inputChannel))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var result = await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId,
-                        pendingId, continuation, ports, ports.Tools, ports, control.Token,
-                        rejectPending: !approve, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
-                    return BuildRunResult(workspace, session, result.Summary, acceptance);
-                }
+                ports.ConfirmationClaimed += admitted;
+                return await RunControlledAsync(ports, apiKeyProvider, runReservation,
+                    cancellationToken, (token, channel) =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId, pendingId, continuation,
+                            ports, ports.Tools, ports, token, rejectPending: !approve, input: channel,
+                            suspendOnCancellation: SuspendOnCancellation, admission: _executionAdmission);
+                    }, acceptInput: approve).ConfigureAwait(false);
             }
         }
 
@@ -949,6 +923,12 @@ namespace RNAssistant.Runtime
             private readonly List<ChatMessage> _mediaUpdates = new List<ChatMessage>();
             private readonly AttachmentStore _attachmentStore;
             private long _cursor;
+            internal WorkspaceDescriptor Workspace => _workspace;
+            internal ChatSession Session => _session;
+            internal AppSettings Settings => _settings;
+            internal WorkspaceRunAcceptance Acceptance => _acceptance;
+            internal Action<WorkspaceRunEvent> Progress => _progress;
+            internal event Action ConfirmationClaimed;
             public ToolRuntime Tools { get; private set; }
             public IReadOnlyList<string> ToolIds { get { return _catalog.Select(item => item.Id).ToArray(); } }
 
@@ -1483,6 +1463,7 @@ namespace RNAssistant.Runtime
                 Func<bool, AgentRunEvent> select)
             {
                 if (expectedRevision != _cursor) throw new InvalidOperationException("Stale workspace run cursor.");
+                var pending = _session.LastRun.KernelState?.Summary.PendingConfirmation;
                 ChatMessage activity;
                 List<ChatMessage> appended;
                 if (select == null) PersistEvent(fact, cancellationToken, out activity, out appended);
@@ -1501,6 +1482,10 @@ namespace RNAssistant.Runtime
                         _callable.StageReadResult(message.ToolName == CapabilityToolCatalog.ReadToolId
                             ? ToolResultPersistence.Hydrate(message, _payloads) : message);
                 _cursor++;
+                // The committed resume checkpoint consumes the pending call before dispatch or denial.
+                if (pending != null && fact.Kind == AgentRunEventKind.SummaryChanged &&
+                    fact.Summary.Lifecycle == RunLifecycle.Running && fact.Summary.PendingConfirmation == null)
+                    ConfirmationClaimed?.Invoke();
                 if (fact.Kind == AgentRunEventKind.ResponseAccepted || fact.Summary.Lifecycle != RunLifecycle.Running)
                     _modelProgress?.Invoke(null);
                 if (_progress != null)

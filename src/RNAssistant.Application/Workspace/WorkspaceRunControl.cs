@@ -43,15 +43,13 @@ namespace RNAssistant.Runtime
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
         private readonly ConversationRunHandle _run;
         private readonly Task _listener;
-        public CancellationToken Token { get { return _run.Token; } }
-
-        public WorkspaceRunControl(string scope, string sessionId, string runId, Func<string, bool> matches,
-            Func<ConversationModelProgress> preview, ConversationRunHandle run,
+        public WorkspaceRunControl(string scope, ConversationRunHandle run, Func<string, bool> matches,
+            Func<ConversationModelProgress> preview,
             Func<WorkspaceSubmitInputRequest, WorkspaceInputReceipt> input = null, Func<bool> acceptsInput = null,
             Func<WorkspaceInboxCommand, WorkspaceInboxReceipt> inbox = null)
         {
             _run = run ?? throw new ArgumentNullException(nameof(run));
-            var name = Name(scope, sessionId, runId);
+            var name = Name(scope, run.ChatId, run.RunId);
             var pipe = Server(name); // Bind before returning the application owner.
             _listener = ListenAsync(name, pipe, matches, preview, input, acceptsInput, inbox);
         }
@@ -331,7 +329,7 @@ namespace RNAssistant.Runtime
         {
             _lifetime.Cancel();
             try { _listener.GetAwaiter().GetResult(); }
-            finally { _lifetime.Dispose(); _run.Dispose(); }
+            finally { _lifetime.Dispose(); }
         }
     }
 }
