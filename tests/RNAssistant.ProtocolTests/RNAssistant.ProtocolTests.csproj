@@ -13,6 +13,7 @@
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ModelReference.cs" Link="Core/ModelReference.cs" />
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ConversationResponse.cs" Link="Core/ConversationResponse.cs" />
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ConversationResponseJson.cs" Link="Core/ConversationResponseJson.cs" />
+    <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ProtocolJsonSyntax.cs" Link="Core/ProtocolJsonSyntax.cs" />
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ConversationResponseParser.cs" Link="Core/ConversationResponseParser.cs" />
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ConversationResponseSchemaBuilder.cs" Link="Core/ConversationResponseSchemaBuilder.cs" />
     <Compile Include="../../src/RNAssistant.Core/ModelProtocol/ModelProtocolCallContext.cs" Link="Core/ModelProtocolCallContext.cs" />

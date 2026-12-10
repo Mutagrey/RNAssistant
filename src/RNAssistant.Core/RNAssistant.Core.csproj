@@ -249,6 +249,7 @@
     <Compile Include="ModelProtocol\ModelProtocolRetryBudget.cs" />
     <Compile Include="ModelProtocol\ConversationResponse.cs" />
     <Compile Include="ModelProtocol\ConversationResponseJson.cs" />
+    <Compile Include="ModelProtocol\ProtocolJsonSyntax.cs" />
     <Compile Include="ModelProtocol\ConversationResponseParser.cs" />
     <Compile Include="ModelProtocol\ConversationResponseSchemaBuilder.cs" />
     <Compile Include="ModelProtocol\ConversationResponseHistoryReader.cs" />
