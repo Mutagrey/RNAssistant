@@ -10,6 +10,50 @@ namespace RNAssistant.Runtime
 {
     internal static class WorkspaceResourceSchema
     {
+        internal static string Description(bool find, bool allowSkills, bool allowOffice, bool allowBrowser)
+        {
+            if (find)
+                return (allowSkills
+                    ? "Browse workspace files and directories (default type=file, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants) or enabled skills (type=skill, up to 50), or workspace Plans (type=plan, up to 50 from at most 100 heads). " +
+                      "For workspace root omit directory or use null, never / or .; directory applies only to files. Narrow the query when incomplete."
+                    : "Browse workspace files and directories, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants. " +
+                      "For workspace root omit directory or use null, never / or .; narrow the query when incomplete.") +
+                    " Use type=chat to find bounded overviews of saved chats in this project without starting them; query filters title or agent address. " +
+                    "Use type=attachment to find accepted message attachments in this chat." +
+                    (allowOffice ? " Use type=office to discover resources in this run's exact Office document." : string.Empty) +
+                    (allowBrowser ? " Use type=browser to discover local pages belonging to this chat." : string.Empty);
+
+            return (allowSkills
+                ? "Read a UTF-8 file (default type=file, target is its workspace-relative path) or published skill instructions (type=skill, target is the skill ID). referencePath belongs only to a listed skill reference. " +
+                  "For a workspace Plan use type=plan, omit target for the selected plan or supply an exact unique title. " +
+                  "Optional version reads history without selecting it; a current read selects its exact revision. " +
+                  "File text delivery follows this run's model input budget; Plans and published skill sources use the same budget and excerpt selectors; reading an excerpt does not activate a skill. " +
+                  "For large files use startLine and positive lineCount, or zero-based UTF-16 startChar and charCount for a long single line; each slice observes the current version. core.patch accepts structured substring edits and full-line context from a delivered excerpt of a UTF-8 source. " +
+                  "No partial skill activation."
+                : "Read UTF-8 text by workspace-relative target. " +
+                  "File text delivery follows this run's model input budget; use startLine/positive lineCount or zero-based UTF-16 startChar/charCount for bounded excerpts of files.") +
+                " For Markdown files (.md/.markdown), section selects a unique visible ATX or Setext heading, including descendants, within 32000 characters and the model budget. " +
+                "Read resources.outline first; duplicate headings require line/character selectors. " +
+                "Structure analysis supports complete sources up to 1048576 UTF-16 characters." +
+                " For VBA files, procedure selects a unique procedure by name; optional procedureKind=sub/function/property-get/property-let/property-set disambiguates accessors. " +
+                "Do not combine with line/character selectors." +
+                " For PDF files, representation=text with startPage/pageCount reads consecutive complete pages within the model budget; nextPageIndex continues the range. " +
+                "Use pageIndex with optional startChar/charCount for a long page. Extracted text may omit visual or scanned content." +
+                " Use type=chat with target=Chat overview: <agent_id> from discovery, representation=text or metadata, and no history selectors to read a bounded historical overview without starting that chat. " +
+                "Use type=attachment with the exact semantic target from discovery to read an immutable attachment; it does not authorize a source edit." +
+                (allowOffice ? " Use type=office and a semantic target to read the pinned Office document; VBA source supports the same procedure selector with representation=source." : string.Empty) +
+                (allowBrowser ? " Use type=browser and an exact discovered Browser target for text or bounded viewport media. Media is hydrated for the next model request only." : string.Empty);
+        }
+
+        internal static string OutlineDescription(bool allowOffice)
+        {
+            return "Navigate Markdown workspace files by heading level, parent heading and source line. target is a workspace-relative .md/.markdown path. " +
+                "Complete structure analysis is bounded to 1048576 UTF-16 characters; larger sources remain readable by line/character windows. fromPart/limit paginate a 32000-character navigation map; core.read partNumber is for Office artifacts only, not workspace files. " +
+                "Use core.read section for a unique visible heading; use startLine/lineCount for duplicates or nameTruncated=true. " +
+                "This navigation result does not grant mutation evidence." +
+                (allowOffice ? " Use type=office for an indexed document artifact target." : string.Empty);
+        }
+
         internal static string WebVerification()
         {
             return Schema("entryPath", true).ToString(Formatting.None);

@@ -750,29 +750,6 @@ namespace RNAssistant.Runtime
             return history;
         }
 
-        private sealed class WorkspaceCapabilityHandler : IReadOnlyToolHandler
-        {
-            private readonly string _id;
-            private readonly CapabilityCatalogService _service;
-            private readonly Func<IReadOnlyList<ToolCatalogEntry>> _catalog;
-            private readonly Func<IReadOnlyList<SkillDefinition>> _skills;
-            internal WorkspaceCapabilityHandler(string id, CapabilityCatalogService service,
-                Func<IReadOnlyList<ToolCatalogEntry>> catalog, Func<IReadOnlyList<SkillDefinition>> skills)
-            { _id = id; _service = service; _catalog = catalog; _skills = skills; }
-            public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
-            {
-                token.ThrowIfCancellationRequested();
-                var outcome = _service.Execute(_id, context.Arguments, _catalog(), _skills(), false);
-                var data = string.IsNullOrWhiteSpace(outcome.DataJson) ? new JObject() : JObject.Parse(outcome.DataJson);
-                if (outcome.Status != CapabilityOutcomeStatus.Ok)
-                { data["code"] = outcome.ErrorCode; data["retryable"] = outcome.Retryable; }
-                var result = outcome.Status == CapabilityOutcomeStatus.Ok
-                    ? ToolResult.Ok(outcome.Message, data.ToString(Formatting.None))
-                    : ToolResult.Error(outcome.Message, data.ToString(Formatting.None));
-                return Task.FromResult(new ToolHandlerResult(result, ToolEffectEvidence.None, recovery: outcome.Recovery));
-            }
-        }
-
         internal sealed class WorkspacePorts : IModelProtocol, IRunStore, IRunOperationResolutionReader
         {
             private readonly IConversationStore _conversations;
@@ -866,9 +843,6 @@ namespace RNAssistant.Runtime
                 _plans = storage.Plans(conversations, workspace, session, mutationOrigin);
                 _modelTrace = new ModelTracePersistenceService(events, message =>
                     new DiagnosticLogStore(paths.Root).Append("rnassistant.log", new[] { message }), paths);
-                var providers = storage.FileResources(workspace);
-                var fileProvider = providers.Select("file");
-                var chatAttachments = session == null ? null : new WorkspaceChatAttachmentResourceProvider(paths, session);
                 var client = new LlmClient(apiKeyProvider, _attachmentStore.ReadBytes, _attachmentStore.ReadExtractedText,
                     null, null, diagnosticProgress);
                 _compaction = new ContextCompactionRuntime((configuration, messages, options, stream, token) =>
@@ -879,78 +853,27 @@ namespace RNAssistant.Runtime
                     return client.CompleteAsync(configuration, messages, options, stream, token);
                 }, payloads, projection);
                 _protocol = new ModelProtocolClient(client.CompleteAsync);
-                var registration = new WorkspaceToolRegistration(_mode);
-                var chatCatalog = new ConversationCatalogAccess(agentCommunication, session, _settings.MaxCollaborationAgents);
                 _skillPublications = new SkillPublicationService(journal,
                     journal, journal, payloads, new SkillStore(paths), "Workspace", WorkspaceSkillProvider.GetSkills());
                 _skillCatalog = new SkillCatalogService("Workspace", _skillPublications.Capture);
-                registration.Add(SkillLoadToolHandler.Entry(),
-                    new SkillLoadToolHandler(session, () => _skills, () => _toolPack, _settings, AdmitSkillSelection));
-                var maximumFileReadCharacters = Math.Min(WorkspaceFileService.MaximumWindowTextCharacters,
-                    ModelContextBudget.ApproximateTextCharacterCapacity(
-                        ModelContextBudget.InputBudgetTokens(_settings), _settings));
-                registration.AddRead("core.find", (_mode.AllowsSkills ? "Browse workspace files and directories (default type=file, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants) or enabled skills (type=skill, up to 50), or workspace Plans (type=plan, up to 50 from at most 100 heads). For workspace root omit directory or use null, never / or .; directory applies only to files. Narrow the query when incomplete." : "Browse workspace files and directories, up to 200; explicit recursive/glob selectors return files only; recursive=true includes descendants. For workspace root omit directory or use null, never / or .; narrow the query when incomplete.") +
-                    " Use type=chat to find bounded overviews of saved chats in this project without starting them; query filters title or agent address. Use type=attachment to find accepted message attachments in this chat." +
-                    (office == null ? string.Empty : " Use type=office to discover resources in this run's exact Office document.") +
-                    (browserSet == null ? string.Empty : " Use type=browser to discover local pages belonging to this chat."),
-                    WorkspaceResourceSchema.Create(true, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null),
-                    new WorkspaceResourceHandler(fileProvider, _skillPublications, () => _skills, true, _plans,
-                        maximumFileReadCharacters,
-                        office?.ResourceFind, chatAttachments, chatCatalog, browserSet?.ResourceFind));
-                registration.AddRead("core.read", (_mode.AllowsSkills ? "Read a UTF-8 file (default type=file, target is its workspace-relative path) or published skill instructions (type=skill, target is the skill ID). referencePath belongs only to a listed skill reference. For a workspace Plan use type=plan, omit target for the selected plan or supply an exact unique title. Optional version reads history without selecting it; a current read selects its exact revision. File text delivery follows this run's model input budget; Plans and published skill sources use the same budget and excerpt selectors; reading an excerpt does not activate a skill. For large files use startLine and positive lineCount, or zero-based UTF-16 startChar and charCount for a long single line; each slice observes the current version. core.patch accepts structured substring edits and full-line context from a delivered excerpt of a UTF-8 source. No partial skill activation." : "Read UTF-8 text by workspace-relative target. File text delivery follows this run's model input budget; use startLine/positive lineCount or zero-based UTF-16 startChar/charCount for bounded excerpts of files.") +
-                    " For Markdown files (.md/.markdown), section selects a unique visible ATX or Setext heading, including descendants, within 32000 characters and the model budget. Read resources.outline first; duplicate headings require line/character selectors. Structure analysis supports complete sources up to 1048576 UTF-16 characters." +
-                    " For VBA files, procedure selects a unique procedure by name; optional procedureKind=sub/function/property-get/property-let/property-set disambiguates accessors. Do not combine with line/character selectors." +
-                    " For PDF files, representation=text with startPage/pageCount reads consecutive complete pages within the model budget; nextPageIndex continues the range. Use pageIndex with optional startChar/charCount for a long page. Extracted text may omit visual or scanned content." +
-                    " Use type=chat with target=Chat overview: <agent_id> from discovery, representation=text or metadata, and no history selectors to read a bounded historical overview without starting that chat. Use type=attachment with the exact semantic target from discovery to read an immutable attachment; it does not authorize a source edit." +
-                    (office == null ? string.Empty : " Use type=office and a semantic target to read the pinned Office document; VBA source supports the same procedure selector with representation=source.") +
-                    (browserSet == null ? string.Empty : " Use type=browser and an exact discovered Browser target for text or bounded viewport media. Media is hydrated for the next model request only."),
-                    WorkspaceResourceSchema.Create(false, _mode.AllowsSkills, office != null, maximumFileReadCharacters, browserSet != null),
-                    new WorkspaceResourceHandler(fileProvider, _skillPublications, () => _skills, false, _plans,
-                        maximumFileReadCharacters,
-                        office?.ResourceRead, chatAttachments, chatCatalog, browserSet?.ResourceRead));
-                registration.AddRead("resources.outline",
-                    "Navigate Markdown workspace files by heading level, parent heading and source line. target is a workspace-relative .md/.markdown path. Complete structure analysis is bounded to 1048576 UTF-16 characters; larger sources remain readable by line/character windows. fromPart/limit paginate a 32000-character navigation map; core.read partNumber is for Office artifacts only, not workspace files. Use core.read section for a unique visible heading; use startLine/lineCount for duplicates or nameTruncated=true. This navigation result does not grant mutation evidence." +
-                        (office?.ResourceOutline == null ? string.Empty : " Use type=office for an indexed document artifact target."),
-                    WorkspaceResourceSchema.MarkdownOutline(office?.ResourceOutline != null),
-                    new WorkspaceMarkdownOutlineHandler(fileProvider, office?.ResourceOutline));
-                var searchObservation = new ResourceSearchObservation();
-                var searchHandler = new WorkspaceSearchHandler(fileProvider, office?.ResourceSearch, searchObservation, browserSet?.ResourceSearch);
-                _compiler = new ModelContextCompiler(payloads, projection, searchHandler.OwnsResult, browserSet?.MediaCurrent);
-                registration.AddRead("core.search", ResourceModelSearchSchema.Description,
-                    ResourceModelSearchSchema.Create(true, office != null, browserSet != null),
-                    searchHandler, independentRead: false);
-                if (webHost != null && webHost.IsAvailable)
-                    registration.AddRead("web.verify", "Load an immutable local HTML/CSS/JS snapshot in an isolated browser; check asset/runtime errors and any functional checks fixed by the accepted task contract.",
-                        WorkspaceResourceSchema.WebVerification(),
-                        new WebVerifierHandler(webHost.Create(providers, _webSnapshots, workspace), session?.Id, acceptance?.WebChecks), requiresConfirmation: true, independentRead: false, executesCode: true);
-                {
-                    var maximumPatchTargets = mutationOrigin != null ? 1 : ResourcePatch.MaximumTargets;
-                    foreach (var entry in ResourceMutationToolCatalog.GetTools(maximumPatchTargets))
-                    {
-                        var handler = new WorkspaceFileMutationHandler(files, workspace,
-                            entry.Id, searchObservation, office?.Tools?.FirstOrDefault(item => item.Entry.Id == entry.Id)?.Handler, _delivered, _plans.Handler(_delivered), mutationOrigin);
-                        registration.Add(entry, entry.Id == ResourceMutationToolCatalog.Patch ?
-                            (IToolHandler)new ResourcePatchBatchHandler(handler, maximumPatchTargets) : handler);
-                    }
-                }
-                if (agentCommunication != null && agentCommunication.IsEnabled(settings.MaxCollaborationAgents))
-                {
-                    foreach (var entry in AgentCommunicationToolCatalog.GetTools())
-                        registration.Add(entry, new AgentCommunicationToolHandler(agentCommunication, agentInbox, session, settings.MaxCollaborationAgents));
-                }
-                registration.Add(ChatRenameToolHandler.Entry(mutationOrigin != null),
-                    new ChatRenameToolHandler(session, chatCatalog.Rename, mutationOrigin != null));
-                registration.Add(UserQuestionToolCatalog.GetTools().Single(), new UserQuestionToolHandler());
-                registration.Add(TaskListToolCatalog.GetTools().Single(), new TaskListToolHandler(TaskListToolCatalog.SetToolId, session));
-                registration.AddContributions(extraTools);
-                registration.AddContributions(browserSet?.Tools);
-                registration.AddContributions(office?.Tools, preferExisting: true);
-                var discovery = new CapabilityCatalogService(_skillCatalog);
-                foreach (var entry in CapabilityToolCatalog.GetTools())
-                    registration.Add(entry, new WorkspaceCapabilityHandler(entry.Id, discovery,
-                        () => _catalog, () => _skills.Skills));
+
+                Func<SkillCatalogSnapshot> skills = () => _skills;
+                var registration = new WorkspaceToolRegistration(_mode, office, browserSet,
+                    new SkillLoadToolHandler(session, skills, () => _toolPack, _settings, AdmitSkillSelection));
+                var providers = storage.FileResources(workspace);
+                var attachments = session == null ? null : new WorkspaceChatAttachmentResourceProvider(paths, session);
+                var chats = new ConversationCatalogAccess(agentCommunication, session, _settings.MaxCollaborationAgents);
+                var search = registration.AddResourceReads(providers.Select("file"), _settings, _skillPublications,
+                    skills, _plans, attachments, chats);
+                _compiler = new ModelContextCompiler(payloads, projection, search.OwnsResult, browserSet?.MediaCurrent);
+                if (webHost?.IsAvailable == true)
+                    registration.AddWebVerification(new WebVerifierHandler(webHost.Create(providers, _webSnapshots, workspace),
+                        session?.Id, acceptance?.WebChecks));
+                registration.AddMutations(files, workspace, _delivered, _plans.Handler(_delivered), mutationOrigin);
+                registration.AddConversationTools(session, chats, agentCommunication, agentInbox,
+                    _settings.MaxCollaborationAgents, mutationOrigin != null);
+                _toolPack = registration.Complete(extraTools, _skillCatalog, skills);
                 _catalog = registration.Entries;
-                _toolPack = registration.Snapshot();
                 _skills = VisibleSkills(_skillPublications.Capture());
                 Tools = new ToolRuntime(registration.Registry, _mode.Mode, false, _mode.AllowsConfirmation,
                     (context, preparation) => "pending_" + Guid.NewGuid().ToString("N"),

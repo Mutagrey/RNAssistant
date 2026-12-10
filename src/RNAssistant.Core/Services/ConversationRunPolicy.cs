@@ -108,16 +108,18 @@ namespace RNAssistant.Core.Services
                 policy.IndependentLocalRead && !confirmation, policy.AllowedModes, policy.RiskLevel, policy.ExecutesCode, policy.EvidenceEligibility,
                 policy.IndependentAgentMessage && !confirmation, policy.AllowSequentialBatch, policy.ManualVerificationAfterUnknown);
         }
+        public ToolCatalogEntry SelectTool(ToolCatalogEntry tool)
+        {
+            if (tool == null || !tool.AgentCanRun || !Allows(tool.Id, tool.Policy, tool.Binding)) return null;
+            var copy = tool.Clone();
+            copy.Policy = EffectiveToolPolicy(copy.Id, copy.Policy, copy.Binding);
+            copy.RequiresConfirmation = copy.Policy.RequiresConfirmation;
+            return copy;
+        }
+
         public List<ToolCatalogEntry> SelectTools(IEnumerable<ToolCatalogEntry> tools)
         {
-            return (tools ?? new ToolCatalogEntry[0]).Where(tool => tool != null && tool.AgentCanRun &&
-                Allows(tool.Id, tool.Policy, tool.Binding)).Select(tool =>
-                {
-                    var copy = tool.Clone();
-                    copy.Policy = EffectiveToolPolicy(copy.Id, copy.Policy, copy.Binding);
-                    copy.RequiresConfirmation = copy.Policy.RequiresConfirmation;
-                    return copy;
-                }).ToList();
+            return (tools ?? new ToolCatalogEntry[0]).Select(SelectTool).Where(tool => tool != null).ToList();
         }
         private static bool IsAgentCoordination(string id, ToolBinding binding)
         { return (id == AgentCommunicationToolCatalog.Send || id == AgentCommunicationToolCatalog.Spawn || id == AgentCommunicationToolCatalog.Cancel || id == AgentCommunicationToolCatalog.Pause || id == AgentCommunicationToolCatalog.Resume || id == AgentCommunicationToolCatalog.Resolve) && binding != null &&
