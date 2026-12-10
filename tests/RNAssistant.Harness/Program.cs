@@ -774,6 +774,7 @@ namespace RNAssistant.Harness
                 Test("journal HTML: Office kernel and selected projection", JournalHtmlRuntime),
                 Test("journal HTML: Workspace saved versions and restore", JournalWorkspaceHtml),
                 Test("journal context: Office and Workspace consumers", JournalContextHostParity),
+                Test("journal context: shared note verification and later corruption", JournalSharedNoteVerification),
                 Test("journal context: compaction preserves unknown", JournalContextUnknown),
                 Test("journal task list: Office and Workspace runtime", JournalTaskRuntime),
                 Test("journal task list: revisions receipts and restore", JournalTaskSnapshots),

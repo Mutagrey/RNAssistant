@@ -118,24 +118,29 @@ namespace RNAssistant.Core.Storage
         private PayloadRef PrepareContextNotes(ChatSession session)
         {
             var notes = session.Context.Notes;
-            if (notes.Any(item => item == null || string.IsNullOrWhiteSpace(item.Id)) ||
-                notes.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != notes.Count)
-                throw new InvalidDataException("Context notes require unique identities.");
-            foreach (var note in notes)
+            if (notes.Count > 0)
             {
-                var instruction = note.Role == ContextNoteRole.UserInstruction;
-                var data = note.Role == ContextNoteRole.SuppliedData;
-                if (instruction ? note.InstructionPayload == null || note.Evidence != null :
-                    !data && note.Role != ContextNoteRole.OfficeObservation || note.InstructionPayload != null ||
-                    note.Evidence?.Payload == null || note.Evidence.Immutable != data ||
-                    note.Evidence.ScopeId.Kind != (data ? "conversation" : "document") ||
-                    note.Evidence.ScopeId.Id != (data ? session.Id : session.DocumentAuthorityId))
-                    throw new InvalidDataException("Context note must retain its exact typed role and source.");
-                var payload = instruction ? note.InstructionPayload : note.Evidence.Payload;
-                if (!_bodies.HasVerifiedReference(payload.ToBlobReference()))
-                    throw new InvalidDataException("Context note payload is unavailable.");
+                if (notes.Any(item => item == null || string.IsNullOrWhiteSpace(item.Id)) ||
+                    notes.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != notes.Count)
+                    throw new InvalidDataException("Context notes require unique identities.");
+                VerifyCommitBodies(notes.Select(note => RequireNotePayload(session, note)), "Context note payload is unavailable.");
             }
             return StoreChatJson(session.Context);
+        }
+
+        private static PayloadRef RequireNotePayload(ChatSession session, ContextNote note)
+        {
+            if (note.Role == ContextNoteRole.UserInstruction && note.InstructionPayload != null && note.Evidence == null)
+                return note.InstructionPayload;
+
+            var supplied = note.Role == ContextNoteRole.SuppliedData;
+            var evidence = note.Evidence;
+            if ((!supplied && note.Role != ContextNoteRole.OfficeObservation) || note.InstructionPayload != null ||
+                evidence?.Payload == null || evidence.Immutable != supplied ||
+                evidence.ScopeId.Kind != (supplied ? "conversation" : "document") ||
+                evidence.ScopeId.Id != (supplied ? session.Id : session.DocumentAuthorityId))
+                throw new InvalidDataException("Context note must retain its exact typed role and source.");
+            return evidence.Payload;
         }
 
         // Maintenance follows the typed CAS containers themselves. Copying an

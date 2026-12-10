@@ -25,6 +25,39 @@ namespace RNAssistant.Harness
         private static void JournalContextUnknown()
         { JournalMutationTurn(false, "unknown", checkContext: true); }
 
+        private static void JournalSharedNoteVerification()
+        {
+            WithJournalInput(false, (paths, journal, chat, scope) => {
+                IConversationStore store = journal;
+                var blobs = new ChatBlobStore(paths);
+                var payload = PayloadRef.FromBlob(blobs.StoreText("Shared instruction", "text/plain"));
+                long CommitWithNotes(int count)
+                {
+                    while (chat.Context.Notes.Count < count)
+                        chat.Context.Notes.Add(new ContextNote { Role = ContextNoteRole.UserInstruction, InstructionPayload = payload });
+                    var before = ChatBlobStore.CachedBodyDecodes + ChatBlobStore.CachedBodyHits;
+                    store.Commit(chat, new ConversationCommit());
+                    return ChatBlobStore.CachedBodyDecodes + ChatBlobStore.CachedBodyHits - before;
+                }
+
+                var single = CommitWithNotes(1);
+                var repeated = CommitWithNotes(8);
+                Console.WriteLine($"CAS reads per commit with shared content: one note={single}, eight notes={repeated}");
+                AssertEqual(single, repeated, "sharing a note body adds no CAS reads to the commit");
+                AssertEqual(8, store.Load(chat.Id).Context.Notes.Count, "distinct notes survive shared payload verification");
+
+                var revision = chat.Revision;
+                var path = blobs.PathFor(payload.Sha256);
+                var timestamp = File.GetLastWriteTimeUtc(path);
+                var bytes = File.ReadAllBytes(path);
+                bytes[bytes.Length - 1] ^= 1;
+                File.WriteAllBytes(path, bytes);
+                File.SetLastWriteTimeUtc(path, timestamp);
+                RuntimeThrows<InvalidDataException>(() => store.Commit(chat, new ConversationCommit()));
+                AssertEqual(revision, store.ReadMetadata(chat.Id).Revision, "corruption between commits prevents publication");
+            });
+        }
+
         private static ChatSession PrepareJournalContext(AppDataPaths paths, ConversationJournal journal, ResourceJournal resources,
             ChatSession chat, bool office, OfficeToolExecutor executor, AppSettings settings)
         {

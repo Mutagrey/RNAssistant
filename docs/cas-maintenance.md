@@ -258,6 +258,12 @@ this optimization; reopening a body and maintenance audits still verify it.
 
 ## Repeated source verification
 
+Each context note must match its role and source scope. During one save the
+journal verifies shared note bytes once per hash, length, encryption and key ID.
+The next save verifies the stored bytes again. In the eight-note Harness case
+this reduces small CAS reads per commit from nine to two, including the context
+snapshot. A same-length edit between saves prevents the next commit.
+
 P4a (2026-11-11) replaces the per-instance encoding fingerprint with one shared
 storage-owned entry, keyed by canonical CAS path, plaintext hash/length and the
 exact `StorageProtector` instance. Small bodies (up to 1 MiB plaintext and 1 MiB +
