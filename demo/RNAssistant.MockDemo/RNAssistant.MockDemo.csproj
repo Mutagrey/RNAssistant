@@ -136,6 +136,7 @@
     <Compile Include="..\..\tests\RNAssistant.Harness\JsWebViewExecutorHarnessStub.cs" Link="Testing\JsWebViewExecutorHarnessStub.cs" />
     <Compile Include="..\..\tests\RNAssistant.Testing\FakeOfficeAdapter.cs" Link="Testing\FakeOfficeAdapter.cs" />
     <Compile Include="..\..\tests\RNAssistant.Testing\ConversationStoreFixture.cs" Link="Testing\ConversationStoreFixture.cs" />
+    <Compile Include="..\..\tests\RNAssistant.Testing\LegacyStorage\*.cs" Link="Testing\LegacyStorage\%(Filename)%(Extension)" />
     <Compile Include="..\..\tests\RNAssistant.Testing\FakeOfficeAdapter.ExcelWrite.cs" Link="Testing\FakeOfficeAdapter.ExcelWrite.cs" />
     <Compile Include="..\..\tests\RNAssistant.Testing\FakeOfficeAdapter.ExcelFindReplace.cs" Link="Testing\FakeOfficeAdapter.ExcelFindReplace.cs" />
     <Compile Include="..\..\tests\RNAssistant.Testing\FakeOfficeAdapter.ExcelRangeMutation.cs" Link="Testing\FakeOfficeAdapter.ExcelRangeMutation.cs" />

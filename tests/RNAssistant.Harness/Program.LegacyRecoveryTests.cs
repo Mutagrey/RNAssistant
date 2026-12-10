@@ -24,7 +24,7 @@ namespace RNAssistant.Harness
                 var protector = encrypted ? new StorageProtector(HistoryIntegrityModes.HmacSha256,
                     HistoryEncryptionModes.Aes256CbcHmacSha256, "archive-key", Enumerable.Repeat((byte)29, 16).ToArray()) : StorageProtector.None;
                 var legacy = new ChatStore(paths, () => protector);
-                IConversationStore old = new ChatConversationStoreAdapter(legacy);
+                IConversationStore old = legacy;
                 var chat = old.CreateTransient("Excel", "old-document", "Old document", "Old conversation");
                 old.Commit(chat, new ConversationCommit());
                 var message = new ChatMessage { Role = "user", Content = string.Concat(Enumerable.Repeat("abc\U0001f642", 1700)) };
@@ -76,7 +76,7 @@ namespace RNAssistant.Harness
             foreach (var encrypted in new[] { false, true }) WithTempPaths(paths => {
                 var protector = encrypted ? new StorageProtector(HistoryIntegrityModes.HmacSha256,
                     HistoryEncryptionModes.Aes256CbcHmacSha256, "plugin-archive-key", Enumerable.Repeat((byte)31, 16).ToArray()) : StorageProtector.None;
-                var old = new ChatConversationStoreAdapter(new ChatStore(paths, () => protector));
+                IConversationStore old = new ChatStore(paths, () => protector);
                 var authority = new ResourceAuthorityStore(paths); var mutations = new ResourceMutationJournal(paths);
                 var files = new WorkspaceFileService(paths, authority, authority, mutations);
                 var store = new PluginStore(paths, old, authority, mutations, files, new ChatBlobStore(paths, () => protector));

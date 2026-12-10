@@ -373,10 +373,6 @@
     <Compile Include="Storage\ChatStore.cs" />
     <Compile Include="Storage\ChatStore.Recovery.cs" />
     <Compile Include="Storage\ChatStore.LegacyImport.cs" />
-    <Compile Include="Storage\ChatStore.Groups.cs" />
-    <Compile Include="Storage\ChatEventStoreAdapter.cs" />
-    <Compile Include="Storage\ChatStore.EventReader.cs" />
-    <Compile Include="Storage\ChatConversationStoreAdapter.cs" />
     <Compile Include="Storage\ChatStore.Artifacts.cs" />
     <Compile Include="Storage\DocumentArtifactStore.cs" />
     <Compile Include="Storage\DocumentArtifactStore.Removal.cs" />
@@ -396,14 +392,11 @@
     <Compile Include="Storage\ChatStore.Caching.cs" />
     <Compile Include="Storage\ChatStore.EventLog.cs" />
     <Compile Include="Storage\ChatStore.SqliteProjection.cs" />
-    <Compile Include="Storage\ChatStore.Overview.cs" />
     <Compile Include="Services\ChatOverviewProjection.cs" />
     <Compile Include="Storage\ConversationJournal.Overview.cs" />
     <Compile Include="Models\ChatOverview.cs" />
-    <Compile Include="Storage\ChatStore.FinishEvidence.cs" />
     <Compile Include="Storage\ChatStore.EventLocators.cs" />
     <Compile Include="Storage\ChatStore.SessionProjection.cs" />
-    <Compile Include="Storage\ChatStore.TraceLifecycle.cs" />
     <Compile Include="Storage\ChatBlobStore.cs" />
     <Compile Include="Storage\ChatBlobStore.ReadCache.cs" />
     <Compile Include="Storage\ResourceAuthorityStore.cs" />

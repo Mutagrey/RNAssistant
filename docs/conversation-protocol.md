@@ -9,14 +9,13 @@ changeChatGroup с exact runtime revision. Один чат может иметь
 группу. Delete chat остаётся у прежнего владельца с его guards, без каскадного удаления
 детей. Удалённые чаты не появляются в membership после rebuild/restart.
 
-ConversationGroupService в native composition (2026-11-13) использует существующие
+Во всех хостах `ConversationGroupService` использует существующие
 ResourceJournal ports/CAS и scoped conversation metadata. `agents.group` связывает
 prepared/dispatch/authority commit с exact accepted call; terminal пишет kernel.
 Model membership разрешается через Inbox alias index, без полного каталога/истории.
 Typed UI сохраняет exact revision guard. Группы читаются по resource prefix страницами
 по 100 heads; тела всех групп этой области пока нужны для проверки уникальности имён.
-Retiring composition явно использует ChatStore.Groups/ResourceAuthorityStore до P7.
-Native mutation и удаление одного чата держат общий resource scope lease; гонка
+Изменение группы и удаление одного чата держат общий resource scope lease; гонка
 add/delete проверена host-neutral. `chat.deleted` скрывает чат и его memberships,
 сохраняя группу, другие чаты и canonical evidence. Удаление требует terminal run.
 Удаление всех чатов документа использует тот же lease и один `document.deleted` с

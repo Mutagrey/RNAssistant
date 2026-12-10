@@ -26,8 +26,7 @@ namespace RNAssistant.MockDemo
             {
                 var paths = AppDataPaths.CreateForRoot(root);
                 var adapter = FakeOfficeAdapter.ForHost("Excel");
-                var legacy = new ChatStore(paths);
-                IConversationStore oldChats = new ChatConversationStoreAdapter(legacy);
+                IConversationStore oldChats = new ChatStore(paths);
                 var chat = oldChats.CreateTransient(adapter.HostName, adapter.DocumentKey, adapter.DocumentTitle, "Retained legacy conversation");
                 chat.Messages.AddRange(new[] { new ChatMessage { Role = "user", Content = "Legacy user question" },
                     new ChatMessage { Role = "assistant", Content = "Legacy assistant answer" } });

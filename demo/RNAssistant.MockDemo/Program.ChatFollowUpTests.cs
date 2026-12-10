@@ -153,9 +153,15 @@ namespace RNAssistant.MockDemo
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
+        private static ConversationJournalRouter AddressedChats(AppDataPaths paths)
+        {
+            return new ConversationJournalRouter(paths, (host, key) =>
+                throw new InvalidOperationException("Expected the exact chat address."));
+        }
+
         private static async Task CheckFollowUpCacheAsync(AppDataPaths paths, AppSettings settings, string chatId, ChatStateResponse state)
         {
-            var router = new ConversationJournalRouter(paths, (host, key) => throw new InvalidOperationException("Expected the exact chat address."));
+            var router = AddressedChats(paths);
             var address = router.ReadMetadata(chatId);
             var journal = router.ForAddress(address);
             var calls = 0;

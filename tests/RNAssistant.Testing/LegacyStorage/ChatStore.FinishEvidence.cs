@@ -14,35 +14,6 @@ namespace RNAssistant.Core.Storage
         private long _finishEvidenceEventReads;
         internal long FinishEvidenceEventReads { get { return Interlocked.Read(ref _finishEvidenceEventReads); } }
 
-        // Locators in the existing disposable projection, never outcome authority.
-        // Admission rereads and verifies each selected canonical JSONL record.
-        private sealed class FinishFactLocator
-        {
-            public string CallId, Kind, RunId, Reference, MessageId, Hash;
-            public long Sequence, Offset, NextOffset;
-            public int Position;
-        }
-
-        private void IndexFinishFacts(SqliteConnection connection, SqliteTransaction transaction,
-            SessionEvent item, long nextOffset, StorageProtector protector)
-        {
-            foreach (var fact in ConversationFinishEvidenceAdmission.Facts(item))
-            {
-                var locator = new FinishFactLocator { CallId = fact.CallId, Kind = fact.Kind,
-                    RunId = fact.RunId, Reference = fact.Reference, MessageId = fact.Message.Id,
-                    Sequence = item.Sequence, Hash = item.Hash, Offset = item.StorageByteOffset,
-                    NextOffset = nextOffset, Position = fact.Position };
-                if (string.IsNullOrEmpty(locator.CallId) || string.IsNullOrEmpty(locator.RunId) ||
-                    string.IsNullOrEmpty(locator.MessageId)) throw new JsonException("Tool fact lacks canonical identity.");
-                // A confirmation continuation may have another start. The first
-                // canonical start suffices; terminals/calls cannot be replaced.
-                var insert = fact.Kind == SessionOperationTypes.ToolExecutionStarted ? "INSERT OR IGNORE" : "INSERT";
-                ExecuteSql(connection, transaction, insert + " INTO finish_facts(call_id,kind,run_id,reference,payload) VALUES($p0,$p1,$p2,$p3,$p4)",
-                    locator.CallId, locator.Kind, locator.RunId, locator.Reference,
-                    SealProjection(item.SessionId, "finish/" + locator.CallId + "/" + locator.Kind, JsonConvert.SerializeObject(locator), protector));
-            }
-        }
-
         private IReadOnlyList<FinishFactLocator> ReadFinishFactLocators(SqliteConnection connection,
             SqliteTransaction transaction, string sessionId, StorageProtector protector, string condition, object[] values)
         {
@@ -70,7 +41,7 @@ namespace RNAssistant.Core.Storage
             return result;
         }
 
-        internal FinishEvidenceSnapshot ReadFinishEvidence(ChatSession session, string runId, IReadOnlyList<string> references)
+        public FinishEvidenceSnapshot ReadFinishEvidence(ChatSession session, string runId, IReadOnlyList<string> references)
         {
             if (session == null || !session.UsesCurrentProtocol || string.IsNullOrEmpty(runId) || references == null)
                 throw new InvalidOperationException("Finish evidence requires the current reference contract and run.");

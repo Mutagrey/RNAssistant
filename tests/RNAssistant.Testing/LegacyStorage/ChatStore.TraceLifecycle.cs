@@ -129,13 +129,6 @@ namespace RNAssistant.Core.Storage
             };
         }
 
-        private static SessionEvent LastEvent(EventLogReadResult log)
-        {
-            return log == null || log.Events.Count == 0
-                ? null
-                : log.Events[log.Events.Count - 1];
-        }
-
         private static bool IsTerminalRunStatus(string status)
         {
             return string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase) ||

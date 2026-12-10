@@ -89,7 +89,7 @@ namespace RNAssistant.Core.Storage
             ChatOverviewProjection.SelectExcerpts(overview, excerpts);
         }
 
-        internal void SetAgentTitle(ChatSession session, string title)
+        public void SetAgentTitle(ChatSession session, string title)
         {
             CommitScalarMetadata(session, new JObject { ["Title"] = title, ["TitleAssignedByAgent"] = true });
             session.Title = title;

@@ -81,7 +81,7 @@ namespace RNAssistant.Harness
                     updated: new[] { update }, expectedMessageCount: historyIds.Length);
                 AssertEqual(0, commit.CreateStateProjection().Messages.Count, "command never captures caller history");
                 var materialized = store.MaterializedMessageCount;
-                commit.Persist(new ChatConversationStoreAdapter(store).CommitRun, state);
+                commit.Persist(store.CommitRun, state);
                 AssertEqual(1L, store.MaterializedMessageCount - materialized,
                     "the backend reads only the explicitly edited historical row");
                 AssertEqual(0, state.Messages.Count, "receipt does not hydrate caller history");

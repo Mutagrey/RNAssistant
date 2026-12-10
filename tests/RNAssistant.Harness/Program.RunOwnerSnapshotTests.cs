@@ -144,7 +144,7 @@ namespace RNAssistant.Harness
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 session.LastRun = new ChatRunRecord { RunId = "run", TurnId = "turn", Status = "running" };
                 store.Save(session);
-                var events = new InboxFailingEvents(new ChatEventStoreAdapter(store));
+                var events = new InboxFailingEvents(store);
                 var inbox = new ConversationInboxService(events);
                 var owner = new ConversationRunOwner(ConversationLeaseService.ForOffice(paths));
                 var idle = inbox.Snapshot(session).StopId;
@@ -180,7 +180,7 @@ namespace RNAssistant.Harness
                     AssertTrue(current.Token.IsCancellationRequested, "exact Stop signals its bound invocation");
                     AssertTrue(inbox.PauseActiveRun(run), "exact identity pauses the bound Inbox");
                     AssertTrue(inbox.Snapshot(session).Paused, "exact pause takes effect");
-                    AssertTrue(new ConversationInboxService(new ChatEventStoreAdapter(new ChatStore(paths))).Snapshot(
+                    AssertTrue(new ConversationInboxService(new ChatStore(paths)).Snapshot(
                         new ChatStore(paths).Load(session.Id)).Paused, "pause survives reload");
                     // The existing failure contract also applies to metadata-addressed Stop.
                     events.Fail = true;

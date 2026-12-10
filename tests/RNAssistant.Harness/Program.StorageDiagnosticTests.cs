@@ -24,7 +24,7 @@ namespace RNAssistant.Harness
                 var session = store.Create("Word", "diagnostic-manifest", "Manifest.docx", "Manifest");
                 session.LastRun = new ChatRunRecord { RunId = "run", TurnId = "turn", Status = "running", StartedUtc = DateTime.UtcNow };
                 store.Save(session);
-                var events = new InboxFailingEvents(new ChatEventStoreAdapter(store));
+                var events = new InboxFailingEvents(store);
                 var now = DateTime.UtcNow;
                 var buffer = new ModelDiagnosticBuffer(256, 200, 2, TimeSpan.FromSeconds(10), () => now);
                 var service = new ModelTracePersistenceService(events, buffer);

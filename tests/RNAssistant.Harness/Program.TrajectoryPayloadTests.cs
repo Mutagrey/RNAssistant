@@ -55,7 +55,7 @@ namespace RNAssistant.Harness
                 var blobs = new ChatBlobStore(paths);
                 using (var data = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var service = new TrajectoryPayloadService(new ChatEventStoreAdapter(store), blobs, data);
+                    var service = new TrajectoryPayloadService(store, blobs, data);
                     string lastEventId = null;
                     foreach (var text in new[] { "\uFEFF{\"dup\":9007199254740993123456789,\"dup\":\"<script>\"}",
                         new string('x', TrajectoryPayloadService.MaximumCharacters - 1) + "😀tail",

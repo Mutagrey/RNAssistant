@@ -67,15 +67,8 @@ namespace RNAssistant.Harness
 
         private static readonly AsyncLocal<AppDataPaths> FixturePaths = new AsyncLocal<AppDataPaths>();
 
-        private static IEventStore EventStore(ChatStore store)
-        {
-            return new ChatEventStoreAdapter(store);
-        }
-
-        private static IConversationStore ConversationStore(ChatStore store)
-        {
-            return new ChatConversationStoreAdapter(store);
-        }
+        private static IEventStore EventStore(ChatStore store) => store;
+        private static IConversationStore ConversationStore(ChatStore store) => store;
 
         private static IConversationStore OpenDocumentJournal(AppDataPaths paths, ChatSession session)
         {
@@ -107,8 +100,8 @@ namespace RNAssistant.Harness
             return new ConversationRunService(
                 adapter,
                 executor,
-                ConversationStore(store),
-                EventStore(store),
+                store,
+                store,
                 (settings, messages, options, stream, token) => FixtureCompletion(completion, settings, messages, options, stream, token),
                 compaction,
                 modelProtocolFactory);

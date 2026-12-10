@@ -234,7 +234,7 @@ namespace RNAssistant.MockDemo
                 var committedArtifact = ((JArray)committedProjection["artifacts"])
                     .OfType<JObject>()
                     .Single(artifact => (string)artifact["id"] == committedArtifactId);
-                var committedReference = new ChatStore(AppDataPaths.CreateForRoot(root)).Load(chatId).Messages
+                var committedReference = AddressedChats(AppDataPaths.CreateForRoot(root)).Load(chatId).Messages
                     .Single(item => item.Id == (string)committedUser["Id"]).ResourceRefs.Single();
                 if (string.IsNullOrWhiteSpace((string)committedAttachment["FileName"]) ||
                     (int)committedArtifact["revision"] != 1 || string.IsNullOrWhiteSpace(committedReference.Revision) ||

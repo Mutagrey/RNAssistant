@@ -16,7 +16,7 @@ namespace RNAssistant.Harness
                 WithTempPaths(paths =>
                 {
                     var store = new ChatStore(paths);
-                    var port = new ChatConversationStoreAdapter(store);
+                    IConversationStore port = store;
                     var session = port.CreateTransient("Word", "append-fault", "Test.docx", "Original");
                     port.Commit(session, new ConversationCommit());
                     var revision = session.Revision;
@@ -47,7 +47,7 @@ namespace RNAssistant.Harness
         private static void PartialCommitCannotAdvanceWriter()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var port = new ChatConversationStoreAdapter(store);
+                var store = new ChatStore(paths); IConversationStore port = store;
                 var session = port.CreateTransient("Word", "partial-append", "Test.docx", "Before");
                 port.Commit(session, new ConversationCommit());
                 var revision = session.Revision;
@@ -67,8 +67,8 @@ namespace RNAssistant.Harness
             foreach (var field in new[] { "title", "model", "reasoning" })
                 WithTempPaths(paths =>
                 {
-                    var writer = new ChatConversationStoreAdapter(new ChatStore(paths));
-                    var reader = new ChatConversationStoreAdapter(new ChatStore(paths));
+                    IConversationStore writer = new ChatStore(paths);
+                    IConversationStore reader = new ChatStore(paths);
                     var current = writer.CreateTransient("Word", "metadata-conflict", "Review.docx", "Original");
                     writer.Commit(current, new ConversationCommit());
                     var stale = reader.Load(current.Id);
@@ -101,7 +101,7 @@ namespace RNAssistant.Harness
                     AssertTrue(rejected, field + " cannot authorize a later stale aggregate commit");
                     AssertEqual(before, File.ReadAllText(path), field + " stale reuse preserves the journal");
 
-                    var reloaded = new ChatConversationStoreAdapter(new ChatStore(paths)).Load(current.Id);
+                    var reloaded = new ChatStore(paths).Load(current.Id);
                     AssertEqual("current-model", reloaded.Model, field + " preserves the winning model");
                     AssertEqual(artifact.Id, reloaded.Artifacts[0].Id, field + " preserves the winning artifact");
                     reloaded.Title = "After reload";

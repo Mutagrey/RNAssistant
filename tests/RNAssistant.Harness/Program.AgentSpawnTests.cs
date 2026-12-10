@@ -20,7 +20,7 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
-        private static AgentConversationScope StoredAgentScope(ChatStore store, ConversationInboxService inbox,
+        private static AgentConversationScope StoredAgentScope(IConversationStore store, ConversationInboxService inbox,
             ChatSession source, Action<ChatSession> start = null)
         {
             Func<ChatSession, AgentConversationEndpoint> endpoint = session => new AgentConversationEndpoint {
@@ -40,7 +40,7 @@ namespace RNAssistant.Harness
         private static void AgentSpawnDurableIdentityAndInheritance()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(); var parent = AgentChat(store, "Parent");
                 parent.Mode = ChatModes.Plan; parent.MutationPolicy = MutationPolicy.Deny;
                 parent.Model = "inherited-model"; parent.ReasoningEnabled = true; store.Save(parent);
@@ -69,7 +69,7 @@ namespace RNAssistant.Harness
         private static void AgentSpawnInitialDeliveryAndScope()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(); var parent = AgentChat(store, "Parent");
                 var peer = AgentChat(store, "Peer");
                 service.Register(StoredAgentScope(store, inbox, parent));
@@ -97,7 +97,7 @@ namespace RNAssistant.Harness
         private static void AgentSpawnBudgetRecoveryAndUncertainty()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(() => 4); var parent = AgentChat(store, "Parent");
                 service.Register(StoredAgentScope(store, inbox, parent));
                 var first = service.Spawn(inbox, parent, 20, "run", "first", "Child", "Join", () => { });
@@ -108,7 +108,7 @@ namespace RNAssistant.Harness
                 child.Messages.Add(message); store.Commit(child, ConversationCommit.UserInput(message)); inbox.Applied(child, input.Id);
                 for (var i = 1; i < 3; i++)
                     service.Spawn(inbox, child, 20, "child-run", "nested-" + i, "Nested " + i, null, () => { });
-                inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                inbox = new ConversationInboxService(store);
                 service = new AgentCommunicationService(() => 4); parent = store.Load(parent.Id);
                 service.Register(StoredAgentScope(store, inbox, parent));
                 var limited = false;
@@ -117,7 +117,7 @@ namespace RNAssistant.Harness
                 AssertTrue(limited && store.ListHeaders(false).Count == 4, "nested creation shares the root limit across restart");
             });
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(() => 4); var parent = AgentChat(store, "Parent");
                 var scope = StoredAgentScope(store, inbox, parent); scope.Commit = _ => { throw new IOException("Injected creation failure"); };
                 service.Register(scope);
@@ -200,7 +200,7 @@ namespace RNAssistant.Harness
         private static void AgentPeerPermissionCeiling()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(); var sender = AgentChat(store, "Sender"); var receiver = AgentChat(store, "Receiver");
                 RegisterAgent(service, AgentEndpoint(sender, inbox)); RegisterAgent(service, AgentEndpoint(receiver, inbox));
                 sender.Mode = ChatModes.Plan;
@@ -227,7 +227,7 @@ namespace RNAssistant.Harness
         private static void AgentSpawnUnknownInitialReceipt()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var inbox = new ConversationInboxService(events); var failing = new InboxFailingEvents(events) { Fail = true };
                 var targetInbox = new ConversationInboxService(failing);
                 var source = AgentChat(store, "Source"); var service = new AgentCommunicationService();
@@ -255,7 +255,7 @@ namespace RNAssistant.Harness
         private static void AgentSpawnConcurrentBudget()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var source = AgentChat(store, "Source");
                 var peers = Enumerable.Range(0, 5).Select(i => AgentChat(store, "Existing " + i)).ToArray();
                 var services = new[] { new AgentCommunicationService(() => 5), new AgentCommunicationService(() => 5) };

@@ -796,7 +796,7 @@ namespace RNAssistant.Harness
                     try { reader.LoadOrCreateActive(chat.Host, chat.DocumentKey, chat.DocumentTitle); }
                     catch (ChatStorageLockTimeoutException) { refused = true; }
                     AssertTrue(refused, "busy active chat is not replaced by a transient new chat");
-                    var eventStore = new ChatEventStoreAdapter(reader);
+                    var eventStore = EventStore(reader);
                     foreach (var mode in new[] { SessionEventReadMode.Validated, SessionEventReadMode.RequireComplete })
                     {
                         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -1439,7 +1439,7 @@ namespace RNAssistant.Harness
                     Enumerable.Range(1, 32).Select(value => (byte)value).ToArray()) : StorageProtector.None;
                 var writer = new ChatStore(paths, () => protector);
                 var session = writer.Create("Word", "input-index", "Input.docx", "Input index");
-                var inbox = new ConversationInboxService(new ChatEventStoreAdapter(writer));
+                var inbox = new ConversationInboxService(writer);
                 inbox.Submit(session, InboxInput("indexed-input", "Keep the receipt", InputDelivery.Queue));
                 inbox.TakeNext(session);
                 var message = new ChatMessage { Id = "indexed-input", Role = "user", Content = "Keep the receipt" };
@@ -1475,7 +1475,7 @@ namespace RNAssistant.Harness
                 AssertEqual(1L, reader.HeaderFullReplayCount, "opening a catalog chat reuses the validated stream");
                 AssertTrue(reader.IndexedMaterializationEventReads > 0 && reader.IndexedMaterializationEventReads <= canonical.Length + 1,
                     "full session materialization visits only projection records, not input or model trace bodies");
-                AssertEqual(0, new ConversationInboxService(new ChatEventStoreAdapter(reader)).Snapshot(session).Items.Count,
+                AssertEqual(0, new ConversationInboxService(reader).Snapshot(session).Items.Count,
                     "indexed receipt remains applied and cannot replay its input");
                 foreach (var sql in new[] {
                     "DELETE FROM event_locators WHERE sequence=(SELECT MAX(sequence) FROM event_locators)",
@@ -1511,7 +1511,7 @@ namespace RNAssistant.Harness
                     session.Messages.Add(new ChatMessage { Role = index % 2 == 0 ? "user" : "assistant",
                         Content = new string('m', 768) });
                 writer.Save(session);
-                var inbox = new ConversationInboxService(new ChatEventStoreAdapter(writer));
+                var inbox = new ConversationInboxService(writer);
                 inbox.Submit(session, InboxInput("profile-input", "Pending input", InputDelivery.Queue));
                 for (var i = 0; i < 120; i++)
                     writer.AppendTrace(session, SessionEventTypes.AssistantChunk,
@@ -1531,7 +1531,7 @@ namespace RNAssistant.Harness
                 reader.ReadCompleteEvents(session.Host, session.DocumentKey, session.Id);
                 var scanMs = timer.ElapsedMilliseconds;
                 timer.Restart();
-                var snapshot = new ConversationInboxService(new ChatEventStoreAdapter(reader)).Snapshot(loaded);
+                var snapshot = new ConversationInboxService(reader).Snapshot(loaded);
                 var inboxMs = timer.ElapsedMilliseconds;
                 timer.Restart();
                 reader.Load(session.Id);

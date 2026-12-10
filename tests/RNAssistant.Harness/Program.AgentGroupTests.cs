@@ -1,13 +1,13 @@
 using System;
-using System.Linq;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using RNAssistant.Application.Conversations;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Persistence;
 using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
@@ -16,110 +16,116 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
-        private static ChatSession GroupChat(ChatStore store, string title, string document = "group-doc")
+        private static ChatSession AddGroupChat(IConversationStore store, ChatSession source, string title)
         {
-            var session = store.CreateTransient("Excel", document, "Groups.xlsx", title);
-            session.DocumentAuthorityId = "doc_" + document;
-            session.Messages.Add(new ChatMessage { Role = "user", Content = "Preserve history " + title });
-            store.Save(session); return session;
+            var chat = store.CreateTransient(source.Host, source.DocumentKey, source.DocumentTitle, title, source.DocumentAuthorityId);
+            chat.Messages.Add(new ChatMessage { Role = "user", Content = "Preserve history " + title });
+            store.Save(chat);
+            return chat;
         }
-        private static ChatGroup GroupChange(ChatStore store, ChatSession scope, ChatGroupAction action, ChatGroup group,
+
+        private static ChatGroup GroupChange(ConversationGroupService groups, ChatSession scope, ChatGroupAction action, ChatGroup group,
             string name = null, params string[] members)
         {
-            return store.ChangeChatGroup(scope, new ChatGroupChange { Action = action, GroupId = group?.Id,
+            return groups.Change(scope, new ChatGroupChange { Action = action, GroupId = group?.Id,
                 ExpectedRevision = group?.Revision, Name = name, Members = members }, Guid.NewGuid().ToString("N")).Group;
         }
         private static void AgentGroupsLifecycle()
         {
-            WithTempPaths(paths => {
-                var store = new ChatStore(paths); var parent = GroupChat(store, "Creator"); var child = GroupChat(store, "Child");
-                child.AgentCreation = new AgentThreadCreation { Creator = AgentCommunicationService.Address(parent) };
-                store.Save(child);
-                var childPath = Path.Combine(paths.ChatDirectory, AppDataPaths.SafeFileName(child.Host + "|" + child.DocumentKey),
-                    AppDataPaths.SafeFileName(child.Id) + ".events.jsonl");
-                var before = File.ReadAllText(childPath);
-                var first = GroupChange(store, parent, ChatGroupAction.Create, null, "Chess");
-                var second = GroupChange(store, parent, ChatGroupAction.Create, null, "Review");
-                first = GroupChange(store, parent, ChatGroupAction.Add, first, null, parent.Id, child.Id, child.Id);
-                second = GroupChange(store, parent, ChatGroupAction.Add, second, null, child.Id);
+            WithJournalInput(true, (paths, journal, parent, scope) => {
+                IConversationStore store = journal;
+                var groups = NativeGroups(paths, journal, parent, new ResourceJournal(paths));
+                var child = AddGroupChat(store, parent, "Child");
+                var before = child.StorageHeadHash;
+                var first = GroupChange(groups, parent, ChatGroupAction.Create, null, "Chess");
+                var second = GroupChange(groups, parent, ChatGroupAction.Create, null, "Review");
+                first = GroupChange(groups, parent, ChatGroupAction.Add, first, null, parent.Id, child.Id, child.Id);
+                second = GroupChange(groups, parent, ChatGroupAction.Add, second, null, child.Id);
                 AssertEqual(2, first.Members.Count, "duplicate membership is a set");
-                var repeated = store.ChangeChatGroup(parent, new ChatGroupChange { Action = ChatGroupAction.Add,
+                var repeated = groups.Change(parent, new ChatGroupChange { Action = ChatGroupAction.Add,
                     GroupId = first.Id, ExpectedRevision = first.Revision, Members = new[] { child.Id } }, "duplicate");
                 AssertTrue(!repeated.Changed && repeated.Group.Revision == first.Revision, "repeated add has verified no change");
-                AssertEqual(before, File.ReadAllText(childPath), "groups do not write the target chat/context/run");
-                first = GroupChange(store, parent, ChatGroupAction.Remove, first, null, child.Id);
-                AssertTrue(store.ReadChatGroups(parent).Single(g => g.Id == second.Id).Members.Contains(child.Id), "remove affects one group");
-                var reopened = new ChatStore(paths); var header = reopened.ListHeaders(false).Single(h => h.Id == child.Id);
-                AssertEqual(parent.Id, header.CreatorChatId, "creator survives header checkpoint/reopen");
+                AssertEqual(before, store.Load(child.Id).StorageHeadHash, "groups do not write the target chat/context/run");
+                first = GroupChange(groups, parent, ChatGroupAction.Remove, first, null, child.Id);
+                AssertTrue(groups.Read(parent).Single(g => g.Id == second.Id).Members.Contains(child.Id), "remove affects one group");
+                var reopened = new ConversationJournal(paths, scope);
+                store = reopened;
+                groups = NativeGroups(paths, reopened, child, new ResourceJournal(paths));
+                var header = store.ReadHeader(child.Id);
+                AssertEqual(child.Title, header.Title, "member survives reopen");
                 AssertEqual(child.DocumentAuthorityId, header.DocumentAuthorityId, "header carries exact document identity");
-                AssertTrue(reopened.Delete(parent.Host, parent.DocumentKey, parent.Id), "creator deleted by existing owner");
-                AssertEqual(2, reopened.ReadChatGroups(child).Count, "group lifetime is independent of its creator");
-                AssertEqual(0, reopened.ReadChatGroups(child).Single(g => g.Id == first.Id).Members.Count, "deleted chat is hidden from every membership");
-                GroupChange(reopened, child, ChatGroupAction.Delete, second);
-                AssertEqual(before, File.ReadAllText(childPath), "deleting group preserves child history");
-                var gc = CasService(paths, reopened, new VbaJournalStore(paths), () => StorageProtector.None).Collect();
+                AssertTrue(store.Delete(parent.Host, parent.DocumentKey, parent.Id), "creator deleted by existing owner");
+                AssertEqual(2, groups.Read(child).Count, "group lifetime is independent of its creator");
+                AssertEqual(0, groups.Read(child).Single(g => g.Id == first.Id).Members.Count, "deleted chat is hidden from every membership");
+                GroupChange(groups, child, ChatGroupAction.Delete, second);
+                AssertEqual(before, store.Load(child.Id).StorageHeadHash, "deleting group preserves child history");
+                var gc = CasService(paths, new ChatStore(paths), new VbaJournalStore(paths), () => StorageProtector.None).Collect();
                 AssertTrue(gc.Completed, "existing resource journal is a CAS reachability source");
-                AssertEqual("Chess", new ChatStore(paths).ReadChatGroups(child).Single().Name, "empty group survives restart and CAS GC");
+                AssertEqual("Chess", NativeGroups(paths, new ConversationJournal(paths, scope), child, new ResourceJournal(paths)).Read(child).Single().Name, "empty group survives restart and CAS GC");
                 var forgotten = new ChatGroupChange { Action = ChatGroupAction.Add, GroupId = second.Id,
                     ExpectedRevision = second.Revision, Members = new[] { child.Id } };
-                RuntimeThrows<ChatConcurrencyException>(() => reopened.ChangeChatGroup(child, forgotten, "late-add"));
+                RuntimeThrows<ChatConcurrencyException>(() => groups.Change(child, forgotten, "late-add"));
             });
         }
 
         private static void AgentGroupsConcurrentChanges()
         {
-            WithTempPaths(paths => {
-                var store = new ChatStore(paths); var source = GroupChat(store, "Source"); var a = GroupChat(store, "A"); var b = GroupChat(store, "B");
-                var group = GroupChange(store, source, ChatGroupAction.Create, null, "Work");
-                var success = 0; var conflicts = 0;
-                Parallel.ForEach(new[] { a.Id, b.Id }, id => {
-                    try { GroupChange(new ChatStore(paths), source, ChatGroupAction.Add, group, null, id); Interlocked.Increment(ref success); }
-                    catch (ChatConcurrencyException) { Interlocked.Increment(ref conflicts); }
-                });
-                AssertEqual(1, success, "one exact revision wins"); AssertEqual(1, conflicts, "stale mutation fails without overwrite");
-                group = store.ReadChatGroups(source).Single();
-                group = GroupChange(store, source, ChatGroupAction.Add, group, null, a.Id, b.Id);
-                RuntimeThrows<ChatConcurrencyException>(() => GroupChange(store, source, ChatGroupAction.Create, null, "work"));
-                var foreign = GroupChat(store, "Foreign", "elsewhere");
-                RuntimeThrows<ChatConcurrencyException>(() => GroupChange(store, source, ChatGroupAction.Add, group, null, foreign.Id));
-                Parallel.Invoke(() => store.Delete(b.Host, b.DocumentKey, b.Id), () => {
-                    try { GroupChange(new ChatStore(paths), source, ChatGroupAction.Add, group, null, b.Id); }
-                    catch (ChatConcurrencyException) { }
-                });
-                AssertTrue(!store.ReadChatGroups(source).Single().Members.Contains(b.Id), "add/delete race never resurrects a chat");
+            WithJournalInput(true, (paths, journal, source, scope) => {
+                IConversationStore store = journal;
+                ConversationGroupService OpenGroups() => NativeGroups(paths, new ConversationJournal(paths, scope), source, new ResourceJournal(paths));
+                var groups = OpenGroups();
+                var a = AddGroupChat(store, source, "A");
+                var b = AddGroupChat(store, source, "B");
+                var group = GroupChange(groups, source, ChatGroupAction.Create, null, "Work");
+                var add = new ChatGroupChange { Action = ChatGroupAction.Add, GroupId = group.Id,
+                    ExpectedRevision = group.Revision, Members = new[] { a.Id, b.Id } };
+                // Compete while the first writer owns the scope, then exercise the stale revision after release.
+                var winner = groups.Change(source, add, "add-members", () => Task.Run(() => {
+                    RuntimeThrows<IOException>(() => OpenGroups().Change(source, add, "competing-add"));
+                    RuntimeThrows<IOException>(() => store.Delete(b.Host, b.DocumentKey, b.Id));
+                }).GetAwaiter().GetResult());
+                AssertTrue(winner.Changed && winner.Group.Members.Count == 2, "one exact revision wins");
+                RuntimeThrows<ChatConcurrencyException>(() => OpenGroups().Change(source, add, "stale-add"));
+                group = winner.Group;
+                RuntimeThrows<ChatConcurrencyException>(() => GroupChange(groups, source, ChatGroupAction.Create, null, "work"));
+                RuntimeThrows<ChatConcurrencyException>(() => GroupChange(groups, source, ChatGroupAction.Add, group, null, "foreign-chat"));
+                AssertTrue(store.Delete(b.Host, b.DocumentKey, b.Id), "delete after membership lease release");
+                RuntimeThrows<ChatConcurrencyException>(() => GroupChange(groups, source, ChatGroupAction.Add, group, null, b.Id));
+                AssertTrue(!groups.Read(source).Single().Members.Contains(b.Id), "add/delete race never resurrects a chat");
                 var create = new ChatGroupChange { Action = ChatGroupAction.Create, Name = "Once" };
-                var once = store.ChangeChatGroup(source, create, "same-operation");
-                AssertTrue(!store.ChangeChatGroup(source, create, "same-operation").Changed, "verified creation identity is reused");
-                GroupChange(store, source, ChatGroupAction.Delete, once.Group);
-                RuntimeThrows<ChatConcurrencyException>(() => store.ChangeChatGroup(source, create, "same-operation"));
+                var once = groups.Change(source, create, "same-operation");
+                AssertTrue(!groups.Change(source, create, "same-operation").Changed, "verified creation identity is reused");
+                GroupChange(groups, source, ChatGroupAction.Delete, once.Group);
+                RuntimeThrows<ChatConcurrencyException>(() => groups.Change(source, create, "same-operation"));
             });
         }
 
         private static void AgentGroupsToolAndDiscovery()
         {
-            WithTempPaths(paths => {
-                var store = new ChatStore(paths); var source = GroupChat(store, "Source"); var peer = GroupChat(store, "Peer");
-                var inbox = new ConversationInboxService(EventStore(store)); var service = new AgentCommunicationService();
-                var started = 0; var scope = StoredAgentScope(store, inbox, source, _ => started++);
-                scope.Groups = new ConversationGroupService(store); service.Register(scope);
+            WithJournalInput(true, (paths, journal, source, key) => {
+                var peer = AddGroupChat(journal, source, "Peer");
+                var inbox = new ConversationInboxService(journal);
+                var service = new AgentCommunicationService();
+                var started = 0;
+                var scope = StoredAgentScope(journal, inbox, source, _ => started++);
+                scope.Groups = NativeGroups(paths, journal, source, new ResourceJournal(paths));
+                service.Register(scope);
+                // JournalGroupConsumers exercises the full tool mutation with an accepted call.
+                service.Group(source, 2, new AgentGroupRequest { Action = "create", Name = "Chess" }, "create", null, inbox);
+                service.Group(source, 2, new AgentGroupRequest { Action = "add", Group = "Chess",
+                    AgentIds = new[] { AgentChatAddress.IdFor(peer.Id) } }, "add", null, inbox);
                 var entry = AgentCommunicationToolCatalog.GetTools().Single(e => e.Id == AgentCommunicationToolCatalog.Group);
                 var registry = new ToolHandlerRegistry(); registry.Register(new ToolRegistration(new ToolDescriptor(entry.Id, entry.Description,
                     entry.ArgumentSchemaJson), entry.Policy, entry.Binding, entry.ContractVersion), new AgentCommunicationToolHandler(service, inbox, source, 2));
-                var runtime = new ToolRuntime(registry, "plan", false, true, null); var calls = 0;
-                Func<string, ToolExecutionRecord> execute = json => {
-                    var call = new ToolCall("group_" + ++calls, entry.Id, json);
-                    return runtime.ExecuteAsync(new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", "step_" + calls,
-                        DateTime.UtcNow, false, 10), CancellationToken.None).GetAwaiter().GetResult();
-                };
-                AssertEqual(ToolExecutionOutcome.Ok, execute("{\"action\":\"create\",\"name\":\"Chess\"}").Outcome, "group tool uses exact managed mutation binding");
-                var add = execute(new JObject { ["action"] = "add", ["group"] = "Chess", ["agent_ids"] = new JArray(AgentChatAddress.IdFor(peer.Id)) }.ToString());
-                AssertEqual(ToolExecutionOutcome.Ok, add.Outcome, "group membership commits in Plan without running a peer");
-                var listing = execute("{\"action\":\"list\"}");
+                var runtime = new ToolRuntime(registry, "plan", false, true, null);
+                var call = new ToolCall("group_list", entry.Id, "{\"action\":\"list\"}");
+                var listing = runtime.ExecuteAsync(new ToolExecutionContext(call, runtime.Describe(call), "run", "turn", "step",
+                    DateTime.UtcNow, false, 10), CancellationToken.None).GetAwaiter().GetResult();
                 AssertEqual(ToolExecutionOutcome.Ok, listing.Outcome, "list verifies no mutation under the unified tool policy");
                 AssertEqual(0, started, "group operations never start/wake participants");
                 var page = service.Discover(source, 2, group: "Chess");
                 AssertEqual(AgentChatAddress.IdFor(peer.Id), page.Peers.Single().AgentId, "group filter resolves the same participant");
-                for (var i = 0; i < 53; i++) GroupChat(store, "Archived " + i);
+                for (var i = 0; i < 53; i++) AddGroupChat(journal, source, "Archived " + i);
                 var first = service.Discover(source, 2); var next = service.Discover(source, 2, afterAgent: first.NextAgent);
                 AssertTrue(first.Truncated && !next.Truncated && first.Peers.Count + next.Peers.Count == 55, "catalog pages all chats independently of participant budget");
                 AssertEqual(55, first.Peers.Concat(next.Peers).Select(p => p.AgentId).Distinct().Count(), "no duplicate tree memberships in discovery");

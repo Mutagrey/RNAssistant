@@ -284,7 +284,7 @@ namespace RNAssistant.Harness
                             AssertTrue(application.Conversations.RunsDrained.Wait(5000), "explicit resume drains retained queue");
                         }
                         AssertTrue(server.Wait(5000), "exactly two model requests complete: " + JsonConvert.SerializeObject(run.Result.Summary) +
-                            "; queue=" + new ConversationInputJournal(new ChatEventStoreAdapter(new ChatStore(paths)))
+                            "; queue=" + new ConversationInputJournal(new ChatStore(paths))
                                 .Read(owner.GetSession(workspace, chat.SessionId), false).LastOrDefault()?.Change.PauseReason);
                         var session = owner.GetSession(workspace, chat.SessionId);
                         var user = session.Messages.Single(item => item.Id == pending.Id);

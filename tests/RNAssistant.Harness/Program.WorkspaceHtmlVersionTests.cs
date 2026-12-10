@@ -23,7 +23,7 @@ namespace RNAssistant.Harness
         private static WorkspaceHtmlVersionService WorkspaceHtmlVersionsFixture(AppDataPaths paths)
         {
             var resources = new ResourceAuthorityStore(paths); var mutations = new ResourceMutationJournal(paths);
-            return new WorkspaceHtmlVersionService(paths, new ChatConversationStoreAdapter(new ChatStore(paths)),
+            return new WorkspaceHtmlVersionService(paths, new ChatStore(paths),
                 new WorkspaceFileService(paths, resources, resources, mutations), resources, mutations);
         }
 
@@ -135,7 +135,7 @@ namespace RNAssistant.Harness
                 Directory.CreateDirectory(root);
                 File.WriteAllText(Path.Combine(root, "index.html"), "<!doctype html><title>Registered</title>");
                 var chats = new ChatStore(paths);
-                var conversations = new ChatConversationStoreAdapter(chats);
+                IConversationStore conversations = chats;
                 var session = conversations.CreateTransient("Workspace", workspace.WorkspaceId, workspace.Name, "Registration");
                 session.WorkspaceId = workspace.WorkspaceId;
                 session.LastRun = new ChatRunRecord { RunId = "run-register", TurnId = "turn-register", Status = RunViewLifecycles.Running };

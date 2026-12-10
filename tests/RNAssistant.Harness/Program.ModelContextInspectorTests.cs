@@ -72,7 +72,7 @@ namespace RNAssistant.Harness
                     RequestId = "first", ModelAttemptId = "finish-attempt" }, null, null, summary.RunId, summary.TurnId, "finish-step");
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(chats), new ChatBlobStore(paths), plane);
+                    var inspector = new ModelContextInspectorService(chats, new ChatBlobStore(paths), plane);
                     Func<SessionEvent, ModelContextEvidenceReportDto> report = item => inspector.Query(ConversationMetadata.From(session),
                         new ModelContextQuery { RequestEventId = item.EventId, IncludeEvidence = true }, CancellationToken.None).EvidenceReport;
                     AssertTrue(inspector.Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = first.EventId }, CancellationToken.None).EvidenceReport == null,
@@ -232,7 +232,7 @@ namespace RNAssistant.Harness
                 RuntimeThrows<InvalidOperationException>(() => ChatDiagnosticsScope.ReadWorkspaceMetadata(paths, ConversationStore(chats), workspace.WorkspaceId, ""));
                 using (var data = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var eventStore = new ChatEventStoreAdapter(chats);
+                    var eventStore = EventStore(chats);
                     var journal = new EventStreamTrajectoryQuery().Query(eventStore.Read(loaded, SessionEventReadMode.RequireComplete),
                         new TrajectoryQueryRequest { RunId = "run", StepId = "step", PageSize = 100 });
                     AssertTrue(journal.Records.Count > 0 && journal.Records.All(item => item.Event.SessionId == session.Id), "workspace journal stays in its validated session");
@@ -249,7 +249,7 @@ namespace RNAssistant.Harness
                     AssertEqual(workspace.WorkspaceId, export.WorkspaceId, "export echoes workspace identity");
                     RuntimeThrows<InvalidOperationException>(() => data.Close(session.Id, TrajectoryExportDownloadService.Owner, export.Data.LeaseId));
                     data.Close(session.Id, ChatDiagnosticsScope.DownloadOwner(TrajectoryExportDownloadService.Owner, workspace.WorkspaceId), export.Data.LeaseId);
-                    var service = new ModelContextInspectorService(new ChatEventStoreAdapter(chats), new ChatBlobStore(paths), data);
+                    var service = new ModelContextInspectorService(chats, new ChatBlobStore(paths), data);
                     var query = new ModelContextQuery { ChatId = session.Id, WorkspaceId = workspace.WorkspaceId, RequestEventId = request.EventId };
                     var detail = service.Query(loaded, query, CancellationToken.None);
                     AssertEqual(workspace.WorkspaceId, detail.WorkspaceId, "response retains exact workspace");
@@ -326,7 +326,7 @@ namespace RNAssistant.Harness
                     StreamResponses = false };
                 var options = new LlmRequestOptions { TraceSession = session, TraceContextReceipt = receipt,
                     TraceMessageContentChanged = new bool[0] };
-                new ModelTracePersistenceService(new ChatEventStoreAdapter(chats)).Configure(options, captureRaw: true);
+                new ModelTracePersistenceService(chats).Configure(options, captureRaw: true);
                 var persist = options.TraceSink;
                 LlmTraceRecord trace = null;
                 options.TraceSink = record => { persist(record); trace = record;
@@ -353,7 +353,7 @@ namespace RNAssistant.Harness
                     "read-message cost is retained in the request trace, outside provider JSON");
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(chats),
+                    var inspector = new ModelContextInspectorService(chats,
                         new ChatBlobStore(paths), plane);
                     var selected = inspector.Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = saved.EventId },
                         CancellationToken.None).Resources.Single().Observations.Single();
@@ -550,7 +550,7 @@ namespace RNAssistant.Harness
                     (string)nativeData["revision"], "native read preserves exact descriptor revision");
                 AssertTrue(pack.StageReadResult(evidence), "representative extension stages from exact schema evidence");
                 var admission = pack.PreparePending((tools, state) => true);
-                new ToolPackAdmissionJournal(new ChatEventStoreAdapter(store), session)
+                new ToolPackAdmissionJournal(store, session)
                     .Append(admission, "size-step");
                 pack.Publish(admission);
                 AssertEqual(1, pack.OptionalSchemaCount, "representative pack contains one loaded extension");
@@ -569,7 +569,7 @@ namespace RNAssistant.Harness
                 var blobs = new ChatBlobStore(FixturePaths.Value);
                 using (var data = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(store), blobs, data);
+                    var inspector = new ModelContextInspectorService(store, blobs, data);
                     foreach (var selection in new[] { "", "skills.task.tracking", "skills.vba.code.editing", "skills.html.workspace.authoring" })
                     {
                         var requestSizes = new System.Collections.Generic.Dictionary<string, int>();
@@ -607,13 +607,13 @@ namespace RNAssistant.Harness
                                 options);
                             var bytes = LlmHttpTransport.SerializeJson(body);
                             options.TraceSession = session;
-                            new ModelTracePersistenceService(new ChatEventStoreAdapter(store)).Configure(options, captureRaw: true);
+                            new ModelTracePersistenceService(store).Configure(options, captureRaw: true);
                             var requestId = selection + "/" + mode;
                             options.TraceSink(new LlmTraceRecord { Type = "request", RequestId = requestId,
                                 PayloadUtf8Bytes = bytes, PayloadContentType = "application/json" });
                             var reopenedStore = new ChatStore(FixturePaths.Value);
                             var reopenedSession = reopenedStore.Load(session.Id);
-                            var reopenedInspector = new ModelContextInspectorService(new ChatEventStoreAdapter(reopenedStore), blobs, data);
+                            var reopenedInspector = new ModelContextInspectorService(reopenedStore, blobs, data);
                             var request = reopenedInspector.Query(ConversationMetadata.From(reopenedSession), new ModelContextQuery(), CancellationToken.None)
                                 .Events.First(item => item.Trace.RequestId == requestId);
                             var opened = reopenedInspector.Open(ConversationMetadata.From(reopenedSession), new ModelContextPayloadQuery { EventId = request.EventId },
@@ -690,7 +690,7 @@ namespace RNAssistant.Harness
                     new LlmTraceRecord { RequestId = "foreign", RunId = "other", StepId = "other" }, "{}", "application/json", "other", "turn", "other");
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var service = new ModelContextInspectorService(new ChatEventStoreAdapter(store), blobs, plane);
+                    var service = new ModelContextInspectorService(store, blobs, plane);
                     var page = service.Query(ConversationMetadata.From(session), new ModelContextQuery { RunId = "run", StepId = "step" }, CancellationToken.None);
                     AssertEqual(2, page.Events.Count, "scope applied before pagination");
                     var rejected = service.Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = first.EventId }, CancellationToken.None);
@@ -757,7 +757,7 @@ namespace RNAssistant.Harness
                     null, "application/json", "run", "turn", "two");
                 using (var data = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var service = new ModelContextInspectorService(new ChatEventStoreAdapter(store), blobs, data);
+                    var service = new ModelContextInspectorService(store, blobs, data);
                     var page = service.Query(ConversationMetadata.From(session), new ModelContextQuery(), CancellationToken.None);
                     AssertEqual(retry.EventId, page.Events[0].EventId, "latest prepared request first");
                     AssertEqual(2, page.Events.Count, "attempts are not collapsed");
@@ -830,7 +830,7 @@ namespace RNAssistant.Harness
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
                     Func<ModelContextInspectorService> inspector = () =>
-                        new ModelContextInspectorService(new ChatEventStoreAdapter(chats), payloads, plane, authority);
+                        new ModelContextInspectorService(chats, payloads, plane, authority);
                     var original = inspector().Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = q1.EventId }, CancellationToken.None);
                     AssertEqual("Q1", original.Events[0].Alias, "first request alias derives from immutable order");
                     AssertEqual("R1@v1", original.Resources[0].Alias, "first exact resource revision");
@@ -1185,7 +1185,7 @@ namespace RNAssistant.Harness
                 var blobs = new ChatBlobStore(paths);
                 var original = PayloadRef.FromBlob(blobs.StoreText("original source", "text/plain"));
                 var options = new LlmRequestOptions { TraceSession = session, TraceStepId = "step", TraceModelAttemptId = "attempt" };
-                new ModelTracePersistenceService(new ChatEventStoreAdapter(store)).Configure(options, captureRaw: true);
+                new ModelTracePersistenceService(store).Configure(options, captureRaw: true);
                 options.TraceSink(new LlmTraceRecord { Type = "request", RequestId = "first", PayloadJson = "{}",
                     PayloadContentType = "application/json", ContextMessages = new System.Collections.Generic.List<ContextMessagePresentation> {
                         new ContextMessagePresentation { MessageIndex = 0, Presentation = ContextPresentationKind.Summary,
@@ -1202,7 +1202,7 @@ namespace RNAssistant.Harness
                     new LlmTraceRecord { RequestId = "request-" + i }, "{}", "application/json", null, null, null);
                 using (var data = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var service = new ModelContextInspectorService(new ChatEventStoreAdapter(store), blobs, data);
+                    var service = new ModelContextInspectorService(store, blobs, data);
                     var page = service.Query(ConversationMetadata.From(session), new ModelContextQuery(), CancellationToken.None);
                     AssertEqual(50, page.Events.Count, "bounded attempt page");
                     AssertTrue(page.Events.All(e => e.Trace.ContextMessages == null), "list omits full provenance");
@@ -1334,7 +1334,7 @@ namespace RNAssistant.Harness
                     RequestId = "read-metadata-request", ContextMessages = changed }, "{}", "application/json", "run", "turn", "call");
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var saved = new ModelContextInspectorService(new ChatEventStoreAdapter(new ChatStore(paths)), blobs, plane)
+                    var saved = new ModelContextInspectorService(new ChatStore(paths), blobs, plane)
                         .Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = request.EventId }, CancellationToken.None);
                     var observation = saved.Resources.Single().Observations.Single(item => item.BodyIncludedInMessage == null);
                     AssertTrue(observation.ReadMetadata.SelectionComplete == true && observation.ReadMetadata.SourceComplete == false &&

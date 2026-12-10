@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 
 namespace RNAssistant.Core.Storage
 {
-    public sealed class ChatEventStoreAdapter : IEventStore
+    public sealed partial class ChatStore : IEventStore
     {
         public bool RetainedReplayGuards { get { return false; } }
         public RNAssistant.Core.Tools.ToolExecutionProgress ReadReplayGuard(ConversationMetadata session,
@@ -21,12 +21,6 @@ namespace RNAssistant.Core.Storage
             AgentSpawnCommand command, Action dispatch) { throw new NotSupportedException(); }
         public RNAssistant.Core.Services.ConversationInputRecord AcceptAgentControl(ChatSession source, ChatSession target,
             AgentControlCommand command, Action dispatch) { throw new NotSupportedException(); }
-        private readonly ChatStore _store;
-
-        public ChatEventStoreAdapter(ChatStore store)
-        {
-            _store = store ?? throw new ArgumentNullException(nameof(store));
-        }
 
         public IReadOnlyList<SessionEvent> ReadToolPackAdmissions(ConversationMetadata session, IReadOnlyList<string> runs)
         {
@@ -44,7 +38,7 @@ namespace RNAssistant.Core.Storage
             var payload = write.Payload;
             if (payload != null && payload.Bytes != null)
             {
-                return _store.AppendTraceBytes(
+                return AppendTraceBytes(
                     session,
                     write.Descriptor.Type,
                     write.Data,
@@ -54,7 +48,7 @@ namespace RNAssistant.Core.Storage
                     correlation == null ? null : correlation.TurnId,
                     correlation == null ? null : correlation.StepId);
             }
-            return _store.AppendTrace(
+            return AppendTrace(
                 session,
                 write.Descriptor.Type,
                 write.Data,
@@ -69,14 +63,14 @@ namespace RNAssistant.Core.Storage
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
             if (mode == SessionEventReadMode.RequireComplete)
-                return _store.ReadCompleteEvents(session.Host, session.DocumentKey, session.Id);
+                return ReadCompleteEvents(session.Host, session.DocumentKey, session.Id);
             if (mode == SessionEventReadMode.RequireCompleteInputJournal)
-                return _store.ReadCompleteInputJournalEvents(session.Host, session.DocumentKey, session.Id);
+                return ReadCompleteInputJournalEvents(session.Host, session.DocumentKey, session.Id);
             if (mode == SessionEventReadMode.RequireCompleteAgentCommunicationJournal)
-                return _store.ReadCompleteInputJournalEvents(session.Host, session.DocumentKey, session.Id, agentCommunication: true);
+                return ReadCompleteInputJournalEvents(session.Host, session.DocumentKey, session.Id, agentCommunication: true);
             if (mode != SessionEventReadMode.Validated)
                 throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unsupported event read mode.");
-            return _store.ReadEvents(session.Host, session.DocumentKey, session.Id);
+            return ReadEvents(session.Host, session.DocumentKey, session.Id);
         }
 
         public void ValidateInputDelivery(ChatSession session, IReadOnlyList<SessionEvent> facts,
@@ -164,11 +158,8 @@ namespace RNAssistant.Core.Storage
         public ISessionEventReader OpenReader(ConversationMetadata session)
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
-            return _store.OpenEventReader(session.Host, session.DocumentKey, session.Id);
+            return OpenEventReader(session.Host, session.DocumentKey, session.Id);
         }
-
-        public FinishEvidenceSnapshot ReadFinishEvidence(ChatSession session, string runId, IReadOnlyList<string> references)
-        { return _store.ReadFinishEvidence(session, runId, references); }
 
         public string ReadPayload(ConversationMetadata session, SessionEvent sessionEvent)
         {
@@ -176,7 +167,7 @@ namespace RNAssistant.Core.Storage
             if (sessionEvent == null) throw new ArgumentNullException(nameof(sessionEvent));
             if (!string.Equals(session.Id, sessionEvent.SessionId, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The event payload does not belong to the selected chat session.");
-            return _store.ReadEventPayload(sessionEvent);
+            return ReadEventPayload(sessionEvent);
         }
     }
 }

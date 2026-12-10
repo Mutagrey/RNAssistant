@@ -219,9 +219,14 @@ composition: `ConversationJournalRouter` for conversation/event ports,
 `ResourceJournal` for authority/revision/mutation ports, one `DocumentArtifactStore`,
 `WorkspaceFileService` and `ChatBlobStore`. Groups, Plan/Task observers, HTML
 versions, vendor packages, plugin registrations/results, attachments, workspace
-files and run recovery receive those existing owners explicitly. The active writers
-no longer construct `ChatStore`, `ChatConversationStoreAdapter` or
-`ChatEventStoreAdapter`.
+files and run recovery receive those existing owners explicitly.
+
+Production uses `ChatStore` to read retained archives, prepare explicit imports and
+audit CAS reachability. The legacy stream writer lives in
+[shared test fixtures](../tests/RNAssistant.Testing/LegacyStorage/ChatStore.Fixture.cs).
+Harness and MockDemo compile those partials alongside Core sources. Check the standalone
+Core project when changing this boundary. Group changes use
+`ConversationGroupService` and the scoped resource journal in every host.
 
 Workspace Browser contributions receive the same authority, revision, mutation and
 CAS ports for each run, including the configured protection key. They do not create
@@ -906,9 +911,7 @@ that terminal. Runtime authority commits are excluded from model/UI JSON.
 
 Native single-chat Delete now shares this lease; its add/delete race has host-neutral
 coverage above. Document chat deletion shares that lease too; Move remains
-unsupported and must preserve the same serialization. Default writers still use the explicit retiring
-composition below. Whole-port P7 removes ChatStore.Groups and the legacy constructor/
-catalog branch, with no import, dual-write or fallback. Group reads still hydrate
+unsupported and must preserve the same serialization. Group reads still hydrate
 all group bodies in the scope; Publish's existing authority snapshot and broader
 metadata/header costs remain separate work.
 
@@ -1452,7 +1455,8 @@ normal context restart. Canonical JSONL and user history are not changed by repa
 
 ## Named chat groups — 2026-11-05
 
-The retiring ChatStore.Groups path reuses ResourceAuthorityStore append-only commits and immutable CAS:
+The original group implementation used the following layout. Current writers use
+[storage-v2](#storage-v2-production-composition--2026-11-16).
 one runtime state/chat_group_* head per group, exact document/workspace scope. Group
 payload contains name, unique member ChatIds, revision and creation operation key.
 No dedicated journal, hidden owner chat, membership dual-write or history rewrite.

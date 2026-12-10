@@ -234,17 +234,6 @@ namespace RNAssistant.Core.Storage
             }
         }
 
-        private static void ProtectEventData(SessionEvent sessionEvent, StorageProtector protector)
-        {
-            if (sessionEvent == null || protector == null || !protector.Encrypts) return;
-            sessionEvent.EncryptedData = EventProtectionSupport.ProtectPayload(
-                sessionEvent.Data,
-                protector,
-                EventProtectionPurpose(sessionEvent),
-                Utf8);
-            sessionEvent.Data = null;
-        }
-
         private static void HydrateEventData(SessionEvent sessionEvent, StorageProtector protector)
         {
             if (sessionEvent == null || string.IsNullOrWhiteSpace(sessionEvent.EncryptedData)) return;

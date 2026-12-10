@@ -639,7 +639,7 @@ namespace RNAssistant.Harness
                     AssertEqual(limit, RNAssistant.Office.Contracts.SettingsControlsDto.From(settingsStore.Load()).MaxCollaborationAgents, "saved limit returns to UI");
                 }
                 AssertEqual(8, JsonConvert.DeserializeObject<AppSettings>("{}").MaxCollaborationAgents, "missing property retains default");
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(() => settingsStore.Load().MaxCollaborationAgents);
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B");
                 RegisterAgent(service, AgentEndpoint(a, inbox)); RegisterAgent(service, AgentEndpoint(b, inbox));
@@ -692,7 +692,7 @@ namespace RNAssistant.Harness
         private static void AgentChainBudgetAndRecovery()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var inbox = new ConversationInboxService(events); var service = new AgentCommunicationService(() => 3);
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B"); var c = AgentChat(store, "C");
                 RegisterAgent(service, AgentEndpoint(a, inbox)); RegisterAgent(service, AgentEndpoint(b, inbox)); RegisterAgent(service, AgentEndpoint(c, inbox));
@@ -748,7 +748,7 @@ namespace RNAssistant.Harness
         private static void AgentQueueStopCloseAndProvenance()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(); var a = AgentChat(store, "A"); var b = AgentChat(store, "B");
                 RegisterAgent(service, AgentEndpoint(a, inbox)); RegisterAgent(service, AgentEndpoint(b, inbox));
                 inbox.Pause(b, "Остановлено пользователем");
@@ -783,7 +783,7 @@ namespace RNAssistant.Harness
         private static void AgentUnknownDeliveryIsNeverReplayed()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var source = new ConversationInboxService(events); var failing = new InboxFailingEvents(events);
                 var target = new ConversationInboxService(failing); var service = new AgentCommunicationService();
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B");
@@ -846,7 +846,7 @@ namespace RNAssistant.Harness
         private static void AgentAcceptedWorkSurvivesReceiptFailure()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var source = new ConversationInboxService(new AgentReceiptFailureEvents(events));
                 var target = new ConversationInboxService(events); var service = new AgentCommunicationService();
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B"); var starts = 0;

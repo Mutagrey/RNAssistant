@@ -68,7 +68,7 @@ namespace RNAssistant.MockDemo
                 responses.Enqueue(tool("core.skills.load", new { id = "skills.html.workspace.authoring" }));
                 responses.Enqueue(tool("html.source.write", new { path = "index.html", content = "<main>Before</main>" }));
                 await SubmitAndWaitAsync(controller, "Create a report and update its heading", id);
-                var store = new ChatStore(paths);
+                var store = AddressedChats(paths);
                 var session = store.Load(id);
                 var pending = session.LastRun.KernelState.Summary.PendingConfirmation;
                 if (pending == null || session.LastRun.SelectedSkills.Count != 2 || string.IsNullOrEmpty(session.ActiveTaskListArtifactId))

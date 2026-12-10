@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RNAssistant.Core.Models;
@@ -12,33 +11,6 @@ namespace RNAssistant.Core.Storage
 {
     public sealed partial class ChatStore
     {
-        private void ExternalizeArtifacts(ChatSession session)
-        {
-            foreach (var artifact in session.Artifacts ?? new List<ChatArtifact>())
-            {
-                // Published document/workspace bodies belong to DocumentArtifactStore.
-                // A decoded display projection must never replace its original bytes.
-                if (artifact == null || HasArtifactOwner(artifact) || string.IsNullOrEmpty(artifact.InlineText)) continue;
-                if (CanReuseArtifactBody(artifact)) continue;
-                Interlocked.Increment(ref _artifactCasExternalizationCount);
-                var reference = _blobs.StoreText(artifact.InlineText,
-                    string.IsNullOrWhiteSpace(artifact.MimeType) ? "text/plain; charset=utf-8" : artifact.MimeType);
-                artifact.ContentSha256 = reference.Sha256;
-                artifact.ContentByteLength = reference.ByteLength;
-                RememberArtifactBody(artifact);
-            }
-        }
-
-        private bool CanReuseArtifactBody(ChatArtifact artifact)
-        {
-            return artifact != null && artifact.ContentByteLength.HasValue &&
-                artifact.StorageContentByteLength.HasValue &&
-                artifact.ContentByteLength.Value == artifact.StorageContentByteLength.Value &&
-                artifact.StorageInlineTextTrusted &&
-                string.Equals(artifact.ContentSha256, artifact.StorageContentSha256, StringComparison.OrdinalIgnoreCase) &&
-                _blobs.MayHaveStoredReference(ArtifactBodyReference(artifact));
-        }
-
         private static ChatBlobReference ArtifactBodyReference(ChatArtifact artifact)
         {
             return artifact == null || !artifact.ContentByteLength.HasValue
@@ -59,41 +31,6 @@ namespace RNAssistant.Core.Storage
             artifact.StorageContentByteLength = artifact.ContentByteLength;
         }
 
-        private static void EnsureChartArtifacts(ChatSession session, IEnumerable<ChatMessage> messages = null)
-        {
-            if (session == null) return;
-            session.Artifacts = session.Artifacts ?? new List<ChatArtifact>();
-            foreach (var message in messages ?? session.Messages ?? new List<ChatMessage>())
-            {
-                var activity = message == null ? null : message.Activity;
-                JObject chart;
-                if (activity == null || !ChartArtifactPayload.TryParse(activity.DataJson, out chart)) continue;
-                message.ResourceRefs = message.ResourceRefs ?? new List<ResourceRef>();
-                var referencedIds = new HashSet<string>(
-                    ChatResourceUri.CurrentArtifactIds(session, message.ResourceRefs),
-                    StringComparer.OrdinalIgnoreCase);
-                var linked = session.Artifacts.LastOrDefault(item => item != null &&
-                    referencedIds.Contains(item.Id) &&
-                    string.Equals(item.Kind, ChatArtifactKinds.Chart, StringComparison.OrdinalIgnoreCase));
-                var normalized = chart.ToString(Formatting.None);
-                if (linked != null && string.Equals(linked.InlineText, normalized, StringComparison.Ordinal)) continue;
-                var artifact = new ChatArtifact
-                {
-                    Kind = ChatArtifactKinds.Chart,
-                    Title = (string)chart["title"] ?? (string)chart["Title"] ?? activity.Title ?? "Диаграмма",
-                    MimeType = "application/vnd.rnassistant.chart+json",
-                    SourceMessageId = message.Id,
-                    RunId = message.RunId,
-                    ParentArtifactId = linked == null ? null : linked.Id,
-                    Revision = linked == null ? 1 : Math.Max(1, linked.Revision + 1),
-                    InlineText = normalized
-                };
-                session.Artifacts.Add(artifact);
-                if (linked != null) RemoveArtifactReference(message, linked.Id);
-                message.ResourceRefs.Add(ChatResourceUri.CreateArtifactRevision(session, artifact));
-            }
-        }
-
         private void RebuildChartActivityProjection(ConversationMetadata metadata,
             IEnumerable<ChatMessage> messages, IEnumerable<ChatArtifact> artifacts)
         {
@@ -109,20 +46,6 @@ namespace RNAssistant.Core.Storage
                 if (artifact == null || !HydrateArtifact(metadata, artifact)) continue;
                 message.Activity.DataJson = artifact.InlineText;
             }
-        }
-
-        private static void RemoveArtifactReference(ChatMessage message, string artifactId)
-        {
-            if (message == null || message.ResourceRefs == null || string.IsNullOrWhiteSpace(artifactId)) return;
-            message.ResourceRefs.RemoveAll(reference =>
-            {
-                string ignoredSessionId;
-                string referencedArtifactId;
-                int ignoredRevision;
-                return ChatResourceUri.TryParseArtifactRevision(
-                    reference, out ignoredSessionId, out referencedArtifactId, out ignoredRevision) &&
-                    string.Equals(referencedArtifactId, artifactId, StringComparison.OrdinalIgnoreCase);
-            });
         }
 
         private void RebuildHtmlWorkspaceProjection(ChatSession session)
@@ -243,19 +166,5 @@ namespace RNAssistant.Core.Storage
                 .Select(group => group.Single())
                 .ToList();
         }
-
-        private static void EnsureUniqueArtifactIdentities(ChatSession session)
-        {
-            var ambiguous = (session == null ? new List<ChatArtifact>() : session.Artifacts ?? new List<ChatArtifact>())
-                .Where(item => item != null && !string.IsNullOrWhiteSpace(item.Id))
-                .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(group => group.Count() != 1);
-            if (ambiguous != null)
-            {
-                throw new InvalidOperationException(
-                    "Chat artifact identity is ambiguous and cannot be saved: " + ambiguous.Key);
-            }
-        }
-
     }
 }

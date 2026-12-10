@@ -12,7 +12,7 @@ using RNAssistant.Core.Services;
 namespace RNAssistant.Application.Conversations
 {
     // Owns intake and its durable transitions. Never edits the run's message list.
-    // ChatStore serializes appends and advances the SAME live session's storage cursor.
+    // The conversation journal advances the live session cursor on append.
     internal sealed class ConversationInboxService
     {
         internal sealed class AcceptedInput
@@ -827,8 +827,7 @@ namespace RNAssistant.Application.Conversations
             var bounded = _events as IConversationInputReadStore;
             if (bounded != null)
                 return bounded.ReadInputChanges(ConversationMetadata.From(session), afterSequence, session.Revision);
-            // The explicit ChatStore adapter lacks the indexed port. It still uses
-            // the validated legacy replay, rather than an implicit mixed read.
+            // Event-only fixtures reconstruct changes from their validated stream.
             var records = new ConversationInputJournal(_events).Read(session, false)
                 .Where(record => record.Event.Sequence > afterSequence).ToArray();
             foreach (var latest in records.Where(record => record.Change.Input != null)

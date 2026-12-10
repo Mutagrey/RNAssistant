@@ -26,9 +26,13 @@ namespace RNAssistant.Harness
 {
     internal static partial class Program
     {
-        private static AgentConversationScope OverviewScope(ChatStore store, ConversationInboxService inbox,
-            ChatSession source, AppDataPaths paths, Action loaded = null, Action started = null)
-        { return OverviewScope(new ChatConversationStoreAdapter(store), inbox, source, paths, loaded, started); }
+        private static ChatSession GroupChat(ChatStore store, string title, string document = "group-doc")
+        {
+            var session = store.CreateTransient("Excel", document, "Groups.xlsx", title);
+            session.DocumentAuthorityId = "doc_" + document;
+            session.Messages.Add(new ChatMessage { Role = "user", Content = "Preserve history " + title });
+            store.Save(session); return session;
+        }
 
         private static AgentConversationScope OverviewScope(IConversationStore store, ConversationInboxService inbox,
             ChatSession source, AppDataPaths paths, Action loaded = null, Action started = null)

@@ -64,20 +64,14 @@ namespace RNAssistant.Application.Conversations
             if (!membership && request.AgentIds != null || action != ChatGroupAction.Create && action != ChatGroupAction.Rename && request.Name != null)
                 throw new ArgumentException("Лишние параметры действия группы.");
             var ids = (request.AgentIds ?? new string[0]).Select(id => {
-                AgentChatAddress address;
-                if (domain.IsNative)
-                {
-                    if (inbox == null) throw new InvalidOperationException("Native groups require the bound Inbox owner.");
-                    address = inbox.FindAgent(source, id);
-                }
-                else { lock (_sync) address = FindAgent(source, id)?.Address; }
+                if (inbox == null) throw new InvalidOperationException("Groups require the bound Inbox owner.");
+                var address = inbox.FindAgent(source, id);
                 if (address == null) throw new AgentCommunicationException("agent_target_unavailable", "Участник отсутствует в каталоге этой области.");
                 return address.ChatId;
             }).ToArray();
             var result = domain.Change(source, new ChatGroupChange { Action = action, GroupId = named?.Id,
                 ExpectedRevision = named?.Revision, Name = request.Name, Members = ids }, operationId, dispatch, execution);
-            var current = result.Group == null ? null : domain.IsNative ? ConversationGroupService.View(result.Group) :
-                domain.Read(source).SingleOrDefault(item => item.Id == result.Group.Id);
+            var current = result.Group == null ? null : ConversationGroupService.View(result.Group);
             return new AgentGroupResult { Changed = result.Changed, AuthorityCommit = result.AuthorityCommit,
                 Groups = current == null ? new AgentGroupView[0] : new[] { ModelGroup(current) } };
         }

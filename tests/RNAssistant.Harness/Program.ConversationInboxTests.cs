@@ -121,7 +121,7 @@ namespace RNAssistant.Harness
         {
             WithTempPaths(paths =>
             {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel")); store.Save(session);
                 var inbox = new ConversationInboxService(events);
                 inbox.Submit(session, InboxInput("a", "first", InputDelivery.Queue));
@@ -210,7 +210,7 @@ namespace RNAssistant.Harness
             });
             WithTempPaths(paths =>
             {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel")); store.Save(session);
                 var inbox = new ConversationInboxService(events);
                 inbox.Submit(session, InboxInput("missing", "retained", InputDelivery.Queue));
@@ -243,9 +243,9 @@ namespace RNAssistant.Harness
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 var firstStore = new ChatStore(paths);
                 firstStore.Save(session);
-                var first = ConversationInboxService.AcquireShared(paths.Root, new ChatEventStoreAdapter(firstStore));
+                var first = ConversationInboxService.AcquireShared(paths.Root, firstStore);
                 var second = ConversationInboxService.AcquireShared(paths.Root,
-                    new ChatEventStoreAdapter(new ChatStore(paths)));
+                    new ChatStore(paths));
                 try
                 {
                     AssertTrue(ReferenceEquals(first, second), "controllers share one live inbox");
@@ -258,7 +258,7 @@ namespace RNAssistant.Harness
                     ConversationInboxService.ReleaseShared(paths.Root, first);
                 }
                 var restarted = ConversationInboxService.AcquireShared(paths.Root,
-                    new ChatEventStoreAdapter(new ChatStore(paths)));
+                    new ChatStore(paths));
                 try
                 {
                     AssertTrue(!ReferenceEquals(first, restarted), "last controller release drops live projection");
@@ -278,7 +278,7 @@ namespace RNAssistant.Harness
                 var store = new ChatStore(paths);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 store.Save(session);
-                var events = new ChatEventStoreAdapter(store);
+                var events = EventStore(store);
                 var inbox = new ConversationInboxService(events);
                 inbox.Submit(session, InboxInput("office", "Saved Office input", InputDelivery.Queue));
                 var officeAccepted = inbox.FindAccepted(session, "office",
@@ -305,7 +305,7 @@ namespace RNAssistant.Harness
                 var store = new ChatStore(paths);
                 var workspace = new WorkspaceStore(paths).Open(System.IO.Path.Combine(paths.Root, "receipt-recovery"));
                 var session = new WorkspaceStore(paths).CreateSession(ConversationStore(store), workspace, "Recovered input");
-                var events = new ChatEventStoreAdapter(store);
+                var events = EventStore(store);
                 var inbox = new ConversationInboxService(events);
                 AssertEqual(0, inbox.Snapshot(session).Items.Count, "Workspace inbox projection is already loaded");
                 var input = InboxInput("workspace", "Saved Workspace input", InputDelivery.Queue);
@@ -358,7 +358,7 @@ namespace RNAssistant.Harness
                 var word = NewSession(FakeOfficeAdapter.ForHost("Word"));
                 word.Id = excel.Id;
                 store.Save(word);
-                var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var inbox = new ConversationInboxService(store);
                 inbox.Submit(excel, InboxInput("same", "Excel input", InputDelivery.Queue));
                 inbox.Submit(word, InboxInput("same", "Word input", InputDelivery.Queue));
                 AssertEqual("Excel input", inbox.Snapshot(excel).Items.Single().Text,
@@ -415,7 +415,7 @@ namespace RNAssistant.Harness
             {
                 var store = new ChatStore(paths);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel")); store.Save(session);
-                var events = new InboxFailingEvents(new ChatEventStoreAdapter(store));
+                var events = new InboxFailingEvents(store);
                 var inbox = new ConversationInboxService(events);
                 inbox.Submit(session, InboxInput("a", "retained", InputDelivery.Queue));
                 events.Fail = true;
@@ -430,7 +430,7 @@ namespace RNAssistant.Harness
         {
             WithTempPaths(paths =>
             {
-                var store = new ChatStore(paths); var events = new ChatEventStoreAdapter(store);
+                var store = new ChatStore(paths); var events = EventStore(store);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel")); store.Save(session);
                 var inbox = new ConversationInboxService(events); inbox.Bind(session);
                 inbox.Submit(session, InboxInput("a", "steer", InputDelivery.Steer, "doc-1"));
@@ -475,7 +475,7 @@ namespace RNAssistant.Harness
                     KernelState = new AgentRunState(new RunSummary("run-1", "turn-1", RunLifecycle.Running,
                         new ToolCounts(), 1, 0, "", null, null), new AgentRunLimits(4, 4)) };
                 store.Save(session);
-                var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var inbox = new ConversationInboxService(store);
                 inbox.Bind(session);
                 var steer = InboxInput("steer", "change active run", InputDelivery.Steer);
                 steer.AcceptedRunId = "run-1";
@@ -523,7 +523,7 @@ namespace RNAssistant.Harness
                     KernelState = new AgentRunState(new RunSummary("run-2", "turn-2", RunLifecycle.AwaitingConfirmation,
                         new ToolCounts(), 1, 1, "Confirm", null, pending), new AgentRunLimits(4, 4)) };
                 store.Save(session);
-                var events = new ChatEventStoreAdapter(store);
+                var events = EventStore(store);
                 var inbox = new ConversationInboxService(events);
                 var steer = InboxInput("pending-steer", "another approach", InputDelivery.Steer);
                 steer.AcceptedRunId = "run-2"; steer.PendingId = "pending-1";
@@ -622,7 +622,7 @@ namespace RNAssistant.Harness
                 var store = new ChatStore(paths);
                 var session = NewSession(FakeOfficeAdapter.ForHost("Excel"));
                 store.Save(session);
-                var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var inbox = new ConversationInboxService(store);
                 var runs = new ConversationRunOwner(ConversationLeaseService.ForOffice(paths));
                 var application = new ConversationApplicationService(inbox, runs);
                 var port = new ConversationQueueFake(inbox, store);

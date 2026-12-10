@@ -27,8 +27,7 @@ namespace RNAssistant.MockDemo
                 var adapter = FakeOfficeAdapter.ForHost("Excel");
                 var identities = new DocumentAuthorityRegistry(paths);
                 var authority = identities.Resolve(adapter.HostName, adapter.RuntimeDocumentKey, adapter.DocumentPathValue).Id;
-                var legacy = new ChatStore(paths);
-                IConversationStore old = new ChatConversationStoreAdapter(legacy);
+                IConversationStore old = new ChatStore(paths);
                 var officeChat = old.CreateTransient(adapter.HostName, adapter.DocumentKey, adapter.DocumentTitle, "Previous Office conversation");
                 officeChat.DocumentAuthorityId = authority; officeChat.DocumentPath = adapter.DocumentPathValue;
                 officeChat.Messages.AddRange(new[] { new ChatMessage { Role = "user", Content = "Previous Office question" },
@@ -91,15 +90,8 @@ namespace RNAssistant.MockDemo
                     var officeCatalog = (await Request("listChats", new JObject()).ConfigureAwait(false))["payload"];
                     if (!((JArray)officeCatalog["chats"]).Any(value => (string)(value["Id"] ?? value["id"]) == officeChat.Id))
                         throw new Exception("Imported Office history must appear in the ordinary catalog.");
-                    var workspaceSummary = ((JArray)officeCatalog["chats"]).Single(value =>
-                        (string)(value["Id"] ?? value["id"]) == workspaceChat.Id);
-                    if ((string)(workspaceSummary["WorkspaceId"] ?? workspaceSummary["workspaceId"]) != workspace.WorkspaceId)
-                        throw new Exception("A mixed Office/Workspace catalog must preserve the exact Workspace identity in its summary.");
-                    var workspaceGroups = ((JArray)officeCatalog["groupScopes"]).Single(value =>
-                        (string)value["workspaceId"] == workspace.WorkspaceId);
-                    if ((string)workspaceGroups["host"] != "Workspace" ||
-                        (string)workspaceGroups["documentKey"] != workspace.WorkspaceId || workspaceGroups["error"] != null)
-                        throw new Exception("The mixed catalog must read groups from the retained Workspace scope without substituting the Office document.");
+                    if (((JArray)officeCatalog["chats"]).Any(value => (string)(value["Id"] ?? value["id"]) == workspaceChat.Id))
+                        throw new Exception("Workspace history appeared in the Office document catalog.");
                     var detail = (await Request("getChatState", new JObject { ["chatId"] = officeChat.Id }).ConfigureAwait(false))["payload"];
                     if (!detail.ToString().Contains("Previous Office question") || !detail.ToString().Contains("Previous Office answer"))
                         throw new Exception("The ordinary chat view must read the transferred messages.");
@@ -123,11 +115,18 @@ namespace RNAssistant.MockDemo
                     var ordinaryPlugins = (JArray)(await Request("getPlugins", new JObject()).ConfigureAwait(false))["payload"]["items"];
                     if (ordinaryPlugins.Count != 1 || (string)ordinaryPlugins[0]["name"] != "Previous plugin name")
                         throw new Exception("Imported registration must appear in the ordinary plugin catalog.");
-                    var projects = (JArray)(await Request("getProjectChats", new JObject()).ConfigureAwait(false))["payload"]["projects"];
-                    var restoredProject = projects.Single(value => (string)value["workspaceId"] == workspace.WorkspaceId);
+                    var projectCatalog = (await Request("getProjectChats", new JObject()).ConfigureAwait(false))["payload"];
+                    var restoredProject = ((JArray)projectCatalog["projects"]).Single(value => (string)value["workspaceId"] == workspace.WorkspaceId);
+                    var workspaceSummary = ((JArray)restoredProject["chats"]).Single(value =>
+                        (string)(value["Id"] ?? value["id"]) == workspaceChat.Id);
                     if ((string)restoredProject["pluginId"] != pluginId ||
-                        !((JArray)restoredProject["chats"]).Any(value => (string)(value["Id"] ?? value["id"]) == workspaceChat.Id))
-                        throw new Exception("Imported plugin conversation must return to its ordinary workspace tree.");
+                        (string)(workspaceSummary["WorkspaceId"] ?? workspaceSummary["workspaceId"]) != workspace.WorkspaceId)
+                        throw new Exception("Imported plugin conversation must return to its exact workspace tree.");
+                    var workspaceGroups = ((JArray)projectCatalog["groupScopes"]).Single(value =>
+                        (string)value["workspaceId"] == workspace.WorkspaceId);
+                    if ((string)workspaceGroups["host"] != "Workspace" ||
+                        (string)workspaceGroups["documentKey"] != workspace.WorkspaceId || (string)workspaceGroups["error"] != null)
+                        throw new Exception("Project groups must use the retained Workspace scope.");
                 }
                 if (retained.Any(pair => !File.Exists(pair.Key) || !pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))))
                     throw new Exception("Migration rewrote retained legacy or source files.");

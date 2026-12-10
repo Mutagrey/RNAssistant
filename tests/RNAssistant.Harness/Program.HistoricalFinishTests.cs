@@ -71,7 +71,7 @@ namespace RNAssistant.Harness
             internal FinishAdmission Finish(string reference, string[] delivered = null,
                 ConversationAssessment assessment = ConversationAssessment.Satisfied)
             {
-                return ConversationFinishEvidenceAdmission.Evaluate(new ChatEventStoreAdapter(Store), Session,
+                return ConversationFinishEvidenceAdmission.Evaluate(Store, Session,
                     Run.RunId, Run.TurnId, Calls, reference == null ? new ConversationResultClaim[0] :
                         new[] { new ConversationResultClaim("Inspect the requested source.", new[] { reference }, assessment) },
                     Blobs, delivered ?? (reference == null ? new string[0] : new[] { reference }));

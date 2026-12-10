@@ -1,5 +1,16 @@
 # Current-to-target migration map
 
+## Legacy chat fixtures — 2026-12-10
+
+Core reads legacy archives for recovery, import and CAS. Active chat writes use
+`ConversationJournalRouter`. Group changes use `ConversationGroupService` and
+`ResourceJournal`. The former conversation and event adapters are removed.
+
+Harness and MockDemo share the [legacy test partials](../../tests/RNAssistant.Testing/LegacyStorage/ChatStore.Fixture.cs).
+Migrate behaviour tests to scoped journals as their fixtures are updated. Remove
+each legacy helper after its final consumer moves. Archive tests still need a way
+to construct historical streams. [Storage composition](../session-events.md#storage-v2-production-composition--2026-11-16)
+
 ## Addressed native chat rename — 2026-11-16
 
 Owner: `ConversationCatalogAccess`, `ChatRenameToolHandler` and

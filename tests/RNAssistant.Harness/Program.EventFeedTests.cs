@@ -25,7 +25,7 @@ namespace RNAssistant.Harness
                     writer.AppendTrace(session, SessionEventTypes.AssistantChunk, new { index }, "private body", "text/plain", null, null, null);
                 var highWater = ConversationEventFeed.Cursor(session);
                 var reader = new ChatStore(paths);
-                var feed = new ConversationEventFeed(new ChatEventStoreAdapter(reader));
+                var feed = new ConversationEventFeed(reader);
                 var cursor = initial;
                 var notices = new List<ConversationEventNotice>();
                 do
@@ -58,7 +58,7 @@ namespace RNAssistant.Harness
                 var writer = new ChatStore(paths);
                 var session = writer.Create("Word", "event-feed-integrity", "Events.docx", "Original");
                 var initial = ConversationEventFeed.Cursor(session);
-                var feed = new ConversationEventFeed(new ChatEventStoreAdapter(new ChatStore(paths)));
+                var feed = new ConversationEventFeed(new ChatStore(paths));
                 AssertTrue(!feed.Read(ConversationMetadata.From(session), initial).ResyncRequired, "warm the validated prefix");
                 var path = SessionEventFile(paths, session);
                 writer.AppendTrace(session, SessionEventTypes.AssistantChunk, new { index = 1 }, null, null, null, null, null);
@@ -159,7 +159,7 @@ namespace RNAssistant.Harness
             {
                 var store = new ChatStore(paths);
                 var session = store.Create("Word", "event-feed-subscribe", "Events.docx", "Events");
-                var feed = new ConversationEventFeed(new ChatEventStoreAdapter(store));
+                var feed = new ConversationEventFeed(store);
                 var entered = new TaskCompletionSource<bool>();
                 var release = new TaskCompletionSource<bool>();
                 var delivered = 0;

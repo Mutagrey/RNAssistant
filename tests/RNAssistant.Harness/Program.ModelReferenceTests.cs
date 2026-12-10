@@ -39,7 +39,7 @@ namespace RNAssistant.Harness
                 session.LastRun = new ChatRunRecord { RunId = summary.RunId, TurnId = summary.TurnId };
                 var ids = new List<string>();
                 Func<ConversationResultClaim[], string[], FinishAdmission> finish = (claims, delivered) =>
-                    ConversationFinishEvidenceAdmission.Evaluate(new ChatEventStoreAdapter(store),
+                    ConversationFinishEvidenceAdmission.Evaluate(store,
                         session, summary.RunId, summary.TurnId, ids, claims, new ChatBlobStore(paths), delivered);
                 for (var i = 1; i <= 3; i++)
                 {
@@ -137,7 +137,7 @@ namespace RNAssistant.Harness
                         Presentation = ContextPresentationKind.Summary } } }, "{}", "application/json", summary.RunId, summary.TurnId, null);
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(store), new ChatBlobStore(paths), plane);
+                    var inspector = new ModelContextInspectorService(store, new ChatBlobStore(paths), plane);
                     var detail = inspector.Query(ConversationMetadata.From(reopened), new ModelContextQuery { Alias = "e2" }, CancellationToken.None);
                     AssertEqual("E2", detail.SelectedAlias, "Inspector lookup displays canonical evidence case");
                     AssertEqual("E2", detail.EligibleEvidence.Single().Alias, "a folded assistant receipt can deliver eligible evidence");
@@ -470,7 +470,7 @@ namespace RNAssistant.Harness
                     "failed candidate cannot skip or overwrite a version");
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(store), new ChatBlobStore(paths), plane);
+                    var inspector = new ModelContextInspectorService(store, new ChatBlobStore(paths), plane);
                     var rows = inspector.Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = trace.EventId }, CancellationToken.None).Resources;
                     AssertTrue(rows.Select(row => row.Alias).OrderBy(alias => alias, StringComparer.Ordinal)
                         .SequenceEqual(new[] { "R1@v1", "R1@v2", "R1@v3" }),
@@ -491,7 +491,7 @@ namespace RNAssistant.Harness
                     "{}", "application/json", "old-run", "old-turn", null);
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(store), new ChatBlobStore(paths), plane);
+                    var inspector = new ModelContextInspectorService(store, new ChatBlobStore(paths), plane);
                     var rows = inspector.Query(ConversationMetadata.From(old), new ModelContextQuery { RequestEventId = oldRequest.EventId }, CancellationToken.None).Resources;
                     AssertTrue(rows.Count == 2 && rows.All(row => row.Alias == null),
                         "unbound historical revisions remain separate and visible without invented labels");
@@ -527,14 +527,14 @@ namespace RNAssistant.Harness
                     "{}", "application/json", summary.RunId, summary.TurnId, null);
                 using (var plane = new ResourceDataPlaneService(new ResourceGatewayService()))
                 {
-                    var inspector = new ModelContextInspectorService(new ChatEventStoreAdapter(store), new ChatBlobStore(paths), plane);
+                    var inspector = new ModelContextInspectorService(store, new ChatBlobStore(paths), plane);
                     AssertEqual("T1", inspector.Query(ConversationMetadata.From(session), new ModelContextQuery { RequestEventId = trace.EventId },
                         CancellationToken.None).Operations.Single().Alias, "Inspector shares the persisted execution alias");
                 }
                 var stale = new ChatStore(paths).Load(session.Id);
                 var expected = new[] { call.ToolCallId };
                 Func<string, string[], FinishAdmission> evaluate = (reference, delivered) => ConversationFinishEvidenceAdmission.Evaluate(
-                    new ChatEventStoreAdapter(store), session, summary.RunId, summary.TurnId,
+                    store, session, summary.RunId, summary.TurnId,
                     expected, new[] { new ConversationResultClaim("Read.", new[] { reference }, ConversationAssessment.Satisfied) },
                     new ChatBlobStore(paths), delivered);
                 AssertTrue(call.EvidenceReference == null, "accepted call is never evidence");

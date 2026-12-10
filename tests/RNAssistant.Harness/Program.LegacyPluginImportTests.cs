@@ -31,7 +31,7 @@ namespace RNAssistant.Harness
         {
             var fixture = new LegacyPluginImportFixture { Authority = new ResourceAuthorityStore(paths),
                 Blobs = new ChatBlobStore(paths, () => protector) };
-            var old = new ChatConversationStoreAdapter(new ChatStore(paths, () => protector));
+            IConversationStore old = new ChatStore(paths, () => protector);
             var mutations = new ResourceMutationJournal(paths);
             var files = new WorkspaceFileService(paths, fixture.Authority, fixture.Authority, mutations);
             fixture.Store = new PluginStore(paths, old, fixture.Authority, mutations, files, fixture.Blobs);

@@ -97,7 +97,7 @@ namespace RNAssistant.Harness
         private static void AgentCorrelatedRepliesAndRecovery()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService();
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B"); var c = AgentChat(store, "C");
                 foreach (var session in new[] { a, b, c }) RegisterAgent(service, AgentEndpoint(session, inbox));
@@ -130,7 +130,7 @@ namespace RNAssistant.Harness
                     "intake wakes the exact multi-request wait");
                 foreach (var pending in inbox.TakeRunInput(a)) ApplyPeerInput(store, inbox, a, pending);
                 inbox.End(a, true, false);
-                a = store.Load(a.Id); inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                a = store.Load(a.Id); inbox = new ConversationInboxService(store);
                 service = new AgentCommunicationService(); service.Register(StoredAgentScope(store, inbox, a));
                 BindPeerWait(inbox, a, "explicit-new-run");
                 var recovered = WaitForAgentTest(service, inbox, a, 20, "explicit-new-run", 1, CancellationToken.None,
@@ -144,7 +144,7 @@ namespace RNAssistant.Harness
         private static void AgentReplyIdentityAndCausality()
         {
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService();
                 var a = AgentChat(store, "A"); var b = AgentChat(store, "B"); var c = AgentChat(store, "C");
                 foreach (var session in new[] { a, b, c }) RegisterAgent(service, AgentEndpoint(session, inbox));
@@ -184,7 +184,7 @@ namespace RNAssistant.Harness
         {
             foreach (var kind in new[] { "human", "policy", "peer" })
             WithTempPaths(paths => {
-                var store = new ChatStore(paths); var inbox = new ConversationInboxService(new ChatEventStoreAdapter(store));
+                var store = new ChatStore(paths); var inbox = new ConversationInboxService(store);
                 var service = new AgentCommunicationService(); var a = AgentChat(store, "A"); var b = AgentChat(store, "B");
                 foreach (var session in new[] { a, b }) RegisterAgent(service, AgentEndpoint(session, inbox));
                 BindPeerWait(inbox, a, auto: kind == "policy");

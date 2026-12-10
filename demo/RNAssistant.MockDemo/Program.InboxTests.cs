@@ -174,7 +174,7 @@ namespace RNAssistant.MockDemo
                 responses.Enqueue(tool("core.tools.read", new { id = "excel.sheet.add" }));
                 responses.Enqueue(tool("excel.sheet.add", new { name = "ApprovedSheet" }));
                 await SubmitAndWaitAsync(controller, "Create sheet", id);
-                var store = new ChatStore(paths);
+                var store = AddressedChats(paths);
                 var pending = store.Load(id).LastRun.KernelState.Summary.PendingConfirmation;
                 if (pending == null || adapter.HasSheet("ApprovedSheet")) throw new Exception("write bypassed approval");
                 var controls = controller.GetSettings().Settings;
@@ -280,11 +280,11 @@ namespace RNAssistant.MockDemo
                 before = calls;
                 var cancelled = controller.CancelAgentTool(pending.PendingId, id);
                 var cancelledSession = store.Load(id);
-                var cancellation = store.ReadEvents(cancelledSession.Host, cancelledSession.DocumentKey, id)
-                    .Last(item => item.Type == SessionEventTypes.SessionCommit);
+                var cancellation = cancelledSession.Messages.SingleOrDefault(message =>
+                    message.ToolCallId == pending.Call.Id && message.ToolName == pending.Call.Name &&
+                    message.ExecutionProgress != null);
                 if (cancelled.RunViewState.Lifecycle != "cancelled" || calls != before || adapter.HasSheet("UserCancelledSheet") ||
-                    !cancellation.Data["Operations"].Any(op => (string)op["Type"] == SessionOperationTypes.ToolResultRecorded &&
-                        (string)op["Data"]?["Value"]?["ToolCallId"] == pending.Call.Id))
+                    cancellation == null)
                     throw new Exception("user cancellation lost its explicit result or dispatched a tool");
                 Console.WriteLine("PASS unified controller: direct answer, approval/restart, Plan/Deny artifacts, typed CAS questions/restart, idempotent answers, stale/conflicting input rejected, policy change cancels pending");
                 return 0;
@@ -331,7 +331,7 @@ namespace RNAssistant.MockDemo
                     Text = "queued-marker", Delivery = InputDelivery.Queue }, null, null);
                 controller.SubmitChatInput(new SubmitChatInputPayload { ChatId = chatId, OperationId = "steer-marker",
                     Text = "steer-marker", Delivery = InputDelivery.Steer,
-                    SteerRunId = new ChatStore(AppDataPaths.CreateForRoot(root)).Load(chatId).LastRun.RunId,
+                    SteerRunId = AddressedChats(AppDataPaths.CreateForRoot(root)).Load(chatId).LastRun.RunId,
                     ResourceDraftIds = new System.Collections.Generic.List<string> { attachment.Resource.Id, selection.Resource.Id } }, null, null);
                 if (await Task.WhenAny(run, Task.Delay(10000)) != run) throw new Exception("steered run stalled");
                 await run;
@@ -341,7 +341,7 @@ namespace RNAssistant.MockDemo
                 if (!sawSteer) throw new Exception("materialized model request omitted steer");
                 var inbox = controller.GetChatInbox(chatId);
                 if (inbox.Items.Count != 0) throw new Exception("queue not drained: " + inbox.PauseReason + "; " +
-                    new ChatStore(AppDataPaths.CreateForRoot(root)).Load(chatId).LastRun.KernelState.Summary.AssistantMessage);
+                    AddressedChats(AppDataPaths.CreateForRoot(root)).Load(chatId).LastRun.KernelState.Summary.AssistantMessage);
                 var chat = controller.GetChatState(chatId);
                 var json = Newtonsoft.Json.JsonConvert.SerializeObject(chat);
                 if (!json.Contains("queued-marker") || !json.Contains("steer-marker")) throw new Exception("messages missing from durable chat");
@@ -405,7 +405,7 @@ namespace RNAssistant.MockDemo
                     Text = "cross-queue", Delivery = InputDelivery.Queue }, null, null);
                 sender.SubmitChatInput(new SubmitChatInputPayload { ChatId = chatId, OperationId = "cross-steered",
                     Text = "cross-steer", Delivery = InputDelivery.Steer,
-                    SteerRunId = new ChatStore(paths).Load(chatId).LastRun.RunId }, null, null);
+                    SteerRunId = AddressedChats(paths).Load(chatId).LastRun.RunId }, null, null);
                 if (sender.GetChatInbox(chatId).Items.Count != 2 || owner.GetChatInbox(chatId).Items.Count != 2)
                     throw new Exception("Controllers did not project the same pending inputs.");
                 if (await Task.WhenAny(cancelled.Task, Task.Delay(5000)) != cancelled.Task)
