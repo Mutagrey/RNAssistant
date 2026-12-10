@@ -128,9 +128,14 @@ namespace RNAssistant.Core.Models
         public List<string> RelatedArtifactIds { get; set; }
         public DateTime CreatedUtc { get; set; }
 
+        internal ChatArtifact ShallowCopy()
+        {
+            return (ChatArtifact)MemberwiseClone();
+        }
+
         public ChatArtifact CopyMetadata()
         {
-            var copy = (ChatArtifact)MemberwiseClone();
+            var copy = ShallowCopy();
             copy.InlineText = null;
             copy.StorageInlineTextTrusted = false; copy.StorageContentSha256 = null; copy.StorageContentByteLength = null;
             copy.RelatedArtifactIds = new List<string>(RelatedArtifactIds ?? new List<string>());

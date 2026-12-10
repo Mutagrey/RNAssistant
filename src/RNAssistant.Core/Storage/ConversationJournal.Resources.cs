@@ -176,12 +176,18 @@ namespace RNAssistant.Core.Storage
         {
             // Local creation time was presentation metadata in the retiring Store.
             // It is now derived from the upload, never a second persisted artifact.
-            var copy = JsonConvert.DeserializeObject<ChatArtifact>(JsonConvert.SerializeObject(actual));
+            var copy = actual.ShallowCopy();
             if (expected.Kind != ChatArtifactKinds.Attachment && expected.Kind != ChatArtifactKinds.Image)
             {
-                if (copy.InlineText != null && (Tools.TextPatternEngine.Sha256(copy.InlineText) != expected.ContentSha256 ||
-                    System.Text.Encoding.UTF8.GetByteCount(copy.InlineText) != expected.ContentByteLength))
-                    throw new InvalidDataException("Artifact text differs from its published snapshot.");
+                if (actual.InlineText != null)
+                {
+                    var encoding = DocumentArtifactStore.FileEncoding(expected);
+                    var matches = encoding != null
+                        ? DocumentArtifactStore.MatchesFileText(expected, encoding, actual.InlineText)
+                        : Tools.TextPatternEngine.Sha256(actual.InlineText) == expected.ContentSha256 &&
+                          System.Text.Encoding.UTF8.GetByteCount(actual.InlineText) == expected.ContentByteLength;
+                    if (!matches) throw new InvalidDataException("Artifact text differs from its published snapshot.");
+                }
                 // Message links are retained on the message, not rewritten into resource provenance.
                 copy.InlineText = null;
                 if (expected.Kind == ChatArtifactKinds.PlanDocument)

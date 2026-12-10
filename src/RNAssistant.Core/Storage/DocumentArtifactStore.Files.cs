@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
 using RNAssistant.Core.Models;
@@ -65,21 +66,30 @@ namespace RNAssistant.Core.Storage
             { throw new InvalidDataException("The file encoding is unsupported or invalid.", error); }
         }
 
+        internal static bool MatchesFileText(ChatArtifact snapshot, string encoding, string text)
+        {
+            // The snapshot pins the original bytes, including any encoding preamble.
+            var codec = FileCodec(encoding, true);
+            try
+            {
+                if ((long)codec.GetByteCount(text) + codec.GetPreamble().Length != snapshot.ContentByteLength)
+                    return false;
+                using (var hash = SHA256.Create())
+                {
+                    using (var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write))
+                    using (var writer = new StreamWriter(stream, codec))
+                        writer.Write(text);
+                    return BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant() == snapshot.ContentSha256;
+                }
+            }
+            catch (EncoderFallbackException) { return false; }
+        }
+
         public static byte[] EncodeFileText(string text, string encoding)
         {
             if (text == null) throw new InvalidDataException("The file text is unavailable.");
-            Encoding codec;
-            byte[] bom;
-            switch (encoding)
-            {
-                case "utf8": codec = new UTF8Encoding(false, true); bom = new byte[0]; break;
-                case "utf8-bom": codec = new UTF8Encoding(false, true); bom = new byte[] { 0xef, 0xbb, 0xbf }; break;
-                case "utf16-le-bom": codec = new UnicodeEncoding(false, true, true); bom = new byte[] { 0xff, 0xfe }; break;
-                case "utf16-be-bom": codec = new UnicodeEncoding(true, true, true); bom = new byte[] { 0xfe, 0xff }; break;
-                case "utf32-le-bom": codec = new UTF32Encoding(false, true, true); bom = new byte[] { 0xff, 0xfe, 0, 0 }; break;
-                case "utf32-be-bom": codec = new UTF32Encoding(true, true, true); bom = new byte[] { 0, 0, 0xfe, 0xff }; break;
-                default: throw new InvalidDataException("The file encoding is unsupported.");
-            }
+            var codec = FileCodec(encoding, true);
+            var bom = codec.GetPreamble();
             try
             {
                 var content = codec.GetBytes(text);

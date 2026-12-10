@@ -24,7 +24,7 @@ namespace RNAssistant.Harness
             {
                 var session = NewSession(adapter);
                 session.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var store = new ChatStore(FixturePaths.Value);
+                var artifacts = HtmlFixtureOwner(executor);
                 var tools = executor.GetControllerTools().ToList();
                 var source = "<!doctype html><main>Пример🙂 before</main><script>window.run()</script>";
                 var created = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write,
@@ -93,14 +93,15 @@ namespace RNAssistant.Harness
                 var history = ArtifactLibraryProjectionService.History(session, new ArtifactLibraryHistoryRequest
                 { ChatId = session.Id, ExpectedSessionRevision = session.Revision, HeadArtifactId = head.ArtifactId });
                 AssertEqual(2, history.Items.Count, "both exact HTML revisions remain accessible");
-                store.Save(session);
-                var restarted = store.Load(session.Id);
+                var store = OpenDocumentJournal(FixturePaths.Value, session);
+                store.Commit(session, new ConversationCommit(session.Messages));
+                var restarted = OpenDocumentJournal(FixturePaths.Value, session).Load(session.Id);
                 assertSource(restarted, restarted.Artifacts.Single(item => item.Id == original.Id), source);
                 assertSource(restarted, restarted.Artifacts.Single(item => item.Id == latest.Id), changed);
 
                 var uploadedText = source + new string('x', 33000);
                 var bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(uploadedText)).ToArray();
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), store.DocumentArtifacts);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), artifacts);
                 var draft = ingestion.Stage(ConversationMetadata.From(session), "copy.htm", "text/html", bytes);
                 var message = new ChatMessage { Role = "user", Attachments = ingestion.LoadDrafts(session, new[] { draft.Id }).ToList() };
                 session.Messages.Add(message);
@@ -113,23 +114,27 @@ namespace RNAssistant.Harness
                 var copy = session.Artifacts.Single(item => item.Title == "copy.htm" && item.Kind == ChatArtifactKinds.File);
                 AssertEqual("text/html", copy.MimeType, "copied HTML retains its MIME type");
                 assertSource(session, copy, uploadedText);
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, copy))
+                AssertTrue(artifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, copy))
                     .SequenceEqual(bytes), "source viewing preserves UTF-16 file bytes");
                 AssertEqual(ArtifactLibraryResourceClasses.ImmutableOriginal,
                     ArtifactLibraryProjectionService.Project(session).Heads.Single(item => item.ArtifactId == upload.Id).ResourceClass,
                     "uploaded originals retain their separate viewer and import policy");
                 var rawHash = copy.ContentSha256;
-                store.Save(session);
-                restarted = new ChatStore(FixturePaths.Value).Load(session.Id);
+                store.Commit(session, new ConversationCommit(new[] { message }));
+                restarted = OpenDocumentJournal(FixturePaths.Value, session).Load(session.Id);
                 var retained = restarted.Artifacts.Single(item => item.Id == copy.Id);
                 AssertTrue(retained.InlineText == null, "opening a chat leaves authored file bodies lazy");
-                AssertTrue(store.LoadArtifactBody(restarted, copy.Id), "explicit authored-file read uses its owner");
+                AssertTrue(((IConversationArtifactBodyReader)store).LoadArtifactBody(restarted, copy.Id), "explicit authored-file read uses its owner");
                 AssertEqual(uploadedText, retained.InlineText, "UTF-16 text survives restart");
-                store.Save(restarted);
-                restarted = new ChatStore(FixturePaths.Value).Load(session.Id);
+                retained.InlineText = uploadedText.Replace("before", "tamper");
+                var mismatch = RuntimeThrows<System.IO.InvalidDataException>(() => store.Commit(restarted, new ConversationCommit()));
+                AssertContains(mismatch.Message, "Artifact text differs", "same-length changes fail snapshot validation");
+                retained.InlineText = uploadedText;
+                store.Commit(restarted, new ConversationCommit());
+                restarted = OpenDocumentJournal(FixturePaths.Value, session).Load(session.Id);
                 retained = restarted.Artifacts.Single(item => item.Id == copy.Id);
                 AssertEqual(rawHash, retained.ContentSha256, "saving decoded text cannot replace original bytes");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(restarted, ChatResourceUri.CreateArtifactRevision(restarted, retained))
+                AssertTrue(artifacts.ExportBytes(restarted, ChatResourceUri.CreateArtifactRevision(restarted, retained))
                     .SequenceEqual(bytes), "UTF-16 BOM and bytes survive hydration and another save");
                 assertSource(restarted, retained, uploadedText);
                 assertPromptTargets(restarted);
@@ -140,19 +145,18 @@ namespace RNAssistant.Harness
                 AssertTrue(utf16Patch.Success, "UTF-16 authored patch: " + utf16Patch.Message);
                 var utf16After = session.Artifacts.Single(item => item.Kind == ChatArtifactKinds.File && item.Title == "copy.htm" && item.Revision == 2);
                 var utf16Text = uploadedText.Replace("before", "after");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, utf16After))
+                AssertTrue(artifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, utf16After))
                     .SequenceEqual(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(utf16Text))), "patch preserves UTF-16 BOM, untouched bytes and absent final newline");
-                var authorityStore = new ResourceAuthorityStore(FixturePaths.Value);
-                var authority = new ResourceAuthorityService(authorityStore, authorityStore, new ResourceMutationJournal(FixturePaths.Value), new ChatBlobStore(FixturePaths.Value));
+                var authority = executor.ResourceAuthority;
                 AssertEqual(utf16Text, PatchChangesProjection.ReadSource(authority, ChatResourceUri.CreateArtifactRevision(session, utf16After), 128000), "retained decoded after-source exists without a follow-up model read");
                 var rawPath = System.IO.Path.Combine(FixturePaths.Value.ChatBlobDirectory,
                     rawHash.Substring(0, 2), rawHash + ".blob");
                 System.IO.File.Move(rawPath, rawPath + ".held");
                 try
                 {
-                    restarted = new ChatStore(FixturePaths.Value).Load(session.Id);
+                    restarted = OpenDocumentJournal(FixturePaths.Value, session).Load(session.Id);
                     AssertTrue(restarted != null, "a missing authored body does not hide the conversation");
-                    AssertTrue(!store.LoadArtifactBody(restarted, copy.Id), "missing exact body cannot silently fall back");
+                    AssertTrue(!((IConversationArtifactBodyReader)store).LoadArtifactBody(restarted, copy.Id), "missing exact body cannot silently fall back");
                 }
                 finally { System.IO.File.Move(rawPath + ".held", rawPath); }
             });
@@ -164,8 +168,8 @@ namespace RNAssistant.Harness
             {
                 var session = NewSession(adapter);
                 session.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var store = new ChatStore(FixturePaths.Value);
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), store.DocumentArtifacts);
+                var artifacts = HtmlFixtureOwner(executor);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), artifacts);
                 var tools = executor.GetControllerTools().ToList();
                 var codecs = new Encoding[] { new UTF8Encoding(false, true), new UTF8Encoding(true, true),
                     new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true),
@@ -201,7 +205,7 @@ namespace RNAssistant.Harness
                     AssertTrue(unseen.Outcome == ToolExecutionOutcome.Error && !unseen.MayHaveDispatched,
                         "unobserved second hunk rejects the whole file: " + unseen.Result.DataJson);
                     AssertEqual(ToolRetryPolicy.RefreshRequired, unseen.Recovery.RetryPolicy, "partial file refusal requires a fresh relevant read");
-                    AssertTrue(store.DocumentArtifacts.ExportBytes(session, exact).SequenceEqual(codec.GetPreamble().Concat(codec.GetBytes(source))),
+                    AssertTrue(artifacts.ExportBytes(session, exact).SequenceEqual(codec.GetPreamble().Concat(codec.GetBytes(source))),
                         "preparation never changes the original snapshot");
                     var pending = prepare(Command("core.patch", "targets", body), evidence);
                     AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, pending.Record.Outcome, "observed range prepares: " + pending.Record.Result?.DataJson);
@@ -209,10 +213,18 @@ namespace RNAssistant.Harness
                     AssertEqual(ToolExecutionOutcome.Ok, result.Outcome, "prepared streamed patch executes: " + result.Result.DataJson);
                     var after = result.ResourceEffect.Targets.Single().After;
                     var expected = source.Replace("old = 1", "new = 22");
-                    AssertTrue(store.DocumentArtifacts.ExportBytes(session, executor.ResourceGateway.ResolveIntentTarget(session, JsonConvert.DeserializeObject<PatchBatchResult>(result.Result.DataJson).Targets.Single().CurrentTarget).Reference).SequenceEqual(codec.GetPreamble().Concat(codec.GetBytes(expected))),
+                    var currentTarget = JsonConvert.DeserializeObject<PatchBatchResult>(result.Result.DataJson).Targets.Single().CurrentTarget;
+                    AssertTrue(!string.IsNullOrWhiteSpace(currentTarget), "confirmed patch returns the next semantic target");
+                    var snapshot = executor.ResourceGateway.ResolveIntentTarget(session, currentTarget).Reference;
+                    AssertTrue(artifacts.ExportBytes(session, snapshot).SequenceEqual(codec.GetPreamble().Concat(codec.GetBytes(expected))),
                         "UTF-8/16/32, BOM, mixed EOLs, astral characters and absent final newline stay exact: " + i);
-                    var authorityStore = new ResourceAuthorityStore(FixturePaths.Value);
-                    var authority = new ResourceAuthorityService(authorityStore, authorityStore, new ResourceMutationJournal(FixturePaths.Value), new ChatBlobStore(FixturePaths.Value));
+                    var reader = NewSession(adapter);
+                    reader.DocumentAuthorityId = session.DocumentAuthorityId;
+                    var loaded = artifacts.Read(ConversationMetadata.From(reader), snapshot);
+                    AssertEqual(expected, loaded.InlineText, "decoded file matches the patch");
+                    reader.Artifacts.Add(loaded);
+                    OpenDocumentJournal(FixturePaths.Value, reader).Commit(reader, new ConversationCommit());
+                    var authority = executor.ResourceAuthority;
                     AssertEqual(source, PatchChangesProjection.ReadSource(authority, exact, 1000), "partial observation does not hide the retained before-source from the diff");
                     AssertEqual(expected, PatchChangesProjection.ReadSource(authority, after, 1000), "diff reads the verified after-source in every encoding");
                     var materialized = new ToolResultMaterialization(result.Result, resourceEffect: result.ResourceEffect);
@@ -228,8 +240,6 @@ namespace RNAssistant.Harness
                     AssertTrue(compiled.Messages.Any(m => m.SyntheticResourceObservation && m.Content.Contains("new = 22")), "actual next request includes verified after-source");
                     var fragments = PatchChangesProjection.ReadFragments(authority, exact, after, EditSet(Edit("old = 1", "new = 22")));
                     AssertContains(string.Concat(fragments.Select(edit => edit.After)), "new = 22", "compact diff fragments come from the actual retained result");
-                    var currentTarget = JsonConvert.DeserializeObject<PatchBatchResult>(result.Result.DataJson).Targets.Single().CurrentTarget;
-                    AssertTrue(!string.IsNullOrWhiteSpace(currentTarget), "confirmed patch returns the next semantic target");
                     var noop = PrepareVbaNative(executor, session, Command("core.patch", "targets", PatchTargets(PatchSection(currentTarget, EditSet(Edit("new = 22", "new = 22"))))));
                     var unchanged = ConfirmVbaNative(noop);
                     AssertEqual(ResourceTargetStatus.Unchanged, unchanged.ResourceEffect.Targets.Single().Status, "no-op retains its explicit status");
@@ -249,13 +259,25 @@ namespace RNAssistant.Harness
 
         private static void AuthoredFileLargeCopyPatch()
         {
+            // Use the same journal history for both sizes so fixed publication costs
+            // cannot hide an allocation proportional to the source file.
+            var baseline = MeasureAuthoredFilePatch(128 * 1024, false);
+            var large = MeasureAuthoredFilePatch(10 * 1024 * 1024, true);
+            Console.WriteLine("Patch allocations in bytes, 128 KiB: " + baseline + ", 10 MiB: " + large);
+            AssertTrue(large - baseline < 8L * 1024 * 1024,
+                "patch allocation growth stays below one full source buffer, small=" + baseline + ", large=" + large);
+        }
+
+        private static long MeasureAuthoredFilePatch(int padding, bool checkLargeFile)
+        {
+            long callBytes = 0;
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
             {
                 var session = NewSession(adapter);
                 session.DocumentAuthorityId = DocumentAuthorityId.Create().Id;
-                var store = new ChatStore(FixturePaths.Value);
-                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), store.DocumentArtifacts);
-                var source = "const a = 1;\n" + new string('x', 10 * 1024 * 1024) + "\nconst unique = slow(slow(value));\n";
+                var artifacts = HtmlFixtureOwner(executor);
+                var ingestion = new ChatResourceIngestionService(new AttachmentStore(FixturePaths.Value), artifacts);
+                var source = "const a = 1;\n" + new string('x', padding) + "\nconst unique = slow(slow(value));\n";
                 var originalBytes = Encoding.UTF8.GetBytes(source);
                 var draft = ingestion.Stage(ConversationMetadata.From(session), "large.js", "text/plain", originalBytes);
                 var message = new ChatMessage { Role = "user", Attachments = ingestion.LoadDrafts(session, new[] { draft.Id }).ToList() };
@@ -272,19 +294,19 @@ namespace RNAssistant.Harness
                 var copy = session.Artifacts.Single(item => item.Kind == ChatArtifactKinds.File && item.Title == "large.js");
                 var copiedRef = ChatResourceUri.CreateArtifactRevision(session, copy);
                 AssertEqual(originalBytes.Length, (int)copy.ContentByteLength.Value, "copy retains exact byte length");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, copiedRef).SequenceEqual(originalBytes), "copy preserves exact original bytes");
+                AssertTrue(artifacts.ExportBytes(session, copiedRef).SequenceEqual(originalBytes), "copy preserves exact original bytes");
                 var patches = EditSet(Edit("const unique = slow(slow(value));", "const unique = fast(value);"));
                 var allocationStart = GC.GetAllocatedBytesForCurrentThread();
-                var preparation = store.DocumentArtifacts.PrepareFilePatch(session, copiedRef, patches);
+                var preparation = artifacts.PrepareFilePatch(session, copiedRef, patches);
                 var allocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart;
-                AssertTrue(allocated < 8L * 1024 * 1024, "10 MiB patch preparation uses bounded buffers; allocated " + allocated);
+                AssertTrue(allocated < 8L * 1024 * 1024, "patch preparation uses bounded buffers; allocated " + allocated);
                 AssertEqual((long)source.Length, preparation.SourceCharacters, "streamed coverage counts decoded characters");
                 var patchCommand = Command(ResourceMutationToolCatalog.Patch, "targets", PatchTargets(PatchSection(copyTarget, patches)));
                 var callAllocations = GC.GetTotalAllocatedBytes(true);
                 var patched = executor.ExecuteManual(patchCommand, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
-                var callBytes = GC.GetTotalAllocatedBytes(true) - callAllocations;
+                callBytes = GC.GetTotalAllocatedBytes(true) - callAllocations;
                 AssertTrue(patched.Success, "large file patch: " + patched.Message);
-                AssertTrue(callBytes < 20L * 1024 * 1024, "public patch/confirmation/read-back avoid whole source allocation; allocated " + callBytes);
+                if (!checkLargeFile) return;
                 AssertTrue(!patched.DataJson.Contains("rna://") && !patched.DataJson.Contains("\"offset\"") &&
                     !patched.DataJson.Contains("\"version\""),
                     "model result keeps exact references and coordinates private");
@@ -292,7 +314,7 @@ namespace RNAssistant.Harness
                     .OrderByDescending(item => item.Revision).First();
                 var latestRef = ChatResourceUri.CreateArtifactRevision(session, latest);
                 var expected = source.Replace("slow(slow(value))", "fast(value)");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, latestRef).SequenceEqual(Encoding.UTF8.GetBytes(expected)),
+                AssertTrue(artifacts.ExportBytes(session, latestRef).SequenceEqual(Encoding.UTF8.GetBytes(expected)),
                     "read-back contains only the intended edit");
                 var logicalId = latest.Id.Substring(0, latest.Id.IndexOf("_r", StringComparison.Ordinal));
                 var logical = AuthoredFileService.Identity(session, logicalId);
@@ -310,15 +332,14 @@ namespace RNAssistant.Harness
                 AssertTrue(expected.StartsWith(executor.Payloads.ReadText(delivered.Payload.ToBlobReference()), StringComparison.Ordinal),
                     "bounded evidence contains actual verified source bytes");
                 var catalog = new ArtifactCatalogService(new DocumentAuthorityRegistry(FixturePaths.Value),
-                    store.DocumentArtifacts, new ArtifactWorkingSetService(store.DocumentArtifacts,
-                        new ResourceMutationJournal(FixturePaths.Value)), new ResourceAuthorityStore(FixturePaths.Value),
+                    artifacts, new ArtifactWorkingSetService(artifacts, executor.ResourceMutations), executor.ResourceAuthority.Store,
                     executor.Payloads);
                 var downloaded = catalog.Export(session, new ArtifactTransferRequest { ChatId = session.Id,
                     DocumentId = session.DocumentAuthorityId, ResourceUri = latestRef.Uri });
                 AssertEqual("large.js", downloaded.FileName, "Library export preserves the requested code extension");
                 AssertTrue(downloaded.Bytes.SequenceEqual(Encoding.UTF8.GetBytes(expected)),
                     "Library export returns the exact verified edited bytes");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, originalRef).SequenceEqual(originalBytes),
+                AssertTrue(artifacts.ExportBytes(session, originalRef).SequenceEqual(originalBytes),
                     "uploaded original remains byte-for-byte unchanged");
                 var renamed = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Copy,
                     "target", sourceTarget, "destination", "file: code-export.md"),
@@ -337,7 +358,7 @@ namespace RNAssistant.Harness
                     "run changes presents verified bounded file hunks");
                 AssertTrue(!executor.ExecuteManual(patchCommand, tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session).Success,
                     "stale file target cannot overwrite a newer version");
-                var part = store.DocumentArtifacts.ReadIndexedTextPart(session, latestRef, 1);
+                var part = artifacts.ReadIndexedTextPart(session, latestRef, 1);
                 AssertTrue(part.PartCount > 300 && part.Text.Length <= 32000, "large authored file is navigable by bounded parts");
                 var viewer = new ArtifactViewerService(executor.ResourceGateway);
                 var dataPlane = new ResourceDataPlaneService(executor.ResourceGateway);
@@ -347,7 +368,7 @@ namespace RNAssistant.Harness
                 AssertTrue(viewerPage.Offset > ArtifactViewerService.MaximumDocumentCharacters &&
                     viewerPage.NextCursor != null && !viewerPage.FullReadAllowed,
                     "large file viewer pages past the small-document ceiling without enabling full copy");
-                var found = store.DocumentArtifacts.SearchTextOccurrences(session, latestRef, "fast(value)", 10, false);
+                var found = artifacts.SearchTextOccurrences(session, latestRef, "fast(value)", 10, false);
                 AssertTrue(!found.ScanTruncated && found.Matches.Count == 1, "exact large-file search reaches the changed tail");
                 var nextTarget = (string)JObject.Parse(patched.DataJson)["targets"][0]["currentTarget"];
                 var modelSearch = executor.ResourceGateway.SearchWithin(session, nextTarget, "fast(value)", 10,
@@ -360,9 +381,10 @@ namespace RNAssistant.Harness
                     "targets", PatchTargets(PatchSection(nextTarget, EditSet(Edit("xx", "x"))))),
                     tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(!ambiguous.Success, "ambiguous patch is refused without another revision");
-                store.Save(session);
-                var restarted = store.Load(session.Id);
-                AssertTrue(store.DocumentArtifacts.ExportBytes(restarted, latestRef).SequenceEqual(Encoding.UTF8.GetBytes(expected)),
+                var store = OpenDocumentJournal(FixturePaths.Value, session);
+                store.Commit(session, new ConversationCommit(session.Messages));
+                var restarted = OpenDocumentJournal(FixturePaths.Value, session).Load(session.Id);
+                AssertTrue(artifacts.ExportBytes(restarted, latestRef).SequenceEqual(Encoding.UTF8.GetBytes(expected)),
                     "verified large-file version survives chat restart");
 
                 var markdown = "# Large\n" + new string('m', 300000);
@@ -374,7 +396,7 @@ namespace RNAssistant.Harness
                     tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(mdCopy.Success, "Markdown beyond the inline save limit copies as a real .md file");
                 var mdArtifact = session.Artifacts.Single(item => item.Kind == ChatArtifactKinds.File && item.Title == "large.md");
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, mdArtifact))
+                AssertTrue(artifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, mdArtifact))
                     .SequenceEqual(Encoding.UTF8.GetBytes(markdown)), "large .md export preserves all bytes");
                 var mdDownload = catalog.Export(session, new ArtifactTransferRequest { ChatId = session.Id,
                     DocumentId = session.DocumentAuthorityId,
@@ -398,7 +420,7 @@ namespace RNAssistant.Harness
                 var codeLatest = session.Artifacts.Where(item => item.Kind == ChatArtifactKinds.File && item.Title == "unicode.cs")
                     .OrderByDescending(item => item.Revision).First();
                 var expectedUtf16 = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("first\r\nfast(value)\r\n")).ToArray();
-                AssertTrue(store.DocumentArtifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, codeLatest))
+                AssertTrue(artifacts.ExportBytes(session, ChatResourceUri.CreateArtifactRevision(session, codeLatest))
                     .SequenceEqual(expectedUtf16), "UTF-16 BOM and CRLF survive exact patch and export");
                 var codeRef = ChatResourceUri.CreateArtifactRevision(session, codeLatest);
                 var priorText = executor.ResourceAuthority.Revisions.GetView(executor.ResourceAuthority.Scope(session, true), codeRef, "text");
@@ -406,14 +428,14 @@ namespace RNAssistant.Harness
                 AssertEqual("first\r\nfast(value)\r\n", executor.ResourceGateway.Read(session,
                     new ResourceReadRequest { Reference = codeRef, Representation = "text", MaxChars = 32000 }).Result.Text,
                     "UTF-16 authored file is readable as text through the gateway");
-                AssertEqual("first\r\nfast(value)\r\n", store.DocumentArtifacts.ReadIndexedTextPart(session, codeRef, 1).Text,
+                AssertEqual("first\r\nfast(value)\r\n", artifacts.ReadIndexedTextPart(session, codeRef, 1).Text,
                     "UTF-16 authored file is indexed without losing source bytes");
                 var created = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write,
                     "target", "file: new.py", "content", "print('ready')\n"),
                     tools, new AppSettings { AutoConfirmToolActions = true }, false, false, session);
                 AssertTrue(created.Success, "small code file can be authored in its requested format");
                 var newFile = session.Artifacts.Single(item => item.Kind == ChatArtifactKinds.File && item.Title == "new.py");
-                AssertEqual("print('ready')\n", Encoding.UTF8.GetString(store.DocumentArtifacts.ExportBytes(session,
+                AssertEqual("print('ready')\n", Encoding.UTF8.GetString(artifacts.ExportBytes(session,
                     ChatResourceUri.CreateArtifactRevision(session, newFile))), "created source is exactly exportable");
                 var unicodeCreated = executor.ExecuteManual(Command(ResourceMutationToolCatalog.Write,
                     "target", "file: emoji.txt", "content", "A😀B"),
@@ -429,6 +451,7 @@ namespace RNAssistant.Harness
                         Cursor = emojiFirst.Result.NextCursor });
                 AssertEqual("😀", emojiSecond.Result.Text, "continuation resumes at the full character");
             });
+            return callBytes;
         }
     }
 }

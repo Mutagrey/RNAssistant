@@ -98,6 +98,12 @@ the retained views, including UTF-16/32 files.
 An observed excerpt does not mask the owner's complete retained view in that diff;
 this does not expand the source range delivered to the model.
 
+When a chat saves an already loaded file, the conversation journal checks the
+decoded text against the published byte length and SHA-256 in the snapshot's
+original encoding, including its BOM. It streams the encoded text into the hash.
+The original snapshot remains the export source. A changed in-memory body fails
+validation even if its encoded length matches.
+
 The source may be scanned several times and temporary disk grows with its size.
 Other authored-file mutations and Markdown/HTML aggregates still materialize source;
 this is not constant-memory qualification of all artifact operations or real Office.
