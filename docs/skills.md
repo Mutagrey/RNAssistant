@@ -242,6 +242,12 @@ candidate replaces the selection in the accepted run record. Refusal returns
 bounded feedback through the previous usable surface. Preview results never enter
 history or count as execution facts; preflight performs no LLM call or compaction.
 Actual dispatch still recompiles against its own frozen authority.
+During selection inside an ordered batch, the compiler already sees all
+accepted calls. It counts each pending proposal once in the preview budget.
+Only messages with a valid result header can pair with a call. The staged
+selection result closes its own call for budgeting. Later calls have no
+observation to invalidate or deliver until execution. Normal wire projection
+requires the actual terminal results for the batch.
 There is no separate half-input admission gate. The tool-facing load handler
 refuses selection without the complete-request admission callback; removal remains
 available. Pure Select remains usable by explicit setup code, not a tool bypass.

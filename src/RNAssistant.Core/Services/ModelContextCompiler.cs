@@ -178,18 +178,20 @@ namespace RNAssistant.Core.Services
             foreach (var fact in frozenFacts.Where(item => item != currentUser &&
                 !(item.Content ?? string.Empty).StartsWith("RESOURCE_MEDIA_INPUT", StringComparison.Ordinal)))
                 fact.Attachments = new List<ChatAttachment>();
-            var results = frozenFacts.Where(item => item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
-                !string.IsNullOrWhiteSpace(item.ToolCallId)).GroupBy(item => item.ToolCallId, StringComparer.Ordinal)
+            // During skill admission the whole batch is accepted, but later calls
+            // still await dispatch. Count each proposal once in the preview budget.
+            // Only a result header can close it or carry an observation.
+            var resultFacts = frozenFacts.Where(item => ToolResultHistoryReader.TryReadHeader(item, out _)).ToList();
+            var results = resultFacts.GroupBy(item => item.ToolCallId, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
             var currentRunId = currentUser?.RunId;
             var browserFrame = PrepareBrowserMedia(frozenFacts, workingSet, currentRunId, settings);
             if (browserFrame != null) frozenFacts.Add(browserFrame);
             // A rejected search can leave the previous cursor live.
             var liveSearchResultId = string.IsNullOrWhiteSpace(currentRunId) || _ownsSearch == null ? null :
-                frozenFacts.FindLast(item => item.RunId == currentRunId &&
-                    item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion &&
+                resultFacts.FindLast(item => item.RunId == currentRunId &&
                     string.Equals(item.ToolName, "core.search", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(item.ToolCallId) && _ownsSearch(currentRunId, item.ToolCallId))?.Id;
+                    _ownsSearch(currentRunId, item.ToolCallId))?.Id;
             var consumed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var fact in frozenFacts)
             {
@@ -247,11 +249,12 @@ namespace RNAssistant.Core.Services
                 // Argument/dispatch failures have no source observation. A failed
                 // evaluation can carry exact source evidence: preserve its outcome
                 // while tracking the independent currency of that source snapshot.
-                var failed = IsFailedResult(atom.Messages.Last());
-                if (atom.Messages.Last().CompletedOperation != null || failed && atom.Evidence.Count == 0)
+                var last = atom.Messages.Last();
+                var failed = IsFailedResult(last);
+                if (last.CompletedOperation != null || failed && atom.Evidence.Count == 0)
                     continue;
-                if (atom.Evidence.Count == 0 && atom.Messages.Any(message =>
-                    message.ToolName == "core.read" && message.ToolResultProtocolVersion == ToolResultWire.CurrentVersion))
+                if (atom.Evidence.Count == 0 && last.ToolName == "core.read" &&
+                    ToolResultHistoryReader.TryReadHeader(last, out _))
                 {
                     RecordExclusion(exclusions, atom, ContextExclusionKind.UnavailableEvidence);
                     Mark(atom, "This historical read has no canonical observation metadata; read the resource again.",

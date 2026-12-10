@@ -161,6 +161,39 @@ namespace RNAssistant.Harness
             }
         }
 
+        private static void SkillPreviewKeepsPendingCalls()
+        {
+            var authority = new ModelAuthoritySnapshot(new ResourceAuthoritySnapshotSet(new ResourceAuthoritySnapshot[0]),
+                "pack", new SkillCatalogSnapshot(null), null, 1);
+            var settings = new AppSettings { AgentResponseMode = AgentResponseModes.JsonObject };
+            var selected = ContinuityResult("load", SkillLoadToolHandler.ToolId,
+                RNAssistant.Core.Tools.Contracts.ToolResult.Ok("Selected for the next request."));
+            var attempt = Guid.NewGuid().ToString("N");
+            ChatMessage Proposal(string id, string name, int index)
+            {
+                var call = ConversationRunProjection.CreateToolCallMessage(new AgentToolCall { Id = id, Name = name },
+                    "", "Select a skill and inspect the sources.", null, ToolResultRoles.User,
+                    FixtureCallOrigin("step", attempt, index, 3));
+                call.RunId = selected.RunId;
+                return call;
+            }
+            var calls = new[] { Proposal("load", SkillLoadToolHandler.ToolId, 0),
+                Proposal("read", "core.read", 1), Proposal("search", "core.search", 2) };
+            var facts = calls.Concat(new[] { selected }).ToArray();
+            var compiler = new ModelContextCompiler();
+            ModelContextSnapshot Preview(int budget) => compiler.Compile(authority, new ChatMessage[0], facts, null,
+                new ToolCatalogEntry[0], settings, budget);
+            var preview = Preview(20000);
+            AssertEqual(4, preview.Messages.Count, "three proposals and only the staged result");
+            foreach (var call in calls)
+                AssertEqual(call.Content, preview.Messages.Single(message => message.Id == call.Id).Content,
+                    "each pending or completed proposal keeps its decision");
+            AssertEqual(0, preview.DeliveredObservations.Count, "pending reads confer no authority");
+            AssertEqual(0, preview.Receipt.ExcludedUnavailable, "pending reads have no missing historical body");
+            RuntimeThrows<PromptBudgetExceededException>(() => Preview(preview.Receipt.EstimatedTokens - 1));
+            RuntimeThrows<InvalidOperationException>(() => ModelReferenceProjection.Project(preview.Messages));
+        }
+
         private static void ModelRequestPreparationBindsSnapshotAndBudget()
         {
             var read = PackageTool("fixture.read", ToolExposure.Direct);

@@ -1280,6 +1280,8 @@ namespace RNAssistant.Harness
                 Test("skill packages: exact request dispatch and next-step loading", SkillPackagesExactDispatch),
                 Test("skill packages: VBA schema inspection does not loop", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(false)),
                 Test("skill packages: full budget has one admission owner", SkillAdmissionUsesCompleteBudgetOnly),
+                Test("skill packages: pending calls count once without observations", SkillPreviewKeepsPendingCalls),
+                Test("skill packages: selection between Office reads", SkillSelectionBetweenOfficeReads),
                 Test("model request: snapshot surface budget and fallback", ModelRequestPreparationBindsSnapshotAndBudget),
                 Test("skill packages: strict VBA selection fits actual request budget", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(false, true)),
                 Test("skill packages: strict VBA refuses an oversized selection", () => SimpleAgentVbaSchemaInspectionDoesNotLoop(true, true)),

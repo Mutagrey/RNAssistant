@@ -279,6 +279,40 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void SkillSelectionBetweenOfficeReads()
+        {
+            WithNativeToolFixture(fixture => {
+                fixture.Settings.AgentResponseMode = AgentResponseModes.JsonObject;
+                fixture.Adapter.SetVbaModule("Sample", "Sub Main()\nEnd Sub", "StdModule");
+                var batch = V8Envelope(
+                    V8Call("core.read", new JObject { ["target"] = VbaResourceProvider.ProjectSemanticTarget(fixture.Adapter.DocumentTitle),
+                        ["representation"] = "structure" }),
+                    V8Call(SkillLoadToolHandler.ToolId, new JObject { ["id"] = "skills.vba.code.editing" }),
+                    V8Call("core.read", new JObject { ["target"] = "VBA module: Sample", ["representation"] = "source" }));
+                var requests = 0;
+                var result = RunNativeToolScript(fixture, new[] { batch }, () => ScriptedVerifiedFinish(fixture.Session,
+                    "Both reads completed.", "Read the project and the Sample module.",
+                    "Inspect VBA sources.", "core.read", "core.read"), (remaining, messages) => {
+                    requests++;
+                    if (remaining != 0) return;
+                    var body = JObject.Parse(messages.Last().Content);
+                    AssertEqual("tool_results", (string)body["type"], "one complete batch reaches the next request");
+                    var results = (JArray)body["results"];
+                    AssertEqual(3, results.Count, "only real results survive admission");
+                    for (var i = 0; i < results.Count; i++)
+                    {
+                        AssertEqual(i, (int)results[i]["call_index"], "original batch order");
+                        AssertEqual("ok", (string)results[i]["status"], (string)results[i]["message"]);
+                    }
+                    var skill = fixture.Executor.CaptureSkills().Skills.Single(item => item.Id == "skills.vba.code.editing");
+                    AssertEqual(1, messages.Count(item => item.Content == "SELECTED_SKILL " + skill.Id + "\n" + skill.BodyMarkdown),
+                        "the next request carries the selected instructions exactly once");
+                });
+                AssertEqual(AgentResponseStatuses.Completed, result.ResponseStatus, result.AssistantText);
+                AssertEqual(2, requests, "selection and both reads need one execute decision");
+            });
+        }
+
         private static void NativeToolsVbaReplace()
         {
             WithNativeToolFixture(fixture => {
