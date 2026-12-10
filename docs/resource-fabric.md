@@ -1452,6 +1452,12 @@ remains a separate qualification gate.
 Model/manual callers use `core.read` with an explicit semantic target
 such as `Excel range: Data!A1:B4`: `text` returns values, `formulas` formulas,
 `structure` the existing domain-owned profile, and `table`/`records` bounded rows.
+Excel marks returned value and formula text with `rawContentIncluded=true`.
+The context compiler credits the observation to the next call only while the
+delivered body is visible and its revision is current. Coverage still limits
+which cells the observation describes. A verified no-op in another chat keeps
+the observation current. An uncertain change invalidates it.
+
 When sheet and A1 address are known, the caller can form this exact range target
 and read it directly; metadata discovery is not required first. A search tool is
 for locating text, not enumerating values from a known range.

@@ -2182,6 +2182,7 @@ namespace RNAssistant.Harness
                 var read = ExecuteHtmlNative(readRuntime, ResourceToolCatalog.ReadToolId,
                     new JObject { ["target"] = "Excel range: Data!J1", ["representation"] = "text" });
                 AssertEqual(ToolExecutionOutcome.Ok, read.Outcome, "chat A native read succeeds");
+                AssertTrue(read.Result.SourceRead.RawContentIncluded, "returned Excel values count as a delivered source");
                 var evidence = read.ResourceEvidence.Single();
                 var command = Command(ResourceToolCatalog.ReadToolId, "target", "Excel range: Data!J1", "representation", "text");
                 command.ToolCallId = read.Context.Call.Id;
@@ -2191,8 +2192,8 @@ namespace RNAssistant.Harness
                     Arguments = new Dictionary<string, object> { ["target"] = "Excel range: Data!J1", ["representation"] = "text" }
                 }, "Read the cell.", "Use the current cell observation.", null,
                     settings.ToolResultRole, new AcceptedToolCallOrigin("read-step", "read-attempt", 0)));
-                chatA.Messages.Add(AgentJsonProtocol.CreateToolResultMessage(command,
-                    new ToolResultMaterialization(read.Result, resourceEvidence: read.ResourceEvidence), settings.ToolResultRole));
+                chatA.Messages.Add(ToolResultPersistence.Create(command.ToolCallId, command.ToolId, "read-step",
+                    new ToolResultMaterialization(read.Result, resourceEvidence: read.ResourceEvidence), reader.Payloads, "read-run"));
                 foreach (var fact in chatA.Messages.Where(item => item.ProtocolMessage)) fact.RunId = "read-run";
                 var chats = new ChatStore(paths); chats.Save(chatA); chats.Save(chatB);
                 using (var model = ConversationModelSession.CreateAsync(adapter, null, null, EventStore(chats), ChatModes.Agent,
@@ -2242,7 +2243,7 @@ namespace RNAssistant.Harness
                         Reference = evidence.Resource, Representation = "text", MaxChars = 32000 }).Result;
                     AssertContains(retained.Text, marker, "historical source remains available after invalidation");
                     AssertEqual(calls, adapter.ExcelBackendCalls.Count, "next compile and historical read perform no Office I/O or write replay");
-                    AssertEqual(0, new ResourceMutationJournal(paths).Unresolved().Count, "completed outcome leaves no unresolved mutation attempt");
+                    AssertEqual(0, writer.ResourceMutations.Unresolved().Count, "completed outcome leaves no unresolved mutation attempt");
                     model.AppendAcceptedResponse(new[] { ConversationRunProjection.CreateToolCallMessage(new AgentToolCall
                     {
                         Id = "next-call-" + scenario,

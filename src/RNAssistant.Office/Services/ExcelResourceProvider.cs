@@ -131,6 +131,7 @@ namespace RNAssistant.Office.Services
             descriptor.Reference = new ResourceRef(request.Reference.Uri, hash);
             return new ResourceReadSelection { Result = new ResourceReadResult { Resource = descriptor, Representation = view,
                 Text = text.Substring(position.Offset, count), ContentSha256 = hash, Offset = position.Offset,
+                RawContentIncluded = view == ResourceRepresentations.Text || view == "formulas",
                 CompleteViewPayload = _payloads == null ? null : PayloadRef.FromBlob(_payloads.StoreText(text, mimeType)),
                 ReturnedCharacters = count, TotalCharacters = text.Length, Complete = next == text.Length, Truncated = next < text.Length,
                 NextCursor = next < text.Length ? ResourceReadCursor.CreateRevisionBound(next, hash, binding) : null },
