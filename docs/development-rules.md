@@ -370,7 +370,16 @@ reasoning/thinking и capability metadata. Смена `SystemPromptRole` сох�
 | `gpt-oss:20b` | Другое семейство: cross-model regression prompts/harness/tools | 16K; 32K только после проверки памяти |
 | `qwen3.5:9b` | Adversarial robustness: JSON, неверные tools, преждевременный `done`, recovery и защита от ошибочных действий | 32K |
 | `qwen3.8:27b` | Milestone и production-parity qualification | 16K после проверки памяти и входного бюджета; 8K только для проверки отказа по контексту |
+| `deepseek-v4.1-flash:cloud` | По выбору пользователя для облачных проверок на синтетических данных через локальный Ollama. В Workspace CLI проверены v8, `json_object`, чтение и запись файла | 32K в проверенном сценарии |
 | `gemma4:cloud` | Reference-сравнение через Ollama 0.35.0: v7 `json_object` проверен на реальных CLI/Office-neutral траекториях; полная M4/M5 acceptance открыта | По условиям endpoint; фиксировать фактический лимит |
+
+Для повторения проверки DeepSeek использовать `http://127.0.0.1:11434/v1`,
+`--instruction-role developer --tool-result-role user --response-mode json_object`,
+`--context-tokens 32768 --reasoning-mode reasoning_effort --thinking off` и отдельный
+`RNA_STATE_ROOT`. CLI проверяет наличие тега в локальном каталоге Ollama.
+В прогоне 2026-12-10 модель (манифест `4ac3801a8d7e`) успешно вызвала
+`core.read` и `core.write`. Проверены точное содержимое результата и сохранность
+исходного файла. Строгий режим `json_schema` требует отдельной проверки.
 
 Обычный цикл: `gemma4:12b` ежедневно → `qwen3.5:9b` после значимого изменения →
 `gpt-oss:20b` для cross-model regression → `gemma4:cloud` для сложной/reference
