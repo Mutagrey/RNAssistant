@@ -73,9 +73,6 @@ namespace RNAssistant.Core.Models
         Unknown
     }
 
-    [JsonConverter(typeof(StringEnumConverter))]
-    public enum ChangedFileCheck { None, Read, ReadThenVerify }
-
     // Bind a checked observation to the attempted first edit. Only its terminal
     // journal result can turn that binding into proof of the original order.
     public sealed class WorkspaceBeforeChange

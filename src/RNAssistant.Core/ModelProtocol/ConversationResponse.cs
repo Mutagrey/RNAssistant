@@ -27,8 +27,8 @@ namespace RNAssistant.Core.ModelProtocol
         {
             if (string.IsNullOrWhiteSpace(path) || path.Length > 512 || path.Contains("\\") ||
                 !(path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))) return false;
-            try { Storage.WorkspaceFileService.ValidateWritePath(path); return true; }
-            catch (Exception error) when (error is Storage.WorkspaceFileException || error is ArgumentException) { return false; }
+            try { return Storage.WorkspacePath.TrySplit(path, true, out _, out _); }
+            catch (ArgumentException) { return false; }
         }
 
         public string BeforeChange { get; private set; }

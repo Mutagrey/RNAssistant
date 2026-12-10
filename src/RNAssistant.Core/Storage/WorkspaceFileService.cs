@@ -1852,20 +1852,8 @@ namespace RNAssistant.Core.Storage
 
         private static string[] PathParts(string relativePath, bool forWrite)
         {
-            if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
-                relativePath.IndexOf(':') >= 0 || relativePath.Any(char.IsControl))
-                throw new WorkspaceFileException("path_outside_mount", "A safe relative path is required.");
-            var parts = relativePath.Replace('\\', '/').Split('/');
-            if (parts.Any(part => part.Length == 0 || part == "." || part == ".." ||
-                part.Equals(".rnassistant", StringComparison.OrdinalIgnoreCase) ||
-                part.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
-                part.Equals(".codex", StringComparison.OrdinalIgnoreCase) ||
-                part.StartsWith(".env", StringComparison.OrdinalIgnoreCase) ||
-                part.EndsWith(".pem", StringComparison.OrdinalIgnoreCase) ||
-                part.EndsWith(".key", StringComparison.OrdinalIgnoreCase) ||
-                forWrite && (part.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase) ||
-                    part.Equals("SKILL.md", StringComparison.OrdinalIgnoreCase))))
-                throw new WorkspaceFileException("path_outside_mount", "Path escapes or modifies workspace control metadata.");
+            if (!WorkspacePath.TrySplit(relativePath, forWrite, out var parts, out var error))
+                throw new WorkspaceFileException("path_outside_mount", error);
             return parts;
         }
 

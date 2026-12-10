@@ -150,6 +150,7 @@
     <Compile Include="Models\ChatMessageViewDto.cs" />
     <Compile Include="Models\PluginModels.cs" />
     <Compile Include="Models\LegacyRecoveryModels.cs" />
+    <Compile Include="Models\ChangedFileCheck.cs" />
     <Compile Include="Models\WorkspaceModels.cs" />
     <Compile Include="Models\TabularProjectModels.cs" />
     <Compile Include="Models\WebProjectSnapshotModels.cs" />
@@ -355,6 +356,7 @@
     <Compile Include="Storage\WorkspaceStore.Backup.cs" />
     <Compile Include="Storage\WorkspaceStore.HtmlProject.cs" />
     <Compile Include="Storage\WorkspaceFileService.cs" />
+    <Compile Include="Storage\WorkspacePath.cs" />
     <Compile Include="Storage\WorkspaceFileService.Backup.cs" />
     <Compile Include="Storage\WorkspaceFileService.CaptureSet.cs" />
     <Compile Include="Storage\WorkspaceFileService.TextEdits.cs" />

@@ -287,7 +287,12 @@ internal static class Program
                 Encoding.UTF8.GetByteCount(JsonConvert.ToString((string)quote["content"])) <= ModelProtocolWire.MaximumFormatRepairResponseBytes,
                 "repair marks a bounded rejected prefix");
             Check((int)root["attempt"] == 2 && (int)root["max_attempts"] == 3, "repair preserves budget information");
-            Check(((string)root["instruction"]).Contains(ModelProtocolWire.RepairResponseGuidance(false, true)), "repair uses canonical guidance");
+            var instruction = (string)root["instruction"];
+            if (kind == ConversationResponseError.ContradictoryOutcome)
+                Check(instruction.Contains("Match outcome to the actual remaining work") &&
+                    instruction.Contains("all requirements are satisfied"), "outcome repair explains the completion condition");
+            else
+                Check(instruction.Contains(ModelProtocolWire.RepairResponseGuidance(false, true)), "repair uses canonical guidance");
             Check(!content.Contains("conversation-response-v7") && !content.Contains("action=done"), "no old wire instructions");
         }
     }
