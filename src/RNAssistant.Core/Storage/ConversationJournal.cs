@@ -81,15 +81,15 @@ namespace RNAssistant.Core.Storage
                     if (OperationExists(db, operationId) || TerminalOperation(db, chatId, runId, callId) != null)
                         throw new InvalidOperationException("Call or operation already has a terminal fact.");
                     message.ToolCallReference = accepted.Call.ToolCallReference;
-                    var next = Scalar(db, "SELECT next_e FROM chat_sequence WHERE stream=$stream AND chat=$chat", chatId);
+                    var next = Convert.ToInt64(Scalar(db, "SELECT next_e FROM chat_sequence WHERE stream=$stream AND chat=$chat", chatId));
                     message.EvidenceReference = message.ExecutionProgress.EvidenceEligibility == RNAssistant.Core.Tools.EvidenceEligibility.Eligible
-                        ? ModelReference.Create(ModelReferenceKind.Evidence, Convert.ToInt64(next)) : null;
+                        ? ModelReference.Create(ModelReferenceKind.Evidence, next) : null;
                     var position = Journal.Append(cursor, operationId, fingerprint, "tool.result", JObject.FromObject(fact));
                     var receipt = new ConversationResultReceipt(fact, operationId, fingerprint, position, true);
                     try
                     {
                         Fault?.Invoke("before_index");
-                        Apply(db, fact, operationId, fingerprint, position);
+                        Apply(db, fact, operationId, fingerprint, position, next);
                     }
                     catch (Exception error) when (error is SqliteException || error is IOException)
                     {
@@ -327,7 +327,8 @@ namespace RNAssistant.Core.Storage
                 {
                     var fact = Decode(record);
                     ValidateOutcome(fact, fact.ResourceOutcomes.Select(link => OutcomeFor(link, outcomes)).ToArray());
-                    Apply(db, fact, record.Operation, record.Fingerprint, position);
+                    var next = ValidateResult(db, fact, record.Operation);
+                    Apply(db, fact, record.Operation, record.Fingerprint, position, next);
                 }
                 applied = position; contextKeys.Clear();
             }, record => {
@@ -551,9 +552,8 @@ namespace RNAssistant.Core.Storage
             return next;
         }
 
-        private void Apply(SqliteConnection db, ConversationResultFact fact, string operation, string fingerprint, JournalCursor position)
+        private void Apply(SqliteConnection db, ConversationResultFact fact, string operation, string fingerprint, JournalCursor position, long next)
         {
-            var next = ValidateResult(db, fact, operation);
             using (var transaction = db.BeginTransaction())
             {
                 RegisterOperation(db, transaction, operation, "tool.result");
