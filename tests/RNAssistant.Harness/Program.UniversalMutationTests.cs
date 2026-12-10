@@ -990,6 +990,34 @@ namespace RNAssistant.Harness
                 observed["a.txt"] = whole;
                 var afterPatch = apply("core.patch", PatchArguments("a.txt", EditSet(Edit("repeat", "second", new[] { "repeat" }, null))));
                 AssertEqual("first\nrepeat\nsecond", File.ReadAllText(Path.Combine(workspace.RootPath, "a.txt")), "coordinate patch selects original repeated line");
+                var excerptPath = Path.Combine(workspace.RootPath, "excerpt.txt");
+                var prefix = "🙂inside".PadRight(128, 'x');
+                var originalExcerpt = prefix + "hidden".PadRight(128, 'y') + "tail";
+                File.WriteAllText(excerptPath, originalExcerpt);
+                void ReadExcerpts()
+                {
+                    observed["left"] = files.ReadTextViewCharacters(workspace, "excerpt.txt", 0, 128).Evidence;
+                    observed["right"] = files.ReadTextViewCharacters(workspace, "excerpt.txt", 256, 128).Evidence;
+                }
+                ReadExcerpts();
+                var outside = prepare("core.patch", PatchArguments("excerpt.txt", EditSet(Edit("hidden", "unapproved"))));
+                AssertTrue(outside.Outcome == ToolExecutionOutcome.Error && !outside.MayHaveDispatched,
+                    "the gap on the same Unicode line stays outside both delivered windows");
+                var inside = PatchArguments("excerpt.txt", EditSet(Edit("inside", "approved"), Edit("tail", "end")));
+                var approval = prepare("core.patch", inside);
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, approval.Outcome, "both windows authorize edits");
+                var external = originalExcerpt.Replace("hidden", "edited");
+                File.WriteAllText(excerptPath, external);
+                AssertTrue(!confirm(approval).MayHaveDispatched, "a change in the gap invalidates approval");
+                AssertEqual(external, File.ReadAllText(excerptPath), "external change survives rejection");
+                ReadExcerpts();
+                approval = prepare("core.patch", inside);
+                AssertEqual(ToolExecutionOutcome.AwaitingConfirmation, approval.Outcome, "fresh windows permit approval");
+                File.WriteAllText(excerptPath, originalExcerpt);
+                files.CaptureFile(workspace, "excerpt.txt", long.MaxValue);
+                File.WriteAllText(excerptPath, external);
+                AssertTrue(!confirm(approval).MayHaveDispatched, "restoring identical bytes after an observed revision invalidates approval");
+                AssertEqual(external, File.ReadAllText(excerptPath), "stale approval cannot edit the restored bytes");
                 // Each following fake request explicitly receives the verified after-state.
                 // A mutation handler no longer writes a separate implicit observation cache.
                 observed["a.txt"] = afterPatch.ResourceEvidence.Single();

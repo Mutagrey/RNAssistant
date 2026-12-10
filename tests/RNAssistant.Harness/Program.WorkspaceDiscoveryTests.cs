@@ -343,6 +343,108 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void WorkspaceContinueAfterBlockedInspection()
+        {
+            WithTempPaths(paths => {
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "blocked-inspection"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                IConversationStore chats = journal;
+                var actor = store.CreateSession(chats, workspace, "Independent work");
+                var path = Path.Combine(workspace.RootPath, "a.txt");
+                File.WriteAllText(path, "old\nprivate-before-image");
+                File.WriteAllText(Path.Combine(workspace.RootPath, "b.txt"), "independent-file-body");
+                var writes = 0;
+                files.FaultPoint = stage => {
+                    if (stage != "after-dispatch") return;
+                    writes++;
+                    FailNextInspectionPublication(resources);
+                    throw new IOException("lost read-back");
+                };
+                var profile = CallableToolProfile.Explicit("inspect", new[] { "core.read", "core.patch" });
+                var patch = NativeCall("core.patch", PatchArguments("a.txt", EditSet(Edit("old", "new"))));
+                var requests = 0;
+                var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, request => {
+                    var prompt = request["messages"].ToString();
+                    switch (++requests)
+                    {
+                        case 1: return NativeCall("core.read", new JObject { ["target"] = "a.txt" });
+                        case 2:
+                            AssertContains(prompt, "private-before-image", "the original source was delivered");
+                            return patch;
+                        case 3:
+                            AssertTrue(!prompt.Contains("private-before-image"), "blocked source is no longer current");
+                            return NativeCall("core.read", new JObject { ["target"] = "b.txt" });
+                        case 4:
+                            AssertContains(prompt, "independent-file-body", "independent work can continue");
+                            return patch;
+                    }
+                    var terminals = chats.Load(actor.Id).Messages.Where(item => item.EvidenceReference != null && item.Activity != null);
+                    var uncertain = terminals.Single(item => item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown);
+                    var independent = terminals.Last(item => item.Activity.ToolId == "core.read");
+                    if (requests == 6) AssertContains(prompt, "inspection_required", "independent work cannot verify the write");
+                    if (requests == 7) AssertContains(prompt, "contradictory_assessment", "partial finish must also describe the write honestly");
+                    return ModelProtocolWire.WriteAcceptedDecision(ConversationResponse.FinishAction, "Report both files.",
+                        requests < 7 ? "Updated A." : "Verify A manually. B was read.",
+                        results: new[] {
+                            new ConversationResultClaim("Update A", new[] { uncertain.EvidenceReference.Alias },
+                                requests < 7 ? ConversationAssessment.Satisfied : ConversationAssessment.Unverified),
+                            new ConversationResultClaim("Read B", new[] { independent.EvidenceReference.Alias },
+                                requests == 6 ? ConversationAssessment.Unverified : ConversationAssessment.Satisfied)
+                        }, outcome: requests == 5 ? ConversationOutcome.Completed : ConversationOutcome.Partial);
+                });
+                AssertEqual(7, requests, "only the honest partial finish is accepted");
+                AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, "independent work can finish");
+                AssertEqual(ExecutionHealth.Unknown, run.Summary.ExecutionHealth, "the patch remains uncertain");
+                AssertEqual(1, writes, "no replay");
+                AssertEqual("new\nprivate-before-image", File.ReadAllText(path), "one physical edit");
+                journal.Rebuild();
+                var reopened = new WorkspaceFileService(paths);
+                var pending = resources.Unresolved().Single();
+                AssertEqual("inspection_changed", RuntimeThrows<WorkspaceFileException>(() =>
+                    reopened.InspectModelText(workspace, "a.txt", 16384, CancellationToken.None, "unrelated-attempt")).Code,
+                    "an unrelated attempt cannot resolve a pending write");
+                AssertEqual(pending.AttemptId, resources.Unresolved().Single().AttemptId, "the same attempt remains pending");
+                AssertEqual("unresolved_previous_effect", RuntimeThrows<WorkspaceFileException>(() =>
+                    reopened.ReadText(workspace, "a.txt")).Code, "pending file remains blocked after reopen");
+                AssertEqual("independent-file-body", reopened.ReadText(workspace, "b.txt").Text, "independent file remains available");
+            });
+        }
+
+        private static void WorkspacePatchAcrossExcerpts()
+        {
+            WithTempPaths(paths => {
+                var store = new WorkspaceStore(paths);
+                var workspace = store.Open(Path.Combine(paths.Root, "patch-windows"));
+                var resources = new ResourceJournal(paths);
+                var files = new WorkspaceFileService(paths, resources, resources, resources);
+                var journal = new ConversationJournal(paths, "workspace:" + workspace.WorkspaceId);
+                var actor = store.CreateSession(journal, workspace, "Patch excerpts");
+                var path = Path.Combine(workspace.RootPath, "large.txt");
+                var prefix = string.Concat(Enumerable.Repeat("padding\n", WorkspaceFileService.MaximumTextBytes / 8)) +
+                    new string('x', 8191) + "🙂 "; // The pair straddles a byte-offset conversion block.
+                var gap = new string('я', 160) + "🙂 ";
+                File.WriteAllText(path, prefix + "first" + gap + "last");
+                var writes = 0;
+                files.FaultPoint = stage => { if (stage == "after-dispatch") writes++; };
+                string ReadWindow(int start) => NativeCall("core.read", new JObject {
+                    ["target"] = "large.txt", ["startChar"] = start, ["charCount"] = 128 });
+                var script = new Queue<string>(new[] {
+                    ReadWindow(prefix.Length - 3), ReadWindow(prefix.Length + "first".Length + gap.Length - 3),
+                    NativeCall("core.patch", PatchArguments("large.txt", EditSet(Edit("last", "конец"), Edit("first", "начало"))))
+                });
+                var profile = CallableToolProfile.Explicit("windows", new[] { "core.read", "core.patch" });
+                var run = RunWorkspaceFileScript(paths, workspace, journal, resources, files, actor, profile, request =>
+                    script.Count > 0 ? script.Dequeue() : ScriptedVerifiedFinish(((IConversationStore)journal).Load(actor.Id),
+                        "Both excerpts edited.", "Done.", "Verified both edits.", "core.patch"), reopenForApproval: true);
+                AssertEqual(RunLifecycle.Completed, run.Summary.Lifecycle, "approval restores both excerpts");
+                AssertEqual(1, writes, "both edits share one physical write");
+                AssertTrue(File.ReadAllText(path) == prefix + "начало" + gap + "конец", "UTF-8 offsets preserve the gap");
+            });
+        }
+
         private static void WorkspacePatchAndReplaceReceipts(bool strict)
         {
             WithTempPaths(paths => {

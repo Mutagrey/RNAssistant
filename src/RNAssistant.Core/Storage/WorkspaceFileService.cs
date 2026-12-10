@@ -462,8 +462,17 @@ namespace RNAssistant.Core.Storage
                 token.ThrowIfCancellationRequested();
                 ResolvePath(workspace, relativePath, false);
                 var pending = _journal.Unresolved(scope);
-                if (expectedAttemptId != null && (pending.Count != 1 || pending[0].AttemptId != expectedAttemptId))
-                    throw new WorkspaceFileException("inspection_changed", "The pending file operation changed before inspection.");
+                if (expectedAttemptId != null)
+                {
+                    // Publication can be durable even when its acknowledgement was lost.
+                    // In that case inspect the live file below, without resolving the attempt again.
+                    var matches = pending.Count == 0
+                        ? _authority.CaptureAddressed(scope, Array.Empty<ResourceIdentity>()).FindMutationCommit(expectedAttemptId)?.HeadChanges
+                            .Any(change => change.Identity.Equals(Identity(id))) == true
+                        : pending.Count == 1 && pending[0].AttemptId == expectedAttemptId;
+                    if (!matches)
+                        throw new WorkspaceFileException("inspection_changed", "The pending file operation changed before inspection.");
+                }
                 if (pending.Count != 0)
                 {
                     if (!inspect) throw UnresolvedFile();

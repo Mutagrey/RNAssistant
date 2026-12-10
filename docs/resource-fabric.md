@@ -193,6 +193,11 @@ heads at one cursor. It omits blocked file scopes, so their old evidence is
 unavailable and independent files remain usable. Other scopes keep their
 publication barrier. The file owner can inspect a single matching dispatched
 write under the file lease, checking the failed attempt ID before reconciliation.
+If publication succeeded but its acknowledgement was lost, the owner checks
+the exact attempt's commit in that file scope. With no pending attempt and a
+matching target, it reads the live bytes under the same lease. This observation
+can include subsequent external edits. The original call stays Unknown and
+retains its replay guard. A different pending attempt blocks this inspection.
 An explicit whole-file `core.read` also supports later inspection. Search, range
 reads and preparation keep the barrier. See [mutation outcomes](text-mutations.md).
 

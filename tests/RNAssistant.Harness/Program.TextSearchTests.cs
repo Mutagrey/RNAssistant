@@ -205,6 +205,47 @@ namespace RNAssistant.Harness
             AssertTrue(!result.ScanComplete && result.IncompleteReasons.Contains("regex_timeout"), "pathological regex has a bounded failure");
         }
 
+        private static void TextSearchAutomaticPageLimit()
+        {
+            var autoRequest = new ResourceTextSearchRequest { Scope = "workspace", Query = "needle" };
+            var cappedSources = new ResourceSearchSources { ValidateOnReturn = true };
+            var revision = "r1";
+            for (var i = 0; i <= 400; i++)
+            {
+                var index = i;
+                var target = index.ToString("D4") + ".txt";
+                ResourceRef Current() => new ResourceRef("rna://fixture/" + index, index == 0 ? revision : "r1");
+                cappedSources.Items.Add(new ResourceSearchSource {
+                    Target = target, CurrentReference = token => Current(),
+                    Open = token => new ResourceSearchText {
+                        Reference = Current(), Reader = new StringReader(index == 400 ? "needle" : "other") }
+                });
+            }
+            var capped = new ResourceTextSearch();
+            foreach (var stale in new[] { false, true })
+            {
+                autoRequest.Next = false;
+                var first = capped.SearchModel(autoRequest, cappedSources, CancellationToken.None);
+                AssertTrue(!first.ScanComplete && first.Continuation != null && first.Matches.Count == 0 &&
+                    first.ExactReferences.Count == 400, "four empty pages retain all pins and stop before file 401");
+                capped.RecordResult("run", "first", first);
+                autoRequest.Next = true;
+                if (stale)
+                {
+                    revision = "r2";
+                    AssertEqual("resource_search_stale", RuntimeThrows<ResourceRequestException>(() =>
+                        capped.SearchModel(autoRequest, cappedSources, CancellationToken.None)).ErrorCode, "next checks the first hidden page");
+                    AssertTrue(!capped.OwnsResult("run", "first"), "stale next is discarded");
+                }
+                else
+                {
+                    var last = capped.SearchModel(autoRequest, cappedSources, CancellationToken.None);
+                    AssertTrue(last.ScanComplete && last.TotalMatchesExact && last.TotalMatches == 1 &&
+                        last.Matches.Single().Target == "0400.txt", "explicit next reaches file 401 exactly once");
+                }
+            }
+        }
+
         private static void TextSearchSchemasAndPresentation()
         {
             var schema = JObject.Parse(ResourceModelSearchSchema.Create(true, true)); string error;

@@ -36,26 +36,23 @@ namespace RNAssistant.Core.Storage
         public List<PatchPreview> ValidateTextEdits(WorkspaceDescriptor workspace, string path, ResourceRef expected,
             TextPatch patch, CancellationToken token, ResourceEvidence observed = null)
         {
-            return ValidateTextEdits(CaptureAcceptedFile(workspace, path, expected, token), patch, token, observed);
+            var snapshot = CaptureAcceptedFile(workspace, path, expected, token);
+            if (observed != null)
+            {
+                if (!snapshot.Evidence.ScopeId.Equals(observed.ScopeId) || expected.Uri != observed.Resource.Uri ||
+                    expected.Revision != observed.Resource.Revision || snapshot.ContentSha256 != observed.ContentSha256)
+                    throw new WorkspaceFileException("target_conflict", "Source changed since the accepted read.");
+                patch = patch.WithCoverage(TextPatch.Coverage(new[] { observed }));
+            }
+            return ValidateTextEdits(snapshot, patch, token);
         }
 
         internal List<PatchPreview> ValidateTextEdits(WorkspaceFileSnapshot snapshot,
-            TextPatch patch, CancellationToken token, ResourceEvidence observed)
+            TextPatch patch, CancellationToken token)
         {
             using (var stream = OpenEditSource(snapshot, token))
-            {
-                var parsed = observed == null ? patch : patch.WithCoverage(TextPatch.Coverage(new[] { observed }));
-                var edits = PlanByteEdits(stream, parsed, token);
-                if (observed?.Coverage.Kind == ResourceCoverageKinds.CharacterRange)
-                {
-                    var start = CharacterByteOffset(stream, observed.Coverage.Start ?? 0, token);
-                    var end = CharacterByteOffset(stream, observed.Coverage.End ?? 0, token);
-                    if (edits.Any(edit => edit.Offset < start || edit.Offset + edit.Before.Length > end))
-                        throw new TextPatternException("source_observation_required", "Changed lines must stay inside the observed source excerpt.");
-                }
-                return PatchPreview.From(edits.Select(e => new ResolvedTextEdit {
-                    Before = StrictUtf8.GetString(e.Before), After = StrictUtf8.GetString(e.After) }));
-            }
+            using (var reader = new StreamReader(stream, StrictUtf8, false, 81920))
+                return PatchPreview.From(patch.Resolve(reader, token));
         }
         public WorkspaceFileObservation ApplyTextEdits(WorkspaceDescriptor workspace, string path,
             ResourceRef expected, TextPatch patch, Action onDispatch = null,
@@ -172,10 +169,36 @@ namespace RNAssistant.Core.Storage
             IReadOnlyList<ResolvedTextEdit> resolved;
             using (var reader = new StreamReader(source, StrictUtf8, false, 81920, true))
                 resolved = patch.Resolve(reader, token);
-            return resolved.Select(edit => new ByteEdit {
-                Offset = CharacterByteOffset(source, edit.Offset, token),
-                Before = EncodePatchFragment(edit.Before), After = EncodePatchFragment(edit.After)
-            }).ToList();
+            // Resolve returns non-overlapping edits in UTF-16 source order.
+            // Walk the retained bytes once for all offsets, including supplementary characters.
+            source.Position = 0;
+            var edits = new List<ByteEdit>(resolved.Count);
+            var buffer = new char[8192 + 1]; // Reserve one slot for a surrogate pair crossing a block boundary.
+            long position = 0, bytes = 0;
+            using (var reader = new StreamReader(source, StrictUtf8, false, 81920, true))
+            {
+                foreach (var edit in resolved)
+                {
+                    token.ThrowIfCancellationRequested();
+                    while (position < edit.Offset)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var count = reader.ReadBlock(buffer, 0, (int)Math.Min(buffer.Length - 1, edit.Offset - position));
+                        if (count == 0) throw new TextPatternException("patch_location_invalid", "Edit is outside the source.");
+                        if (char.IsHighSurrogate(buffer[count - 1]))
+                        {
+                            if (position + count == edit.Offset || reader.Read(buffer, count, 1) != 1 || !char.IsLowSurrogate(buffer[count]))
+                                throw new TextPatternException("patch_location_invalid", "Edit splits a Unicode scalar.");
+                            count++;
+                        }
+                        position += count;
+                        bytes += StrictUtf8.GetByteCount(buffer, 0, count);
+                    }
+                    edits.Add(new ByteEdit { Offset = bytes, Before = EncodePatchFragment(edit.Before),
+                        After = EncodePatchFragment(edit.After) });
+                }
+            }
+            return edits;
         }
         public IReadOnlyList<ResolvedTextEdit> ReadRetainedPatchEdits(ResourceRef before, ResourceRef after, TextPatch patch, int maximumCharacters)
         {
@@ -191,26 +214,6 @@ namespace RNAssistant.Core.Storage
                 using (var afterReader = new StreamReader(afterStream, StrictUtf8, false))
                     return TextPatch.ReadAfterFragments(afterReader, edits);
             }
-        }
-        private static long CharacterByteOffset(Stream source, long characters, CancellationToken token)
-        {
-            source.Position = 0; long position = 0, bytes = 0;
-            using (var reader = new StreamReader(source, StrictUtf8, false, 81920, true))
-            {
-                while (position < characters)
-                {
-                    if ((position & 4095) == 0) token.ThrowIfCancellationRequested();
-                    var c = reader.Read(); if (c < 0) throw new TextPatternException("patch_location_invalid", "Excerpt is outside the source.");
-                    position++;
-                    if (char.IsHighSurrogate((char)c))
-                    {
-                        if (position == characters || !char.IsLowSurrogate((char)reader.Read())) throw new TextPatternException("patch_location_invalid", "Excerpt splits a Unicode scalar.");
-                        position++; bytes += 4;
-                    }
-                    else bytes += c < 128 ? 1 : c < 2048 ? 2 : 3;
-                }
-            }
-            return bytes;
         }
         private static byte[] EncodePatchFragment(string value)
         {

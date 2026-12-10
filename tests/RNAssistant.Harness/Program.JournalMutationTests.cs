@@ -26,9 +26,6 @@ namespace RNAssistant.Harness
         private static void JournalMutationHostParity()
         { foreach (var office in new[] { true, false }) JournalMutationTurn(office, null); }
 
-        private static void JournalMutationUnknown()
-        { JournalMutationTurn(false, "unknown"); JournalMutationTurn(false, "resource-ack"); }
-
         private static void JournalMutationTerminalReceipt()
         { JournalMutationTurn(false, "terminal-ack"); }
 
@@ -87,12 +84,12 @@ namespace RNAssistant.Harness
             ConversationJournal journal, ResourceJournal resources, WorkspaceFileService files, ChatSession actor,
             CallableToolProfile profile, Func<JObject, string> reply, bool strict = false,
             Action<LlmRequestDiagnosticUpdate> diagnostics = null, IConversationContextStore contextStore = null,
-            CancellationToken stop = default(CancellationToken))
+            CancellationToken stop = default(CancellationToken), bool reopenForApproval = false)
         {
             IConversationStore chats = journal;
             var id = Guid.NewGuid().ToString("N");
             actor.LastRun = new ChatRunRecord { RunId = id, TurnId = id, StartedUtc = DateTime.UtcNow,
-                ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent, autoConfirmToolActions: true) };
+                ConversationPolicy = ConversationRunPolicy.For(ChatModes.Agent, autoConfirmToolActions: !reopenForApproval) };
             var user = new ChatMessage { Role = "user", Content = "Apply the requested file operations.", RunId = id };
             actor.Messages.Add(user);
             chats.Commit(actor, ConversationCommit.UserInput(user));
@@ -104,22 +101,36 @@ namespace RNAssistant.Harness
             AgentRunResult result = null;
             WithDiagnosticEndpoint(Enumerable.Repeat(respond, 12), (settings, requests) => {
                 settings.AgentResponseMode = strict ? AgentResponseModes.JsonSchema : AgentResponseModes.JsonObject;
-                settings.AutoConfirmToolActions = true;
+                settings.AutoConfirmToolActions = !reopenForApproval;
                 settings.SmartChatTitles = false;
                 settings.AutoCompressContext = false;
                 settings.ContextWindowOverrideTokens = 65536;
                 settings.MaxAgentFormatRetries = 0;
                 var payloads = new ChatBlobStore(paths);
-                var ports = new WorkspaceConversationService.WorkspacePorts(paths, chats, contextStore ?? journal, journal,
+                WorkspaceConversationService.WorkspacePorts OpenPorts(ChatSession session) =>
+                    new WorkspaceConversationService.WorkspacePorts(paths, chats, contextStore ?? journal, journal,
                     new DocumentArtifactStore(resources, resources, payloads), files, payloads,
-                    new WorkspaceWebSnapshotStore(paths, files), workspace, actor, settings, () => "fixture-key", null,
-                    toolProfile: profile, diagnosticProgress: diagnostics, mutationOrigin: context => journal.MutationOrigin(actor, context),
+                    new WorkspaceWebSnapshotStore(paths, files), workspace, session, settings, () => "fixture-key", null,
+                    toolProfile: profile, diagnosticProgress: diagnostics, mutationOrigin: context => journal.MutationOrigin(session, context),
                     resourceAuthority: resources, resourceMutations: resources);
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop))
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                    var ports = OpenPorts(actor);
                     result = ConversationRunCoordinator.RunAsync(new AgentRunRequest(id, id, user.Content,
                         new AgentRunLimits(10, 10)), ports, ports.Tools, ports, timeout.Token).GetAwaiter().GetResult();
+                    if (reopenForApproval)
+                    {
+                        AssertEqual(RunLifecycle.AwaitingConfirmation, result.Summary.Lifecycle, "approval required before restart");
+                        journal.Rebuild();
+                        var restored = chats.Load(actor.Id);
+                        var state = restored.LastRun.KernelState;
+                        var continuation = AgentRunContinuation.Restore(state, 0,
+                            WorkspaceConversationService.RestoreAcceptedHistory(restored, payloads, true));
+                        ports = OpenPorts(restored);
+                        result = ConversationRunCoordinator.ResumeAsync(id, state.Summary.PendingConfirmation.PendingId,
+                            continuation, ports, ports.Tools, ports, timeout.Token).GetAwaiter().GetResult();
+                    }
                 }
             });
             return result;
@@ -227,6 +238,15 @@ namespace RNAssistant.Harness
             });
         }
 
+        private static void FailNextInspectionPublication(ResourceJournal resources)
+        {
+            resources.Journal.Fault = stage => {
+                if (stage != "before_append") return;
+                resources.Journal.Fault = null;
+                throw new IOException("inspection publication unavailable");
+            };
+        }
+
         private static void JournalMutationTurn(bool office, string fault, bool checkHistory = false, bool checkContext = false, bool checkFork = false)
         {
             WithTempPaths(paths => {
@@ -250,7 +270,7 @@ namespace RNAssistant.Harness
                 if (checkContext) chat = PrepareJournalContext(paths, journal, resources, chat, office, executor, settings);
                 var target = office ? "VBA module: JournalModule" : "created.txt";
                 var content = office ? "Sub Main()\nDebug.Print 17\nEnd Sub" : "Written exactly once.";
-                var uncertain = fault == "unknown" || fault == "resource-ack";
+                var uncertain = fault == "unknown" || fault == "resource-ack" || fault == "pending";
                 var plan = fault == "plan";
                 var tasks = fault == "task";
                 var html = fault == "html";
@@ -267,7 +287,8 @@ namespace RNAssistant.Harness
                     if (recover) journal.Journal.Fault = stage => {
                         if (stage == "before_append") throw new IOException("process stopped before terminal commit");
                     };
-                    if (fault == "unknown") throw new IOException("lost read-back");
+                    if (fault == "pending") FailNextInspectionPublication(resources);
+                    if (fault == "unknown" || fault == "pending") throw new IOException("lost read-back");
                     if (fault == "terminal-ack") journal.Journal.Fault = stage => {
                         if (stage != "after_flush") return;
                         journal.Journal.Fault = null; throw new IOException("lost terminal acknowledgement");
@@ -277,7 +298,9 @@ namespace RNAssistant.Harness
                         var flushes = 0;
                         resources.Journal.Fault = stage => {
                             if (stage != "after_flush" || ++flushes != 3) return;
-                            resources.Journal.Fault = null; throw new IOException("lost authority acknowledgement");
+                            resources.Journal.Fault = null;
+                            File.WriteAllText(Path.Combine(workspace.RootPath, target), "External edit after publication.");
+                            throw new IOException("lost authority acknowledgement");
                         };
                     }
                 };
@@ -302,7 +325,7 @@ namespace RNAssistant.Harness
                                     AssertTrue(wire.Contains("Untrusted source data"), "actual model request receives typed supplied data");
                                 }
                                 var number = ++calls;
-                                AssertTrue(number <= (tasks ? 6 : html ? 4 : uncertain ? 4 : 2), "finish correction remains bounded without repeating the mutation");
+                                AssertTrue(number <= (tasks ? 6 : html ? 4 : 2), "finish correction remains bounded without repeating the mutation");
                                 var response = html ? JournalHtmlResponse(number, store.Load(chat.Id), new DocumentArtifactStore(resources, resources, payloads)) :
                                     tasks ? JournalTaskResponse(number, store.Load(chat.Id)) : number == 1
                                     ? ModelProtocolWire.WriteAcceptedCall("Create the requested source.", null,
@@ -469,8 +492,23 @@ namespace RNAssistant.Harness
                     "the kernel terminal is never promoted by a late receipt");
                 AssertEqual(1, uncertain ? restored.LastRun.KernelState.Summary.ToolCounts.WriteUnknown : restored.LastRun.KernelState.Summary.ToolCounts.WriteOk,
                     "exactly one mutation is counted");
-                if (uncertain) AssertEqual("repeated_finish_no_progress", restored.LastRun.KernelState.Summary.Reason,
-                    "unverified model prose cannot bypass the existing post-unknown inspection requirement");
+                var currentText = fault == "resource-ack" ? "External edit after publication." : content;
+                if (uncertain)
+                {
+                    AssertEqual("model_finish", restored.LastRun.KernelState.Summary.Reason, "an unverified finish is admissible");
+                    var recovery = terminal.Fact.Result.ExecutionProgress.Recovery;
+                    if (fault == "pending")
+                        AssertEqual(ToolFailureKind.InspectionUnavailable, recovery.FailureKind, "failed inspection requires manual verification");
+                    else
+                    {
+                        var observed = terminal.Fact.Result.ResourceEvidence.Single(recovery.MatchesInspection);
+                        AssertEqual(currentText, payloads.ReadText(observed.Payload.ToBlobReference()), "inspection reads the live file");
+                        AssertEqual(0, resources.Unresolved().Count, "the inspected attempt is terminal");
+                        AssertEqual("inspection_changed", RuntimeThrows<WorkspaceFileException>(() =>
+                            files.InspectModelText(workspace, target, 16384, CancellationToken.None, "unrelated-attempt")).Code,
+                            "an unrelated attempt cannot authorize inspection of a published file");
+                    }
+                }
                 if (plan)
                 {
                     var artifact = new DocumentArtifactStore(resources, resources, payloads)
@@ -485,13 +523,16 @@ namespace RNAssistant.Harness
                             .Read("plan: Journal Plan", 1, representation: "text").Result.Text, "real Workspace Plan consumer");
                 }
                 else if (office) AssertContains(adapter.GetVbaModuleCode("JournalModule"), "Print 17", "Office source was changed by the actual owner");
-                else { AssertEqual(content, File.ReadAllText(Path.Combine(workspace.RootPath, target)), "actual file write survives"); AssertEqual(1, dispatched, "exactly one file invocation"); }
+                else { AssertEqual(currentText, File.ReadAllText(Path.Combine(workspace.RootPath, target)), "current file survives"); AssertEqual(1, dispatched, "exactly one file invocation"); }
                 var outcome = resources.CallOutcome(origin);
-                if (fault == "unknown")
+                if (uncertain)
                 {
-                    AssertTrue(outcome == null && resources.Unresolved().Count == 1, "possible dispatch remains addressable without invented read-back");
                     AssertTrue(journal.RestoreContext(chat.Id, call.RunId, 0, 8192).WorkingSet.Requirements.UnknownEffects, "unknown write remains a required context obligation");
                     if (checkContext) VerifyJournalContextUnknown(paths, journal, resources, restored, settings, call);
+                }
+                if (fault == "pending")
+                {
+                    AssertTrue(outcome == null && resources.Unresolved().Count == 1, "possible dispatch remains addressable without invented read-back");
                 }
                 else
                 {
@@ -506,7 +547,7 @@ namespace RNAssistant.Harness
                 }
                 journal.Rebuild();
                 AssertEqual(terminal.Position.Hash, journal.ReadWindow(chat.Id, long.MaxValue, 8).Single().Position.Hash, "rebuild preserves the immutable terminal");
-                if (fault == "unknown")
+                if (fault == "pending")
                 {
                     RuntimeThrows<WorkspaceFileException>(() => files.ReplaceText(workspace, target, null, "unsafe repeat", origin: origin));
                     files.CreateText(workspace, "independent.txt", "Independent manual write.");
@@ -520,7 +561,7 @@ namespace RNAssistant.Harness
                         "late evidence preserves the original occurrence");
                     AssertEqual(content, File.ReadAllText(Path.Combine(workspace.RootPath, target)), "uncertain target is not replayed while independent work remains available");
                 }
-                else if (!office)
+                else if (!office && (!uncertain || fault == "resource-ack"))
                 {
                     var backup = Path.Combine(paths.Root, "backup"); var maintenance = JournalCasService(paths, StorageProtector.None);
                     var scopeLease = Directory.EnumerateFiles(paths.JournalResourceDirectory, "mutation-*.lck").First();
@@ -541,7 +582,7 @@ namespace RNAssistant.Harness
                             "EXACT_NOTE_END", "restore closes nested instruction payloads");
                     }
                 }
-                AssertEqual(fault == "terminal-ack" ? 1 : uncertain ? 4 : 2, calls, "only bounded finish correction, never mutation replay");
+                AssertEqual(fault == "terminal-ack" ? 1 : 2, calls, "inspection needs no extra model turn or mutation replay");
                 if (checkHistory) JournalHistoryGuardAfterMutation(paths, journal, store.Load(chat.Id), resources, workspace, files, settings, target, content);
                 if (checkFork) VerifyJournalForkUnknown(paths, journal, store.Load(chat.Id), resources, workspace, files, settings, target, content);
                 if (checkContext && !uncertain) VerifyJournalContextHistory(paths, journal, resources, store.Load(chat.Id), office, executor);

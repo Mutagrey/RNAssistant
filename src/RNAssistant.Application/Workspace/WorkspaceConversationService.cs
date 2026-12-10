@@ -1420,10 +1420,10 @@ namespace RNAssistant.Runtime
                 if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("Pending file mutation has no semantic path.");
                 var prepared = JsonConvert.DeserializeObject<PreparedFileState>(state ?? "{}");
                 if (prepared?.Version != 2 || prepared.Path != path || prepared.ToolId != call.Name ||
-                    prepared.ArgumentsHash != TextPatternEngine.Sha256(call.ArgumentsJson) ||
-                    prepared.Source != null && (prepared.Source.Resource?.IsExact != true || prepared.Source.Payload == null))
+                    prepared.ArgumentsHash != TextPatternEngine.Sha256(call.ArgumentsJson))
                     throw new InvalidOperationException("Pending file observation is incompatible or belongs to another call; request a new mutation.");
-                if (prepared.Source != null) _delivered["prepared:" + call.Id + ":" + path] = prepared.Source;
+                foreach (var source in prepared.Observations())
+                    _delivered["prepared:" + call.Id + ":" + path + ":" + source.EvidenceId] = source;
             }
 
             private void Register(ToolHandlerRegistry registry, List<ToolCatalogEntry> entries,
@@ -2291,7 +2291,43 @@ namespace RNAssistant.Runtime
             public string Path { get; set; }
             public int? ReplacementCount { get; set; }
             public ResourceEvidence Source { get; set; }
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public ResourceEvidence[] AdditionalSources { get; set; }
             public ResourceRef RestoreSource { get; set; }
+
+            public bool CanUse(ResourceEvidence item)
+            {
+                if (item?.Resource?.IsExact != true || item.Payload == null) return false;
+                if (ToolId == ResourceMutationToolCatalog.Move || ToolId == ResourceMutationToolCatalog.Copy ||
+                    ToolId == ResourceMutationToolCatalog.Delete) return true;
+                if (item.View != ResourceRepresentations.Text && item.View != ResourceRepresentations.Source) return false;
+                if (item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole) return true;
+                return ToolId == ResourceMutationToolCatalog.Patch && item.Coverage.Kind == ResourceCoverageKinds.CharacterRange;
+            }
+
+            public IEnumerable<ResourceEvidence> Observations()
+            {
+                if (Source == null && ToolId != ResourceMutationToolCatalog.Patch && AdditionalSources == null) yield break;
+                if (Source?.Resource?.IsExact != true || Source.Payload == null ||
+                    ToolId == ResourceMutationToolCatalog.Patch && !CanUse(Source))
+                    throw new WorkspaceFileException("preparation_invalid", "Missing exact prepared file source.");
+                yield return Source;
+                if (AdditionalSources == null) yield break;
+                foreach (var item in AdditionalSources)
+                {
+                    if (ToolId != ResourceMutationToolCatalog.Patch || !CanUse(item) ||
+                        !Source.ScopeId.Equals(item.ScopeId) || item.Resource.Uri != Source.Resource.Uri ||
+                        item.Resource.Revision != Source.Resource.Revision || item.ContentSha256 != Source.ContentSha256 ||
+                        item.Coverage.Kind != ResourceCoverageKinds.CharacterRange)
+                        throw new WorkspaceFileException("preparation_invalid", "Prepared excerpts must belong to the same exact file.");
+                    yield return item;
+                }
+            }
+
+            public TextPatch CoveredPatch(ToolHandlerContext context)
+            {
+                return TextPatch.FromArguments(context.Arguments).WithCoverage(TextPatch.Coverage(Observations()));
+            }
         }
 
         internal sealed class FileHandler : IPlanSourceToolHandler, IPreparableToolHandler, IReplacementSearchOwner
@@ -2335,7 +2371,8 @@ namespace RNAssistant.Runtime
                     var searchPin = requested.HasValue ? _search.Require(path, Value(context, "query"),
                         Mode(context), Flag(context, "matchCase"), requested.Value,
                         context.Execution.RunId + ":" + context.Execution.StepId) : null;
-                    ResourceEvidence source = null;
+                    var prepared = new PreparedFileState { Version = 2, ToolId = _operation, Path = path,
+                        ArgumentsHash = TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson) };
                     WorkspaceFileSnapshot current = null;
                     if (_operation == ResourceMutationToolCatalog.Restore && context.Arguments.TryGetValue("version", out var version) && version != null)
                         throw new WorkspaceFileException("unsupported_version", "Workspace restore selects the latest managed deletion.");
@@ -2349,28 +2386,34 @@ namespace RNAssistant.Runtime
                             {
                                 if (searchPin != null && (searchPin.Uri != current.Reference.Uri || searchPin.Revision != current.Reference.Revision))
                                     throw _search.SourceChanged();
-                                source = current.Evidence;
+                                prepared.Source = current.Evidence;
                             }
                             else
                             {
                                 var candidates = _delivered.Values.Where(item => item.ScopeId.Equals(current.Evidence.ScopeId) &&
                                     item.Resource.Uri == current.Reference.Uri).ToArray();
-                                source = candidates.Where(item => item.Resource.Revision == current.Reference.Revision && CanUse(item, context))
-                                    .OrderByDescending(item => item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole).FirstOrDefault();
-                                if (source == null && candidates.Any(item => item.Resource.Revision != current.Reference.Revision))
+                                var usable = candidates.Where(item => item.Resource.Revision == current.Reference.Revision &&
+                                    prepared.CanUse(item) && (_operation != ResourceMutationToolCatalog.Patch || item.ContentSha256 == current.ContentSha256))
+                                    .OrderByDescending(item => item.Complete && item.Coverage.Kind == ResourceCoverageKinds.Whole).ToArray();
+                                prepared.Source = usable.FirstOrDefault();
+                                if (_operation == ResourceMutationToolCatalog.Patch && usable.Length > 1 &&
+                                    prepared.Source.Coverage.Kind == ResourceCoverageKinds.CharacterRange)
+                                    prepared.AdditionalSources = usable.GroupBy(item => new { item.Coverage.Start, item.Coverage.End })
+                                        .Skip(1).Select(group => group.First()).ToArray();
+                                if (prepared.Source == null && candidates.Any(item => item.Resource.Revision != current.Reference.Revision))
                                     throw new WorkspaceFileException("target_conflict", "Source changed after the delivered read.");
                                 // A copy to a new path needs only the exact source pin. CopyText
                                 // validates that pin again after confirmation. Never rebase a delivered read.
                                 if (_operation == ResourceMutationToolCatalog.Copy && candidates.Length == 0)
-                                    source = current.Evidence;
-                                if (source == null)
+                                    prepared.Source = current.Evidence;
+                                if (prepared.Source == null)
                                     throw new WorkspaceFileException("source_observation_required", "Read the current source before editing; core.write requires its complete content.");
                             }
                         }
                     }
                     List<PatchPreview> patchPreview = null;
                     if (_operation == ResourceMutationToolCatalog.Patch)
-                        patchPreview = _files.ValidateTextEdits(current, TextPatch.FromArguments(context.Arguments), token, source);
+                        patchPreview = _files.ValidateTextEdits(current, prepared.CoveredPatch(context), token);
                     TextEditPlan replacementPlan = null;
                     int? replacementCount = null;
                     if (_operation == ResourceMutationToolCatalog.Replace)
@@ -2381,14 +2424,15 @@ namespace RNAssistant.Runtime
                     }
                     var confirmationData = replacementPlan == null ? null :
                         JsonConvert.SerializeObject(PatchBatchResult.PreparedReplacement(path, replacementPlan.Edits));
+                    prepared.ReplacementCount = replacementCount;
+                    if (_operation == ResourceMutationToolCatalog.Restore)
+                        prepared.RestoreSource = _files.CaptureDeletedTextVersion(_workspace, path);
                     return Task.FromResult(new ToolPreparationResult(ToolResult.Ok(replacementCount.HasValue
                             ? "Prepared " + replacementCount.Value + " exact replacements for confirmation."
                             : "Resource source pinned.", confirmationData),
-                        JsonConvert.SerializeObject(new PreparedFileState { Version = 2, ToolId = _operation,
-                            ArgumentsHash = TextPatternEngine.Sha256(context.Execution.Call.ArgumentsJson), Path = path, Source = source,
-                            ReplacementCount = replacementCount,
-                            RestoreSource = _operation == ResourceMutationToolCatalog.Restore ? _files.CaptureDeletedTextVersion(_workspace, path) : null }),
-                        patchTarget: patchPreview == null ? null : new PatchTargetPlan { Source = source.Resource, SourceHash = source.ContentSha256, Preview = patchPreview }));
+                        JsonConvert.SerializeObject(prepared),
+                        patchTarget: patchPreview == null ? null : new PatchTargetPlan {
+                            Source = prepared.Source.Resource, SourceHash = prepared.Source.ContentSha256, Preview = patchPreview }));
                 }
                 catch (Exception error) when (error is IOException || error is ResourceRequestException || error is TextPatternException)
                 {
@@ -2397,16 +2441,6 @@ namespace RNAssistant.Runtime
                     return Task.FromResult(new ToolPreparationResult(Failure(failure), recovery: recovery, patchDiagnostic: PatchDiagnostic.From(failure),
                         resourceEvidence: RefreshSource(recovery, token)));
                 }
-            }
-
-            private bool CanUse(ResourceEvidence source, ToolHandlerContext context)
-            {
-                if (source?.Resource?.IsExact != true || source.Payload == null) return false;
-                if (_operation == ResourceMutationToolCatalog.Move || _operation == ResourceMutationToolCatalog.Copy || _operation == ResourceMutationToolCatalog.Delete) return true;
-                if (source.View != ResourceRepresentations.Text && source.View != ResourceRepresentations.Source) return false;
-                if (source.Complete && source.Coverage.Kind == ResourceCoverageKinds.Whole) return true;
-                if (_operation != ResourceMutationToolCatalog.Patch) return false;
-                return source.Coverage.Kind == ResourceCoverageKinds.CharacterRange;
             }
 
             public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
@@ -2447,7 +2481,8 @@ namespace RNAssistant.Runtime
                     else
                     {
                         changed = _operation == ResourceMutationToolCatalog.Patch
-                            ? _files.ApplyTextEdits(_workspace, path, expected, TextPatch.FromArguments(context.Arguments).WithCoverage(TextPatch.Coverage(new[] { state.Source })), context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin)
+                            ? _files.ApplyTextEdits(_workspace, path, expected, state.CoveredPatch(context),
+                                context.MarkDispatchPossible, token, effectOperation: _operation, origin: origin)
                             : _files.ReplaceMatches(_workspace, path, expected, Value(context, "query"), Value(context, "replacement"),
                                 Mode(context), Flag(context, "matchCase"), Count(context) ?? state.ReplacementCount ??
                                     throw new WorkspaceFileException("preparation_invalid", "Replacement count was not prepared."),
