@@ -1,5 +1,5 @@
 """Unified intent/permission contract through production CLI, controlled HTTP only."""
-from conversation_transport import conversation_content, reply_to_title
+from conversation_transport import conversation_content, reply_to_title, tool_receipts
 import json
 import os
 import subprocess
@@ -58,9 +58,11 @@ def check(root):
         return data["pendingId"]
 
     try:
+        write_tools = {"core.write", "core.patch"}
+        allowed_tools = cli("env", "--mutation-policy", "ask")["capabilities"]
+        assert write_tools.issubset(allowed_tools), allowed_tools
         denied_tools = cli("env", "--mutation-policy", "deny")["capabilities"]
-        assert "web.verify" not in denied_tools
-        assert "core.write" in denied_tools and "core.patch" in denied_tools
+        assert {"web.verify", *write_tools}.isdisjoint(denied_tools), denied_tools
         responses.append(DONE)
         direct = run()
         assert len(requests) == 1 and direct["reason"] == "model_finish", direct
@@ -102,7 +104,10 @@ def check(root):
         print("PASS auto-confirm CLI: multistep, persisted policy, next-run default and pending policy after restart")
 
         responses.extend([call("core.patch", targets=[{'target': 'automatic.txt', 'edits': [{'old': 'second', 'new': 'unguarded'}]}]), DONE])
-        run("--auto-confirm", "on")
+        blocked = run("--auto-confirm", "on", code=5)
+        assert blocked["reason"] == "model_finish" and blocked["modelOutcome"] == "unable_to_complete", blocked
+        failure = tool_receipts(requests[-1])[-1]["data"]
+        assert not failure["writeStarted"] and failure["targets"][0]["diagnostic"]["code"] == "observation_required", failure
         assert (workspace / "automatic.txt").read_text() == "second", "auto-confirm cannot bypass the complete-read guard"
         before = len(requests)
         run("--auto-confirm", "yes", code=2)
@@ -124,8 +129,11 @@ def check(root):
         print("PASS unified CLI: rejection has no effect")
 
         responses.extend([call("core.read", target="untrusted.txt"),
-                          call("core.write", target="blocked.txt", content="bad"), DONE])
-        run("--mutation-policy", "deny", "--auto-confirm", "on", code=5)
+                          call("core.write", target="blocked.txt", content="bad"),
+                          dict(DONE, assessment="not_satisfied", message="The policy blocked the write.")])
+        blocked = run("--mutation-policy", "deny", "--auto-confirm", "on", code=5)
+        assert blocked["reason"] == "model_finish" and blocked["ToolStepsUsed"] == 1, blocked
+        assert blocked["ToolCounts"]["ReadOk"] == 1 and blocked["ToolCounts"]["WriteOk"] == 0, blocked
         assert not (workspace / "blocked.txt").exists()
         print("PASS unified CLI: injected write under Deny never dispatches")
 
@@ -143,6 +151,7 @@ def check(root):
         waiting = run(code=3)
         responses.append(DONE)
         run("--session", waiting["SessionId"], "--mutation-policy", "deny")
+        cli("approve", "--session", waiting["SessionId"], "--pending", pending_id(waiting), code=5)
         assert not (workspace / "superseded.txt").exists()
         print("PASS unified CLI: policy change closes pending call without execution")
         env["RNA_DISABLE_UNIFIED_AGENT"] = "1"
