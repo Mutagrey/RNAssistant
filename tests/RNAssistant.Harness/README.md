@@ -2790,7 +2790,7 @@ These use controlled HTTP/canonical temporary stores, not a real LLM or Office.
 
 After building the CLI, `python3 -B tests/cli/interactive_smoke.py` checks real Mac/
 Unix PTYs and redirected input with controlled HTTP: typed single/multiple/free-text
-answers, invalid input, leave/restart, retained native result role/context/limits,
+answers, invalid input, leave/restart, retained v8 results, context and limits,
 prior-question effects, explicit approval/denial, Ctrl+C, an external edit during
 approval, non-interactive/JSONL behavior, bounded terminal narrative and the latest
 32 canonical file operations. Failed/no-change calls and model claims cannot

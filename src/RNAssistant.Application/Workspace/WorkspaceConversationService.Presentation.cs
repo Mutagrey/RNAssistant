@@ -15,13 +15,7 @@ namespace RNAssistant.Runtime
 {
     public sealed partial class WorkspaceConversationService
     {
-        private sealed class FilePresentationTarget
-        {
-            public string Target { get; set; }
-            public string Destination { get; set; }
-        }
-
-        private static WorkspaceFileActivity FileActivity(string toolId, string arguments,
+        private static WorkspaceFileActivity FileActivity(string toolId, WorkspaceFileTarget target,
             ToolExecutionOutcome? outcome, ResourceEffect effect, ToolResult result = null)
         {
             if (!ResourceMutationToolCatalog.Owns(toolId)) return null;
@@ -47,9 +41,6 @@ namespace RNAssistant.Runtime
                 return new WorkspaceFileActivity { ToolId = toolId, Effect = state.Value,
                     Targets = effect.Targets.Take(ResourcePatch.MaximumTargets).Select(t => new PatchTargetResult {
                         Target = t.Target, Status = t.Status, WriteStarted = t.WriteStarted }).ToArray() };
-            FilePresentationTarget target = null;
-            try { target = JsonConvert.DeserializeObject<FilePresentationTarget>(arguments ?? "{}"); }
-            catch (JsonException) { /* Missing target is explicit, never guessed from narrative. */ }
             if (target?.Target?.Contains(": ") == true) return null;
             return new WorkspaceFileActivity { ToolId = toolId, Path = PresentationText(target?.Target, 1024),
                 TargetPath = PresentationText(target?.Destination, 1024),
@@ -87,6 +78,17 @@ namespace RNAssistant.Runtime
             { return new WorkspaceVerificationSummary { Unavailable = true }; }
         }
 
+        private WorkspaceFileTarget ReadFileTarget(ChatMessage call)
+        {
+            if (call.ArgumentPayload != null)
+                return WorkspaceFileTarget.Read(call.ToolName, _storage.Payloads.ReadText(call.ArgumentPayload.ToBlobReference()));
+
+            var accepted = ConversationResponseHistoryReader.Read(call);
+            return accepted.Success && accepted.Response.ToolCalls.Count == 1
+                ? WorkspaceFileTarget.Read(call.ToolName, accepted.Response.ToolCalls[0].ArgumentsJson)
+                : null;
+        }
+
         private WorkspaceRunPresentation Presentation(WorkspaceDescriptor workspace, ChatSession session)
         {
             var presentation = new WorkspaceRunPresentation();
@@ -97,39 +99,37 @@ namespace RNAssistant.Runtime
             // Retain at most 32 operations while scanning the existing projection;
             // do not materialize a second unbounded task history for presentation.
             var kept = new List<ChatMessage>(32);
+            var pending = new HashSet<(string Run, string Call, string Tool)>();
+            var targets = new Dictionary<(string Run, string Call, string Tool), WorkspaceFileTarget>();
             ChatMessage verification = null;
             for (var i = session.Messages.Count - 1; i >= 0; i--)
             {
                 var item = session.Messages[i];
-                if (!runs.Contains(item.RunId) || !item.ProtocolMessage || string.IsNullOrWhiteSpace(item.ToolCallId)) continue;
+                if (presentation.FilesTruncated && verification != null && pending.Count == 0) break;
+                if (!runs.Contains(item.RunId)) continue;
+                var key = (item.RunId, item.ToolCallId, item.ToolName);
+                if (item.AcceptedCallOrigin != null && pending.Remove(key))
+                    targets.Add(key, ReadFileTarget(item));
+                if (!ToolProtocolMessages.IsResult(item)) continue;
                 if (verification == null && item.ToolName == "web.verify") verification = item;
                 if (ResourceMutationToolCatalog.Owns(item.ToolName) &&
                     (item.ResourceEffect?.Outcome == ResourceEffectOutcome.VerifiedChanged ||
                      item.ResourceEffect?.Outcome == ResourceEffectOutcome.Restored ||
                      item.ResourceEffect?.Outcome == ResourceEffectOutcome.UnknownAfterDispatch ||
                      item.ExecutionProgress?.Outcome == ToolExecutionOutcome.Unknown ||
-                     item.ToolName == ResourceMutationToolCatalog.Patch && item.ToolResultProtocolVersion == ToolResultWire.CurrentVersion))
+                     item.ToolName == ResourceMutationToolCatalog.Patch))
                 {
-                    if (kept.Count < 32) kept.Add(item);
-                    else presentation.FilesTruncated = true;
+                    if (kept.Count == 32) { presentation.FilesTruncated = true; continue; }
+                    kept.Add(item);
+                    if (item.ToolName != ResourceMutationToolCatalog.Patch) pending.Add(key);
                 }
-                if (presentation.FilesTruncated && verification != null) break;
             }
             kept.Reverse();
-            var ids = new HashSet<string>(kept.Select(item => item.ToolCallId), StringComparer.Ordinal);
-            var calls = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var message in session.Messages)
-            {
-                if (calls.Count == ids.Count) break;
-                if (!runs.Contains(message.RunId) || message.ToolCalls == null) continue;
-                foreach (var call in message.ToolCalls)
-                    if (ids.Contains(call.Id) && !calls.ContainsKey(call.Id)) calls.Add(call.Id, call.ArgumentsJson);
-            }
             presentation.Files = kept.Select(item => {
                 ToolResultWireReadResult wire; string error;
                 var result = ToolResultHistoryReader.TryRead(item, out wire, out error) ? wire.Result : null;
-                return FileActivity(item.ToolName, calls.TryGetValue(item.ToolCallId, out var arguments) ? arguments : null,
-                    item.ExecutionProgress?.Outcome, item.ResourceEffect, result);
+                targets.TryGetValue((item.RunId, item.ToolCallId, item.ToolName), out var target);
+                return FileActivity(item.ToolName, target, item.ExecutionProgress?.Outcome, item.ResourceEffect, result);
             }).Where(item => item != null).ToArray();
             if (verification != null)
                 presentation.LatestVerification = VerificationSummary(_storage.WebSnapshots, workspace, session.Id,

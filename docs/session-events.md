@@ -2905,7 +2905,10 @@ non-running summary. The same run checkpoint stores the assessment and its count
 After a restart, `inspect` reports that assessment from the journal.
 
 `WorkspaceRunPresentation`, also returned by `ReadState`, is rebuilt from accepted
-call/result facts for the latest run and its typed-question lineage. It contains
+call/result facts for the latest run and its typed-question lineage. File paths
+come from the accepted arguments matched by run, call and tool. Live inline calls
+use the v8 envelope. Journal calls use their exact argument payload. Patch rows
+use the per-target results. The presentation contains
 the latest 32 file operations with explicit incompleteness and bounded path excerpts
 (1024 characters), never source bodies or a filesystem scan. Verified changes and
 unknown possible effects remain distinct; failed/no-effect and verified-no-change

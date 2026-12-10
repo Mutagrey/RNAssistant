@@ -821,16 +821,9 @@ namespace RNAssistant.Runtime
             ToolProtocolMessages.ExcludeUnmatchedToolCalls(session.Messages
                 .Where(item => item != null && item.RunId == run.RunId).ToArray());
             run.InterruptedToolId = active?.Call.Name;
-            if (active != null && ResourceMutationToolCatalog.Owns(active.Call.Name))
-            {
-                try
-                {
-                    var args = JObject.Parse(active.Call.ArgumentsJson);
-                    run.InterruptedFilePath = (string)args["target"];
-                    run.InterruptedTargetPath = (string)args["destination"];
-                }
-                catch (JsonException) { }
-            }
+            var target = WorkspaceFileTarget.Read(active?.Call.Name, active?.Call.ArgumentsJson);
+            run.InterruptedFilePath = target?.Target;
+            run.InterruptedTargetPath = target?.Destination;
             run.InterruptedEffectPossible = active?.Policy.MayHaveSideEffects == true;
             var message = run.InterruptedEffectPossible
                 ? "Previous run stopped with a possible effect; inspect the affected resource and reconcile an unresolved attempt before a new edit. No call was replayed."
@@ -1542,7 +1535,8 @@ namespace RNAssistant.Runtime
                     {
                         Outcome = record.Outcome,
                         Message = PresentationText(record.Message, 512),
-                        File = FileActivity(record.Context.Call.Name, record.Context.Call.ArgumentsJson,
+                        File = FileActivity(record.Context.Call.Name,
+                            WorkspaceFileTarget.Read(record.Context.Call.Name, record.Context.Call.ArgumentsJson),
                             record.Outcome, record.ResourceEffect, record.Result),
                         Verification = record.Context.Call.Name == "web.verify"
                             ? VerificationSummary(_webSnapshots, _workspace, _session.Id, record.Context.RunId,

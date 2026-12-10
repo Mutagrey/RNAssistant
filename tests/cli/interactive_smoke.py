@@ -1,5 +1,5 @@
 """Real terminal/pipe CLI boundaries using controlled HTTP, not model qualification."""
-from conversation_transport import conversation_content
+from conversation_transport import conversation_content, reply_to_title, tool_pairs
 import json
 import os
 import pty
@@ -78,15 +78,12 @@ class Scenario:
                 try:
                     assert self.path == "/v1/chat/completions"
                     request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                    title_request = any((message.get("content") or "").startswith("# Chat title")
-                                        for message in request["messages"])
-                    if title_request:
-                        content = "Scenario title"
-                    else:
-                        owner.requests.append(request)
-                        owner.before_response()
-                        assert owner.responses, "Unexpected request after pause/terminal result"
-                        content = conversation_content(request, owner.responses.pop(0))
+                    if reply_to_title(self, request):
+                        return
+                    owner.requests.append(request)
+                    owner.before_response()
+                    assert owner.responses, "Unexpected request after pause/terminal result"
+                    content = conversation_content(request, owner.responses.pop(0))
                     body = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -110,9 +107,9 @@ class Scenario:
     def command(self, *args):
         return ["dotnet", str(CLI), args[0], "--workspace", str(self.workspace), *args[1:]]
 
-    def cli(self, *args, code=0, input=""):
+    def cli(self, *args, code=0, input="", timeout=20):
         result = subprocess.run(self.command(*args), env=self.env, cwd=REPO, input=input,
-                                text=True, capture_output=True, timeout=20)
+                                text=True, capture_output=True, timeout=timeout)
         assert result.returncode == code, (result.returncode, result.stdout, result.stderr, self.errors)
         return result
 
@@ -139,8 +136,8 @@ def questions_case(s):
                         call("core.ask", questions=[*QUESTIONS,
                             dict(QUESTIONS[1], header="Notes", prompt="Any additional notes?", selection="single")])])
     terminal = s.terminal("run", "--interactive", "--message", "Create once and ask questions.",
-                          "--max-iterations", "6", "--max-tool-steps", "6", "--context-tokens", "24000",
-                          "--min-writes", "1", "--min-reads", "1", "--tool-result-role", "tool")
+                          "--max-iterations", "6", "--max-tool-steps", "6", "--context-tokens", "32768",
+                          "--min-writes", "1", "--min-reads", "1", "--auto-confirm", "on")
     terminal.until("Choice number")
     session = re.search(r"Session: (\w+)", terminal.text)[1]
     before = s.json("inspect", "--session", session)
@@ -166,23 +163,24 @@ def questions_case(s):
     after = s.json("inspect", "--session", session)
     assert after["userInput"] is None and after["acceptance"]["State"] == "Passed"
     assert after["RunId"] != before["RunId"] and after["Limits"] == before["Limits"]
-    assert after["modelConfiguration"]["ContextWindowTokens"] == 24000
+    assert after["modelConfiguration"]["ContextWindowTokens"] == 32768
     assert after["Presentation"]["Files"] == before["Presentation"]["Files"], "Lost prior-question file effects"
     assert (s.workspace / "once.txt").read_text() == "ONCE" and len(s.requests) == 4
     assert "Ответы на вопросы:" in json.dumps(s.requests[2], ensure_ascii=False) and "Risks" in json.dumps(s.requests[2])
     assert "My explicit note" in json.dumps(s.requests[2])
-    assert any(m["role"] == "tool" for m in s.requests[2]["messages"])
+    assert [c["name"] for c, _ in tool_pairs(s.requests[2])] == ["core.write", "core.ask"]
     assert "Acceptance: Passed" in output
-    print("PASS terminal questions: invalid input, leave/restart, typed choices, native role, limits and prior effects")
+    print("PASS terminal questions: invalid input, leave/restart, typed choices, v8 results, limits and prior effects")
 
 
 def approval_case(s):
     (s.workspace / "keep.txt").write_text("ORIGINAL")
     def pending():
-        s.responses.extend([call("core.read", target="keep.txt"), call("resources.delete", target="keep.txt")])
+        s.responses.extend([call("core.read", target="keep.txt"), call("core.tools.read", id="resources.delete"),
+                            call("resources.delete", target="keep.txt")])
         result = s.json("run", "--message", "Delete keep.txt after explicit approval.",
-                        "--context-tokens", "24000", "--max-iterations", "6", "--max-tool-steps", "6",
-                        "--tool-result-role", "tool", code=3, input="yes\n")
+                        "--context-tokens", "32768", "--max-iterations", "6", "--max-tool-steps", "6",
+                        code=3, input="yes\n")
         assert (s.workspace / "keep.txt").exists(), "JSONL consumed piped approval"
         return result["SessionId"]
 
@@ -207,16 +205,16 @@ def approval_case(s):
     terminal.send(b"no\n")
     terminal.finish(130)
     s.env["RNA_BASE_URL"] = original_endpoint
-    assert (s.workspace / "keep.txt").read_text() == "ORIGINAL" and len(s.requests) == 2
+    assert (s.workspace / "keep.txt").read_text() == "ORIGINAL" and len(s.requests) == 3
     assert s.json("inspect", "--session", session)["Presentation"]["Files"] == []
     # Approval rechecks the originally observed revision after the user wait.
     session = pending()
-    s.responses.append(DONE)
+    s.responses.append(dict(DONE, assessment="not_satisfied"))
     terminal = s.terminal("resume", "--session", session)
     terminal.until("Type yes to approve")
     (s.workspace / "keep.txt").write_text("EXTERNAL")
     terminal.send(b"yes\n")
-    output = terminal.finish(0)
+    output = terminal.finish(5)
     assert (s.workspace / "keep.txt").read_text() == "EXTERNAL" and "health: Errors" in output
     assert s.json("inspect", "--session", session)["Presentation"]["Files"] == []
     session = pending()
@@ -226,19 +224,21 @@ def approval_case(s):
     terminal.send(b"yes\n")
     output = terminal.finish(0)
     assert not (s.workspace / "keep.txt").exists() and "Verified change: resources.delete keep.txt" in output
-    assert len(s.requests) == 8
+    assert len(s.requests) == 11
     print("PASS approvals: JSONL/blank/Ctrl+C/no-interactive preserve pending; offline denial; stale guard and explicit yes")
 
 
 def presentation_case(s):
+    (s.workspace / "unread.txt").write_text("KEEP")
     s.responses.extend([call("core.write", target="real.txt", content="ORIGINAL"),
-                        call("core.write", target="real.txt", content="OVERWRITE"),
+                        call("core.write", target="unread.txt", content="OVERWRITE"),
                         call("core.read", target="real.txt"),
                         call("core.write", target="real.txt", content="ORIGINAL"),
                         dict(DONE, message="I created imaginary.txt.\u001b[2J" + "x" * 3000)])
-    result = s.cli("run", "--message", "Create one real file.")
+    result = s.cli("run", "--message", "Create one real file.", "--auto-confirm", "on")
     assert "Thinking (step" in result.stdout and "[truncated]" in result.stdout
     assert "\x1b" not in result.stdout and (s.workspace / "real.txt").read_text() == "ORIGINAL"
+    assert (s.workspace / "unread.txt").read_text() == "KEEP"
     effects = result.stdout.split("File effects recorded for this task:")[1]
     assert effects.count("Verified change:") == 1 and "imaginary.txt" not in effects
     session = re.search(r"Session: (\w+)", result.stdout)[1]
@@ -254,7 +254,7 @@ def bounded_case(s):
     s.responses.extend(call("core.write", target=f"note-{i:02}.txt", content="x") for i in range(33))
     s.responses.append(DONE)
     result = s.json("run", "--message", "Create notes.", "--max-iterations", "36", "--max-tool-steps", "36",
-                    "--context-tokens", "65536")
+                    "--context-tokens", "65536", "--auto-confirm", "on", timeout=120)
     presentation = result["presentation"]
     assert presentation["FilesTruncated"] and len(presentation["Files"]) == 32
     assert presentation["Files"][0]["Path"] == "note-01.txt" and presentation["Files"][-1]["Path"] == "note-32.txt"

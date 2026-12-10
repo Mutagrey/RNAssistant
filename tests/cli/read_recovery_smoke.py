@@ -126,6 +126,13 @@ def run_case(root, operation, restart=False):
         final = json.loads(run.stdout.splitlines()[-1])["data"]
         assert final["reason"] == "model_finish" and final["acceptance"] == "passed", final
         assert final["ToolCounts"]["WriteOk"] == (2 if restart else 1), final
+        if operation in ("copy", "move"):
+            inspected = cli("inspect", "--workspace", str(workspace), "--session", final["SessionId"])
+            assert inspected.returncode == 0, inspected.stderr
+            saved = json.loads(inspected.stdout.splitlines()[-1])["data"]
+            assert saved["Presentation"] == final["presentation"]
+            change, = saved["Presentation"]["Files"]
+            assert (change["Path"], change["TargetPath"]) == ("app.txt", "destination.txt"), change
         if restart:
             rejected = tool_receipts(requests[len(admission) + 4])[-1]
             assert rejected["data"]["code"] == "repeated_tool_failure", rejected

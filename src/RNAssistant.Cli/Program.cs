@@ -307,11 +307,10 @@ namespace RNAssistant.Cli
                 var pending = session.LastRun?.KernelState?.Summary?.PendingConfirmation;
                 if (pending != null)
                 {
-                    var pendingTarget = PendingTarget(pending.Call.Name, pending.Call.ArgumentsJson);
+                    var target = WorkspaceFileTarget.Read(pending.Call.Name, pending.Call.ArgumentsJson);
                     Output(jsonl, "run.awaiting_confirmation", new { session.Id,
                         pendingId = pending.PendingId, toolId = pending.Call.Name,
-                        path = PendingPath(pending.Call.Name, pending.Call.ArgumentsJson),
-                        targetPath = pendingTarget,
+                        path = target?.Target, targetPath = target?.Destination,
                         patchPreview = pending.PatchPreview,
                         command = "rna approve|deny --workspace <path> --session <id> --pending <id>" });
                     return 3;
@@ -483,9 +482,8 @@ namespace RNAssistant.Cli
                         UserQuestionAnswerCommand answers = null;
                         if (pending != null)
                         {
-                            approval = console.Approval(pending.Call.Name,
-                                PendingPath(pending.Call.Name, pending.Call.ArgumentsJson),
-                                PendingTarget(pending.Call.Name, pending.Call.ArgumentsJson), cancellation.Token);
+                            var target = WorkspaceFileTarget.Read(pending.Call.Name, pending.Call.ArgumentsJson);
+                            approval = console.Approval(pending.Call.Name, target?.Target, target?.Destination, cancellation.Token);
                             if (!approval.HasValue) return 3;
                         }
                         else if (result.UserInput != null)
@@ -706,6 +704,7 @@ namespace RNAssistant.Cli
             var checkedAcceptance = result.Acceptance;
             var summary = result.Summary;
             var pending = summary.PendingConfirmation;
+            var target = pending == null ? null : WorkspaceFileTarget.Read(pending.Call.Name, pending.Call.ArgumentsJson);
             var needsInput = result.UserInput != null || summary.Reason == "awaiting_user";
             var acceptancePassed = checkedAcceptance.State == WorkspaceAcceptanceState.NotRequested ||
                 checkedAcceptance.State == WorkspaceAcceptanceState.Passed;
@@ -719,8 +718,7 @@ namespace RNAssistant.Cli
                     modelOutcome = result.RunViewState?.ModelOutcome,
                     summary.IterationsUsed, summary.ToolStepsUsed,
                     pendingId = pending?.PendingId, pendingTool = pending?.Call.Name,
-                    pendingPath = pending == null ? null : PendingPath(pending.Call.Name, pending.Call.ArgumentsJson),
-                    pendingTargetPath = pending == null ? null : PendingTarget(pending.Call.Name, pending.Call.ArgumentsJson),
+                    pendingPath = target?.Target, pendingTargetPath = target?.Destination,
                     patchPreview = pending?.PatchPreview,
                     userInput = result.UserInput,
                     acceptance = checkedAcceptance.State.ToString().ToLowerInvariant(),
@@ -792,26 +790,6 @@ namespace RNAssistant.Cli
                     catch (JsonException ex) { throw new ArgumentException("Invalid web checks: " + ex.Message); }
                 }
             }
-        }
-
-        private static string PendingPath(string toolId, string argumentsJson)
-        {
-            if (!ResourceMutationToolCatalog.Owns(toolId)) return null;
-            try { return JsonConvert.DeserializeObject<PendingFileTarget>(argumentsJson)?.Target; }
-            catch (JsonException) { return null; }
-        }
-
-        private static string PendingTarget(string toolId, string argumentsJson)
-        {
-            if (toolId != ResourceMutationToolCatalog.Move && toolId != ResourceMutationToolCatalog.Copy) return null;
-            try { return JsonConvert.DeserializeObject<PendingFileTarget>(argumentsJson)?.Destination; }
-            catch (JsonException) { return null; }
-        }
-
-        private sealed class PendingFileTarget
-        {
-            public string Target { get; set; }
-            public string Destination { get; set; }
         }
 
         private static Dictionary<string, string> Parse(string[] args)

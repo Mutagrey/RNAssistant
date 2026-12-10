@@ -6,6 +6,26 @@ using RNAssistant.Core.Tools;
 
 namespace RNAssistant.Runtime.Contracts
 {
+    public sealed class WorkspaceFileTarget
+    {
+        public string Target { get; set; }
+        public string Destination { get; set; }
+
+        public static WorkspaceFileTarget Read(string toolId, string arguments)
+        {
+            if (arguments == null || !ResourceMutationToolCatalog.Owns(toolId) || toolId == ResourceMutationToolCatalog.Patch)
+                return null;
+            try
+            {
+                var target = JsonConvert.DeserializeObject<WorkspaceFileTarget>(arguments);
+                if (target != null && toolId != ResourceMutationToolCatalog.Copy && toolId != ResourceMutationToolCatalog.Move)
+                    target.Destination = null;
+                return target;
+            }
+            catch (JsonException) { return null; }
+        }
+    }
+
     // Bounded, disposable presentation of accepted runtime facts. No file bodies,
     // model assertions, persistence or execution authority live in these DTOs.
     public sealed class WorkspaceFileActivity
