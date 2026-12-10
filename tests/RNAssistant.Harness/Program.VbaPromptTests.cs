@@ -679,14 +679,25 @@ namespace RNAssistant.Harness
                     store.ListMutations(adapter.HostName, adapter.DocumentKey).Single().Terminal.Status,
                     "domain workflow owns the terminal journal result");
 
-                correlation.ExpectedContentSha256 = VbaTextCanonicalizer.LiveCodeSha256(
-                    adapter.GetVbaModuleCode(preparation.ResolvedModuleName));
-
-                var existingPreparation = service.PrepareWholeModuleWriteGuard(
+                var existing = new VbaMutationCorrelation
+                {
+                    SessionId = correlation.SessionId,
+                    ExpectedContentSha256 = VbaTextCanonicalizer.LiveCodeSha256(
+                        adapter.GetVbaModuleCode(preparation.ResolvedModuleName))
+                };
+                var staleName = service.PrepareWholeModuleWriteGuard(
                     new VbaWholeModuleWriteGuardRequest
                     {
                         RequestedModuleName = requestedName,
-                        Correlation = correlation
+                        Correlation = existing
+                    });
+                AssertEqual("stale_vba_module", staleName.Error?.ErrorCode,
+                    "a pinned write cannot redirect a missing exact name to a normalized module");
+                var existingPreparation = service.PrepareWholeModuleWriteGuard(
+                    new VbaWholeModuleWriteGuardRequest
+                    {
+                        RequestedModuleName = preparation.ResolvedModuleName,
+                        Correlation = existing
                     });
                 AssertTrue(existingPreparation.Success,
                     "typed service prepares the existing normalized target");
@@ -700,7 +711,7 @@ namespace RNAssistant.Harness
                         ComponentType = "StdModule",
                         Mode = VbaWholeModuleWriteMode.CreateOnly,
                         Guard = existingPreparation.Guard,
-                        Correlation = correlation
+                        Correlation = existing
                     },
                     CancellationToken.None);
                 AssertEqual(VbaMutationOutcomeStatus.Error, rejected.Status,
