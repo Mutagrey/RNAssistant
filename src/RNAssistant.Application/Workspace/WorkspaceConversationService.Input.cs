@@ -40,9 +40,9 @@ namespace RNAssistant.Runtime
         public async Task<WorkspaceInputReceipt> SteerInputAsync(WorkspaceDescriptor workspace,
             WorkspaceSubmitInputRequest request, CancellationToken cancellationToken = default(CancellationToken))
         {
-            ValidateInput(request);
+            var acceptance = ValidateInput(request);
             if (request.SteerRunId == null && !request.Enqueue) throw new ArgumentException("An active input delivery is required.");
-            var duplicate = FindAcceptedInput(workspace, request);
+            var duplicate = FindAcceptedInput(workspace, request, acceptance);
             if (duplicate != null) return duplicate;
             var session = _conversationRouter.ReadStateWindow("Workspace", workspace.WorkspaceId, request.SessionId, 1)?.Session;
             if (session?.LastRun == null || session.WorkspaceId != workspace.WorkspaceId ||
@@ -198,10 +198,10 @@ namespace RNAssistant.Runtime
 
             internal WorkspaceInputReceipt Submit(WorkspaceSubmitInputRequest request)
             {
-                ValidateInput(request);
+                var acceptance = ValidateInput(request);
                 if (request.SessionId != _session.Id || !request.Enqueue && request.SteerRunId != RunId || !Accepting)
                     throw new InvalidOperationException("Уточнение адресовано другому запуску.");
-                var fingerprint = InputFingerprint(request);
+                var fingerprint = InputFingerprint(request, acceptance);
                 var existing = _inbox.FindOperation(_session, request.RequestId, fingerprint);
                 if (existing != null) return _owner.FindAcceptedInput(_session, request.RequestId, fingerprint);
                 if (request.Mode != null && ChatModes.Require(request.Mode) != _session.Mode ||

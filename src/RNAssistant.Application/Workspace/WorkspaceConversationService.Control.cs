@@ -103,12 +103,7 @@ namespace RNAssistant.Runtime
                     if (!queuedWait) _conversationInbox.Resume(session);
                     var result = await ConversationRunCoordinator.ContinueAsync(continuation,
                         ports, ports.Tools, ports, control.Token, input, () => _titleLifetime.IsCancellationRequested, _executionAdmission).ConfigureAwait(false);
-                    if (acceptance.Requested)
-                    {
-                        AssessAcceptance(workspace, session, result.Summary, acceptance);
-                        session.LastRun.WorkspaceAcceptance = acceptance;
-                        _conversationStore.Commit(session, new ConversationCommit());
-                    }
+                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return new WorkspaceRunResult(session.Id, result.Summary, acceptance, GetPendingQuestions(session),
                         cursor: ConversationEventFeed.Cursor(session), presentation: Presentation(workspace, session));

@@ -187,11 +187,16 @@ namespace RNAssistant.Runtime
 
         public WorkspaceInputReceipt FindAcceptedInput(WorkspaceDescriptor workspace, WorkspaceSubmitInputRequest request)
         {
-            ValidateInput(request);
+            return FindAcceptedInput(workspace, request, ValidateInput(request));
+        }
+
+        private WorkspaceInputReceipt FindAcceptedInput(WorkspaceDescriptor workspace, WorkspaceSubmitInputRequest request,
+            WorkspaceRunAcceptance acceptance)
+        {
             if (request.RequestId == null) return null;
             var address = ReadSessionMetadata(workspace, request.SessionId);
             if (address == null) throw new ArgumentException("Session not found.");
-            return Receipt(_conversationInbox.ReadAccepted(address, request.RequestId, InputFingerprint(request)));
+            return Receipt(_conversationInbox.ReadAccepted(address, request.RequestId, InputFingerprint(request, acceptance)));
         }
 
         internal WorkspaceInputReceipt ReadInputReceipt(ChatSession session, string requestId)
@@ -216,7 +221,7 @@ namespace RNAssistant.Runtime
             Steering = input.Delivery == InputDelivery.Steer,
             Queued = input.Delivery == InputDelivery.Queue && input.AcceptedRunId == null }; }
 
-        private static void ValidateInput(WorkspaceSubmitInputRequest request)
+        private static WorkspaceRunAcceptance ValidateInput(WorkspaceSubmitInputRequest request)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (request.RequestId != null && (string.IsNullOrWhiteSpace(request.RequestId) || request.RequestId.Length > 128 ||
@@ -247,10 +252,10 @@ namespace RNAssistant.Runtime
             if (request.Mode != null) ConversationRunPolicy.For(request.Mode);
             if (request.MutationPolicy.HasValue && !Enum.IsDefined(typeof(MutationPolicy), request.MutationPolicy.Value))
                 throw new ArgumentException("Invalid mutation policy.");
-            PrepareAcceptance(request.Acceptance);
+            return WorkspaceAcceptanceEvaluator.Prepare(request.Acceptance);
         }
 
-        private static string InputFingerprint(WorkspaceSubmitInputRequest request)
+        private static string InputFingerprint(WorkspaceSubmitInputRequest request, WorkspaceRunAcceptance acceptance)
         {
             // Transport identity is bound to submitted intent. Environment/model
             // settings are execution configuration; a duplicate never reapplies them.
@@ -259,7 +264,7 @@ namespace RNAssistant.Runtime
                 ResourceDraftIds = request.ResourceDraftIds?.Count > 0 ? request.ResourceDraftIds : null,
                 Mode = request.Mode == null ? null : ChatModes.Require(request.Mode), MutationPolicy = request.MutationPolicy,
                 AutoConfirmToolActions = request.AutoConfirmToolActions, ReasoningEnabled = request.ReasoningEnabled,
-                Answers = request.Answers, Acceptance = PrepareAcceptance(request.Acceptance) };
+                Answers = request.Answers, Acceptance = acceptance };
             return ConversationInputJournal.Fingerprint(canonical);
         }
     }

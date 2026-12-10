@@ -487,19 +487,6 @@ namespace RNAssistant.Runtime
         public WebVerificationPage ListWebVerifications(WorkspaceDescriptor workspace, int offset = 0)
         { return _webSnapshots.ListVerifications(workspace, offset); }
 
-        private static IReadOnlyList<string> MissingExpectedFiles(WorkspaceFileService files,
-            WorkspaceDescriptor workspace, IEnumerable<string> relativePaths)
-        {
-            var missing = new List<string>();
-            foreach (var path in relativePaths ?? Enumerable.Empty<string>())
-            {
-                try { files.ReadBytes(workspace, path); }
-                catch (FileNotFoundException) { missing.Add(path); }
-                catch (DirectoryNotFoundException) { missing.Add(path); }
-            }
-            return missing;
-        }
-
         private static void ValidateMessageRoles(AppSettings settings)
         {
             if (settings.SystemPromptRole != "system" && settings.SystemPromptRole != "developer")
@@ -520,9 +507,11 @@ namespace RNAssistant.Runtime
             string modelDigest = null, bool waitForLease = true, ConversationInput queuedInput = null)
         {
             if (workspace == null) throw new ArgumentNullException(nameof(workspace));
-            if (queuedInput == null) ValidateInput(request);
+            var acceptedContract = queuedInput == null
+                ? ValidateInput(request)
+                : WorkspaceAcceptanceEvaluator.Prepare(request.Acceptance);
             if (request.SteerRunId != null || request.Enqueue) throw new ArgumentException("Use active-run intake.");
-            var fingerprint = queuedInput?.RequestFingerprint ?? InputFingerprint(request);
+            var fingerprint = queuedInput?.RequestFingerprint ?? InputFingerprint(request, acceptedContract);
             var sessionId = request.SessionId;
             var createSession = string.IsNullOrWhiteSpace(sessionId);
             var address = createSession ? null : ReadSessionMetadata(workspace, sessionId);
@@ -540,7 +529,6 @@ namespace RNAssistant.Runtime
                 throw new ArgumentException("An LLM endpoint and model are required.", nameof(settings));
             ValidateMessageRoles(settings);
             RegisterAgentScope(workspace, settings, apiKeyProvider);
-            var acceptedContract = PrepareAcceptance(request.Acceptance);
             var session = createSession ? _workspaces.CreateSession(_conversationStore, workspace, "Workspace chat") : null;
             using (var runReservation = ReserveRun(address?.Id ?? session.Id, wait: waitForLease,
                 cancellationToken: cancellationToken))
@@ -594,7 +582,7 @@ namespace RNAssistant.Runtime
                     if (pending == null || pending.RunId != answers.RunId)
                         throw new ArgumentException("The question run is stale, missing or already answered.");
                     message = UserQuestionAnswers.Accept(pending.QuestionSet, answers);
-                    acceptedContract = PrepareAcceptance(session.LastRun.WorkspaceAcceptance);
+                    acceptedContract = WorkspaceAcceptanceEvaluator.Prepare(session.LastRun.WorkspaceAcceptance);
                     var prior = session.LastRun.WorkspaceAcceptance?.PriorQuestionRunIds ?? new List<string>();
                     if (prior.Count >= 256 || prior.Any(string.IsNullOrWhiteSpace) || prior.Contains(pending.RunId) ||
                         prior.Distinct(StringComparer.Ordinal).Count() != prior.Count)
@@ -708,12 +696,7 @@ namespace RNAssistant.Runtime
                         new AgentRunRequest(runId, runId, ConversationInputMessage.ModelText(userMessage),
                             new AgentRunLimits(Math.Max(1, settings.MaxAgentIterations), Math.Max(1, settings.MaxAgentToolSteps), settings.MaxConsecutiveReflections)),
                         ports, ports.Tools, ports, control.Token, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    if (acceptedContract.Requested)
-                    {
-                        AssessAcceptance(workspace, session, result.Summary, acceptedContract);
-                        session.LastRun.WorkspaceAcceptance = acceptedContract;
-                        _conversationStore.Commit(session, new ConversationCommit());
-                    }
+                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return new WorkspaceRunResult(session.Id, result.Summary, acceptedContract, GetPendingQuestions(session),
                         receipt, ConversationEventFeed.Cursor(session), Presentation(workspace, session), RunViewStateProjector.Create(session));
@@ -795,170 +778,13 @@ namespace RNAssistant.Runtime
                     var result = await ConversationRunCoordinator.ResumeAsync(session.LastRun.RunId,
                         pendingId, continuation, ports, ports.Tools, ports, control.Token,
                         rejectPending: !approve, input: inputChannel, suspendOnCancellation: () => _titleLifetime.IsCancellationRequested, admission: _executionAdmission).ConfigureAwait(false);
-                    if (acceptance.Requested)
-                    {
-                        AssessAcceptance(workspace, session, result.Summary, acceptance);
-                        session.LastRun.WorkspaceAcceptance = acceptance;
-                        _conversationStore.Commit(session, new ConversationCommit());
-                    }
+                    ports.CommitAcceptance(result.Summary);
                     StartTitleGeneration(workspace, session, settings, apiKeyProvider, result.Summary, progress);
                     return new WorkspaceRunResult(session.Id, result.Summary, acceptance, GetPendingQuestions(session),
                         cursor: ConversationEventFeed.Cursor(session), presentation: Presentation(workspace, session),
                         runViewState: RunViewStateProjector.Create(session));
                 }
             }
-        }
-
-        private static WorkspaceRunAcceptance PrepareAcceptance(WorkspaceRunAcceptance requested)
-        {
-            var files = requested?.ExpectedFiles?.ToArray() ?? new string[0];
-            if (files.Length > 32 || files.Any(string.IsNullOrWhiteSpace) ||
-                files.Distinct(StringComparer.Ordinal).Count() != files.Length ||
-                requested != null && (requested.MinimumVerifiedReads < 0 || requested.MinimumVerifiedWrites < 0))
-                throw new ArgumentException("Invalid workspace run acceptance criteria.", nameof(requested));
-            var result = new WorkspaceRunAcceptance
-            {
-                ExpectedFiles = files.ToList(),
-                MinimumVerifiedReads = requested?.MinimumVerifiedReads ?? 0,
-                MinimumVerifiedWrites = requested?.MinimumVerifiedWrites ?? 0,
-                RequireWebVerification = requested?.RequireWebVerification == true || requested?.WebChecks != null,
-                WebChecks = requested?.WebChecks
-            };
-            result.State = result.Requested ? WorkspaceAcceptanceState.Pending : WorkspaceAcceptanceState.NotRequested;
-            return result;
-        }
-
-        private void AssessAcceptance(WorkspaceDescriptor workspace, ChatSession session, RunSummary summary,
-            WorkspaceRunAcceptance acceptance)
-        {
-            var waiting = summary.Lifecycle == RunLifecycle.AwaitingConfirmation || summary.Lifecycle == RunLifecycle.Waiting ||
-                summary.Reason == "awaiting_user";
-            RefreshAcceptance(_files, _webSnapshots, workspace, session, summary.RunId, acceptance, waiting);
-            acceptance.State = acceptance.Error != null ? WorkspaceAcceptanceState.Unknown :
-                waiting ? WorkspaceAcceptanceState.Pending :
-                summary.Reason == "model_finish" && UnmetAcceptance(acceptance) == null
-                    ? WorkspaceAcceptanceState.Passed : WorkspaceAcceptanceState.Failed;
-        }
-
-        private static void RefreshAcceptance(WorkspaceFileService files, WorkspaceWebSnapshotStore webSnapshots,
-            WorkspaceDescriptor workspace, ChatSession session, string runId, WorkspaceRunAcceptance acceptance,
-            bool waiting = false)
-        {
-            acceptance.Error = null;
-            acceptance.AcceptedCompleteFileReads = 0;
-            acceptance.VerifiedWebSnapshot = false;
-            var completeReads = CompleteFileReads(session, runId);
-            var writeRuns = new HashSet<string>(acceptance.PriorQuestionRunIds ?? new List<string>(), StringComparer.Ordinal)
-            { runId };
-            var changed = 0;
-            foreach (var fact in session.Messages.Where(item => writeRuns.Contains(item.RunId) &&
-                item.ProtocolMessage && !string.IsNullOrWhiteSpace(item.ToolCallId)))
-            {
-                ToolResultWireReadResult wire; string readError;
-                if (!ToolResultHistoryReader.TryRead(fact, out wire, out readError)) continue;
-                changed += VerifiedWorkspaceFileChanges(fact, wire.Result.Status);
-            }
-            acceptance.VerifiedFileChanges = changed;
-            try
-            {
-                if (!waiting)
-                    acceptance.MissingFiles = MissingExpectedFiles(files, workspace, acceptance.ExpectedFiles).ToList();
-                // A file can change during the final model wait. Revalidate all
-                // accepted read targets, including files outside ExpectedFiles.
-                foreach (var path in completeReads.Select(read => read.Target).Distinct(StringComparer.Ordinal))
-                {
-                    try { files.ReadBytes(workspace, path); }
-                    catch (FileNotFoundException) { /* Owner marked the head unavailable. */ }
-                    catch (DirectoryNotFoundException) { /* Owner marked the head unavailable. */ }
-                }
-                var frozen = files.CaptureAuthority(completeReads.Select(read => read.Evidence));
-                acceptance.AcceptedCompleteFileReads = CurrentCompleteFileReads(completeReads, frozen).Count;
-                acceptance.VerifiedWebSnapshot = acceptance.RequireWebVerification &&
-                    AssessWebVerification(files, webSnapshots, workspace, session, runId, acceptance, null);
-            }
-            catch (Exception ex) when (ex is WorkspaceFileException || ex is IOException || ex is UnauthorizedAccessException)
-            {
-                acceptance.Error = ex.Message;
-            }
-        }
-
-        private static int VerifiedWorkspaceFileChanges(ChatMessage fact, ToolResultStatus status)
-        {
-            if (fact.ToolName == ResourceMutationToolCatalog.Patch && fact.ResourceEffect?.Targets != null)
-                return fact.ResourceEffect.Targets.Count(target => target.Status == ResourceTargetStatus.Changed &&
-                    (target.Source?.Uri.StartsWith("rna://file/", StringComparison.Ordinal) == true ||
-                     target.After?.Uri.StartsWith("rna://file/", StringComparison.Ordinal) == true));
-            return status == ToolResultStatus.Ok && ResourceMutationToolCatalog.Owns(fact.ToolName) &&
-                fact.ResourceEffect?.Impacts.Any(impact => impact.Identity.Uri.StartsWith("rna://file/", StringComparison.Ordinal)) == true &&
-                (fact.ResourceEffect.Outcome == ResourceEffectOutcome.VerifiedChanged ||
-                    fact.ResourceEffect.Outcome == ResourceEffectOutcome.Restored) ? 1 : 0;
-        }
-
-        private static bool PluginSourceHasUncheckedChanges(ChatSession session, string runId)
-        {
-            var uncheckedChanges = false;
-            foreach (var fact in session.Messages.Where(item => item.RunId == runId && item.ProtocolMessage &&
-                !string.IsNullOrWhiteSpace(item.ToolCallId)))
-            {
-                ToolResultWireReadResult wire; string readError;
-                if (!ToolResultHistoryReader.TryRead(fact, out wire, out readError)) continue;
-                if (fact.ToolName == "plugins.check" && wire.Result.Status == ToolResultStatus.Ok)
-                    uncheckedChanges = false;
-                else if (VerifiedWorkspaceFileChanges(fact, wire.Result.Status) > 0)
-                    uncheckedChanges = true;
-            }
-            return uncheckedChanges;
-        }
-
-        private static string UnmetAcceptance(WorkspaceRunAcceptance acceptance)
-        {
-            if (acceptance.Error != null) return "Could not refresh acceptance evidence: " + acceptance.Error;
-            var unmet = new List<string>();
-            if (acceptance.MissingFiles.Count > 0)
-                unmet.Add("Missing required files: " + JsonConvert.SerializeObject(acceptance.MissingFiles));
-            if (acceptance.AcceptedCompleteFileReads < acceptance.MinimumVerifiedReads)
-                unmet.Add("Current complete file reads: " + acceptance.AcceptedCompleteFileReads + "/" + acceptance.MinimumVerifiedReads);
-            if (acceptance.VerifiedFileChanges < acceptance.MinimumVerifiedWrites)
-                unmet.Add("Verified file changes: " + acceptance.VerifiedFileChanges + "/" + acceptance.MinimumVerifiedWrites);
-            if (acceptance.RequireWebVerification && !acceptance.VerifiedWebSnapshot)
-                unmet.Add("Required browser checks have no passing verification on the current files; repair as needed and run web.verify");
-            return unmet.Count == 0 ? null : string.Join(". ", unmet) + ".";
-        }
-
-        private sealed class CompleteFileRead
-        {
-            public string Target { get; set; }
-            public ResourceEvidence Evidence { get; set; }
-        }
-
-        // The final assessment and model projection use the same accepted read
-        // facts and pure currency predicate. Neither grants model write authority.
-        private static IReadOnlyList<CompleteFileRead> CompleteFileReads(ChatSession session, string runId)
-        {
-            var reads = new List<CompleteFileRead>();
-            foreach (var fact in session.Messages.Where(item => item.RunId == runId && item.ProtocolMessage &&
-                item.ToolName == "core.read" && !string.IsNullOrWhiteSpace(item.ToolCallId)))
-            {
-                ToolResultWireReadResult wire; string readError;
-                if (!ToolResultHistoryReader.TryRead(fact, out wire, out readError) ||
-                    wire.Result.Status != ToolResultStatus.Ok) continue;
-                var data = JsonConvert.DeserializeObject<ResourceReadProjection>(wire.Result.DataJson);
-                if (data?.Type != "file") continue;
-                if (string.IsNullOrWhiteSpace(data.Target))
-                    throw new InvalidDataException("Accepted file read has no semantic target.");
-                foreach (var evidence in fact.ResourceEvidence ?? new List<ResourceEvidence>())
-                    if (evidence != null && evidence.Complete && evidence.View == ResourceRepresentations.Text)
-                        reads.Add(new CompleteFileRead { Target = data?.Target, Evidence = evidence });
-            }
-            return reads;
-        }
-
-        private static IReadOnlyList<CompleteFileRead> CurrentCompleteFileReads(
-            IEnumerable<CompleteFileRead> reads, ResourceAuthoritySnapshotSet frozen)
-        {
-            var reducer = new EvidenceStateReducer();
-            return reads.Where(read => reducer.IsCurrentExactText(read.Evidence, read.Evidence.Resource, frozen))
-                .GroupBy(read => read.Evidence.Resource.Uri, StringComparer.Ordinal).Select(group => group.Last()).ToArray();
         }
 
         private sealed class WorkspaceModelContext
@@ -970,19 +796,6 @@ namespace RNAssistant.Runtime
             [JsonProperty("webAcceptance", NullValueHandling = NullValueHandling.Ignore)] public WorkspaceWebAcceptance WebAcceptance { get; set; }
             [JsonProperty("active_plan", NullValueHandling = NullValueHandling.Ignore)] public WorkspacePlanState ActivePlan { get; set; }
             [JsonProperty("active_task_list", NullValueHandling = NullValueHandling.Ignore)] public TaskListStateProjection ActiveTaskList { get; set; }
-        }
-
-        private sealed class WorkspaceReadAcceptance
-        {
-            [JsonProperty("currentCompleteFileReads")] public int CurrentCompleteFileReads { get; set; }
-            [JsonProperty("minimumCompleteFileReads")] public int MinimumCompleteFileReads { get; set; }
-            [JsonProperty("remainingCompleteFileReads")] public int RemainingCompleteFileReads { get; set; }
-            [JsonProperty("expectedFilesWithoutCurrentRead")] public IReadOnlyList<string> ExpectedFilesWithoutCurrentRead { get; set; }
-        }
-
-        private sealed class WorkspaceWebAcceptance
-        {
-            [JsonProperty("currentSnapshotVerified")] public bool CurrentSnapshotVerified { get; set; }
         }
 
         private sealed class WebVerificationToolData
@@ -999,45 +812,6 @@ namespace RNAssistant.Runtime
             public IReadOnlyList<string> Hints { get; set; }
             [JsonProperty("checks")]
             public IReadOnlyList<WebCheckResult> Checks { get; set; }
-        }
-
-        private static bool AssessWebVerification(WorkspaceFileService files, WorkspaceWebSnapshotStore snapshots,
-            WorkspaceDescriptor workspace, ChatSession session, string runId, WorkspaceRunAcceptance acceptance,
-            ResourceAuthoritySnapshotSet frozen)
-        {
-            var fact = session.Messages.LastOrDefault(item => item.RunId == runId &&
-                item.ProtocolMessage && item.ToolName == "web.verify" &&
-                !string.IsNullOrWhiteSpace(item.ToolCallId));
-            if (fact == null) return false;
-            ToolResultWireReadResult wire; string readError;
-            if (!ToolResultHistoryReader.TryRead(fact, out wire, out readError) ||
-                wire.Result.Status != ToolResultStatus.Ok) return false;
-            if (wire.Result.Resources.Count != 1) return false;
-            var record = snapshots.ReadVerification(workspace, wire.Result.Resources.Single());
-            if (record.State != WebVerificationState.Passed || record.Historical ||
-                record.Origin?.SessionId != session.Id || record.Origin.RunId != runId ||
-                record.Origin.ToolCallId != fact.ToolCallId || record.Checks?.Sha256 != acceptance.WebChecks?.Sha256 ||
-                record.CheckedFiles.Count != (fact.ResourceEvidence?.Count ?? 0) ||
-                acceptance.ExpectedFiles.Any(path => !record.CheckedFiles.Contains(path, StringComparer.Ordinal))) return false;
-            var snapshot = snapshots.ReadSnapshot(workspace, record.SnapshotId);
-            if (snapshot.Files.Any(file => !fact.ResourceEvidence.Any(evidence =>
-                evidence?.Resource?.Uri == file.Reference.Uri && evidence.Resource.Revision == file.Reference.Revision &&
-                evidence.Payload?.Sha256 == file.Payload.Sha256))) return false;
-            // Model projection uses the exact request authority. Final assessment
-            // refreshes it after the last model wait, including non-text assets.
-            if (frozen == null)
-            {
-                foreach (var path in record.CheckedFiles)
-                {
-                    try { files.ReadBytes(workspace, path); }
-                    catch (FileNotFoundException) { return false; }
-                    catch (DirectoryNotFoundException) { return false; }
-                }
-                frozen = files.CaptureAuthority(fact.ResourceEvidence);
-            }
-            var reducer = new EvidenceStateReducer();
-            return fact.ResourceEvidence.All(evidence => evidence != null && evidence.Complete &&
-                reducer.Reduce(evidence, frozen).State == EvidenceState.Current);
         }
 
         private IDisposable AcquireSessionLease(string sessionId, bool wait = true,
@@ -1185,7 +959,7 @@ namespace RNAssistant.Runtime
             private readonly IEventStore _events;
             private readonly ConversationInboxService _agentInbox;
             private readonly ChatBlobStore _payloads;
-            private readonly WorkspaceFileService _files;
+            private readonly WorkspaceAcceptanceEvaluator _evaluator;
             private readonly WorkspaceWebSnapshotStore _webSnapshots;
             private readonly WorkspaceDescriptor _workspace;
             private readonly ChatSession _session;
@@ -1242,9 +1016,10 @@ namespace RNAssistant.Runtime
                 IBrowserCapabilityContribution browser = null, string browserRunId = null)
             {
                 _conversations = conversations; _contextStore = contextStore ?? throw new ArgumentNullException(nameof(contextStore));
-                _events = events; _payloads = payloads; _files = files; _workspace = workspace; _session = session;
+                _events = events; _payloads = payloads; _workspace = workspace; _session = session;
                 _agentInbox = agentInbox;
                 _webSnapshots = webSnapshots;
+                _evaluator = new WorkspaceAcceptanceEvaluator(files, webSnapshots, workspace, session);
                 _settings = settings.Clone(); _progress = progress; _modelProgress = modelProgress; _acceptance = acceptance; _office = office;
                 _pluginSource = pluginSource;
                 _directProfile = toolProfile ?? CallableToolProfile.Core();
@@ -1535,7 +1310,7 @@ namespace RNAssistant.Runtime
                 if (result.Response.Action == ConversationResponse.FinishAction &&
                     result.Response.Outcome == ConversationOutcome.Completed && _pluginSource &&
                     _catalog.Any(item => item.Id == "plugins.check") &&
-                    PluginSourceHasUncheckedChanges(_session, request.RunId))
+                    WorkspaceAcceptanceEvaluator.PluginSourceHasUncheckedChanges(_session, request.RunId))
                     return AgentModelResult.RejectCompletion(proposal, FinishAdmission.Reject("plugin_check_required",
                         "Plugin source changed, but no successful plugins.check followed the last file change. " +
                         "Run plugins.check on the current source; repair its reported error before claiming completion."), result.SourceModelAttemptId, result.Completion?.AttemptSnapshot);
@@ -1543,8 +1318,7 @@ namespace RNAssistant.Runtime
                 {
                     // Refresh after the model wait, including externally changed dependencies.
                     // Only the kernel accepts the response and decides whether to continue.
-                    RefreshAcceptance(_files, _webSnapshots, _workspace, _session, request.RunId, _acceptance);
-                    var unmet = UnmetAcceptance(_acceptance);
+                    var unmet = _evaluator.CheckFinish(request.RunId, _acceptance);
                     // A terminal honest failure remains possible. It cannot
                     // satisfy the acceptance contract or turn CLI exit into 0.
                     var admitsIncomplete = result.Response.Outcome != ConversationOutcome.Completed;
@@ -1552,6 +1326,14 @@ namespace RNAssistant.Runtime
                         return AgentModelResult.RejectCompletion(proposal, FinishAdmission.Reject("workspace_acceptance_unmet", unmet), result.SourceModelAttemptId, result.Completion?.AttemptSnapshot);
                 }
                 return AgentModelResult.Accepted(proposal, result.SourceModelAttemptId, result.Completion?.AttemptSnapshot);
+            }
+
+            internal void CommitAcceptance(RunSummary summary)
+            {
+                if (_acceptance?.Requested != true) return;
+                _evaluator.Assess(summary, _acceptance);
+                _session.LastRun.WorkspaceAcceptance = _acceptance;
+                _conversations.Commit(_session, new ConversationCommit());
             }
 
             private CallableToolSet NewCallableSet(IReadOnlyList<ToolPackExtensionEventData> restored)
@@ -1636,25 +1418,14 @@ namespace RNAssistant.Runtime
                 var surface = candidateSurface ?? _skillSurface;
                 var required = new List<ChatMessage>
                 { new ChatMessage { Role = _settings.SystemPromptRole, Content = RuntimeContextPrompt.AgentHeader + Prompt() } };
-                var context = new WorkspaceModelContext { CompletionFeedback = ModelProtocolWire.RuntimeFeedback(request), ActiveTaskList = _taskLists.Project(authority.Resources), ActivePlan = _plans.Project(authority.Resources) };
-                if (_acceptance?.MinimumVerifiedReads > 0)
+                var context = new WorkspaceModelContext
                 {
-                    var reads = CurrentCompleteFileReads(CompleteFileReads(_session, request.RunId), authority.Resources);
-                    context.ReadAcceptance = new WorkspaceReadAcceptance
-                    {
-                        CurrentCompleteFileReads = reads.Count,
-                        MinimumCompleteFileReads = _acceptance.MinimumVerifiedReads,
-                        RemainingCompleteFileReads = Math.Max(0, _acceptance.MinimumVerifiedReads - reads.Count),
-                        ExpectedFilesWithoutCurrentRead = _acceptance.ExpectedFiles.Except(
-                            reads.Select(read => read.Target), StringComparer.Ordinal).ToArray()
-                    };
-                }
-                if (_acceptance?.RequireWebVerification == true)
-                    context.WebAcceptance = new WorkspaceWebAcceptance
-                    {
-                        CurrentSnapshotVerified = AssessWebVerification(_files, _webSnapshots, _workspace,
-                            _session, request.RunId, _acceptance, authority.Resources)
-                    };
+                    CompletionFeedback = ModelProtocolWire.RuntimeFeedback(request),
+                    ActiveTaskList = _taskLists.Project(authority.Resources),
+                    ActivePlan = _plans.Project(authority.Resources),
+                    ReadAcceptance = _evaluator.ProjectReads(request.RunId, _acceptance, authority.Resources),
+                    WebAcceptance = _evaluator.ProjectWeb(request.RunId, _acceptance, authority.Resources)
+                };
                 var runtime = JObject.FromObject(context);
                 runtime["mode"] = _mode.Mode;
                 runtime["host"] = "Workspace";

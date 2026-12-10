@@ -72,25 +72,22 @@ namespace RNAssistant.Harness
 
             var session = new ChatSession();
             var runId = "plugin-run";
-            var method = typeof(WorkspaceConversationService).GetMethod("PluginSourceHasUncheckedChanges",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-            AssertTrue(method != null, "plugin completion policy is available");
-            Func<bool> uncheckedChanges = () => (bool)method.Invoke(null, new object[] { session, runId });
+            bool HasUncheckedChanges() => WorkspaceAcceptanceEvaluator.PluginSourceHasUncheckedChanges(session, runId);
             var write = ContinuityResult("source-write", "core.write", ToolResult.Ok("Saved."));
             write.RunId = runId;
             write.ResourceEffect = new ResourceEffect("source-effect", "core.write", ResourceEffectOutcome.VerifiedChanged,
                 new[] { new ResourceImpact(new ResourceIdentity("rna://file/plugin/index.html"), ResourceImpactRelation.Exact) });
             session.Messages.Add(write);
-            AssertTrue(uncheckedChanges(), "changed plugin source prevents an unchecked completed claim");
+            AssertTrue(HasUncheckedChanges(), "changed plugin source prevents an unchecked completed claim");
             var failed = ContinuityResult("failed-check", "plugins.check", ToolResult.Error("Invalid command contract."));
             failed.RunId = runId; session.Messages.Add(failed);
-            AssertTrue(uncheckedChanges(), "failed package validation cannot clear the completion requirement");
+            AssertTrue(HasUncheckedChanges(), "failed package validation cannot clear the completion requirement");
             var checkedResult = ContinuityResult("valid-check", "plugins.check", ToolResult.Ok("Candidate retained."));
             checkedResult.RunId = runId; session.Messages.Add(checkedResult);
-            AssertTrue(!uncheckedChanges(), "successful check after the edit permits a completed claim");
+            AssertTrue(!HasUncheckedChanges(), "successful check after the edit permits a completed claim");
             var laterWrite = ContinuityResult("later-write", "core.write", ToolResult.Ok("Saved again."));
             laterWrite.RunId = runId; laterWrite.ResourceEffect = write.ResourceEffect; session.Messages.Add(laterWrite);
-            AssertTrue(uncheckedChanges(), "later source edits invalidate the prior package check");
+            AssertTrue(HasUncheckedChanges(), "later source edits invalidate the prior package check");
             var lastCheck = ContinuityResult("last-check", "plugins.check", ToolResult.Ok("Candidate retained."));
             lastCheck.RunId = runId; session.Messages.Add(lastCheck);
             var partialPatch = ContinuityResult("partial-patch", "core.patch", ToolResult.Error("Second target failed."));
@@ -99,7 +96,7 @@ namespace RNAssistant.Harness
                 targets: new[] { new ResourceTargetEffect { Status = ResourceTargetStatus.Changed,
                     After = new ResourceRef("rna://file/plugin/new.js", "rev-1") } });
             session.Messages.Add(partialPatch);
-            AssertTrue(uncheckedChanges(), "a changed patch target still requires checking when a later target failed");
+            AssertTrue(HasUncheckedChanges(), "a changed patch target still requires checking when a later target failed");
         }
         private sealed class PluginPicker : IPluginProjectPicker
         {
