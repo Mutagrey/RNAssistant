@@ -1557,7 +1557,7 @@ Owner: Artifact Library for reusable package sources; HTML workspace for importe
 copies. `%AppData%/RNAssistant/assets/<id>/<version>/manifest.json` is a user
 maintained source folder, separate from shipped `web/vendor`. The application
 creates `assets/` on first use and scans packages only when
-`common.html_assets_list` is called. No source is loaded into ordinary model
+`html.assets.list` is called. No source is loaded into ordinary model
 context or executed by discovery. Broad catalog results return compact purpose,
 usage, version, file count and at most eight file names; filter by id to see all
 files. Bad packages are skipped with bounded errors. This folder is not another
@@ -1593,15 +1593,15 @@ and static preflight still govern the page, while user-authored code must be
 reviewed before trusting its behavior. Packages must carry their own licensing
 and provenance as needed; no runtime URL download or auto-update occurs.
 
-`common.html_assets_import` accepts a package id/version already listed in the
-same chat. Runtime privately pins the observed content digest, rereads and
+`html.assets.import` takes an explicit destination `workspace` and a package
+id/version already listed in the same chat. Runtime pins the observed content digest, rereads and
 validates all bytes before mutation, refuses drift and any existing destination
 path, then records one workspace revision. Neither model nor UI supplies a
 revision/guard. A fresh list is needed after restart or drift. Imported CSS and
 classic JS follow the normal all-entry injection rules; an imported HTML file
 becomes the entry only if no active HTML entry exists. File presence in the
-app-data folder alone never activates a package. `common.html_assets_publish` explicitly copies selected
-current workspace files into a new app-data package version through a staging
+app-data folder alone never activates a package. `html.assets.publish` copies selected
+files from the specified `workspace` into a new app-data package version through a staging
 directory and verifies it after publication. Existing versions are never
 overwritten. Global package publication has a separate catalog authority
 read-back; workspace import remains under the document mutation authority.

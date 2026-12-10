@@ -27,6 +27,7 @@ namespace RNAssistant.Harness
                     new UTF8Encoding(false));
 
                 var session = NewSession(adapter);
+                var workspace = CreateHtmlToolWorkspace(executor, session);
                 var tools = OfficeToolCatalog.ForHost(adapter.HostName)
                     .Concat(executor.GetControllerTools()).ToList();
                 var runtime = executor.CreateNativeRuntime(session, tools,
@@ -51,7 +52,7 @@ namespace RNAssistant.Harness
 
                 File.WriteAllText(Path.Combine(packageDirectory, "helper.js"),
                     "window.LocalHelper = { ready: false };", new UTF8Encoding(false));
-                var args = new JObject { ["id"] = "local-helper",
+                var args = new JObject { ["workspace"] = workspace, ["id"] = "local-helper",
                     ["version"] = "1.0.0" };
                 var stale = ExecuteHtmlNative(runtime,
                     HtmlWorkspaceToolCatalog.ImportAssetToolId, args);
@@ -62,10 +63,10 @@ namespace RNAssistant.Harness
 
                 listed = ExecuteHtmlNative(runtime,
                     HtmlWorkspaceToolCatalog.ListAssetsToolId, new JObject());
-                var imported = ExecuteHtmlNative(runtime,
+                var imported = ExecuteHtmlViewFixture(executor, session, runtime,
                     HtmlWorkspaceToolCatalog.ImportAssetToolId, args);
                 AssertEqual(ToolExecutionOutcome.Ok, imported.Outcome,
-                    "selected exact package imports");
+                    "selected exact package imports: " + imported.Result?.DataJson);
                 AssertEqual(ToolEffectEvidence.VerifiedChange, imported.Evidence.Effect,
                     "import creates a verified workspace revision");
                 AssertEqual(2, session.HtmlWorkspace.Files.Count,
@@ -83,7 +84,7 @@ namespace RNAssistant.Harness
 
                 var published = ExecuteHtmlNative(runtime,
                     HtmlWorkspaceToolCatalog.PublishAssetToolId,
-                    new JObject { ["id"] = "saved-helper", ["version"] = "1.0.0",
+                    new JObject { ["workspace"] = workspace, ["id"] = "saved-helper", ["version"] = "1.0.0",
                         ["title"] = "Saved helper", ["description"] = "Reusable local helper",
                         ["files"] = new JArray("helper.js") });
                 AssertEqual(ToolExecutionOutcome.Ok, published.Outcome,
@@ -96,11 +97,12 @@ namespace RNAssistant.Harness
                     "assets", "saved-helper", "1.0.0", "manifest.json")),
                     "publish writes a manifest in the user asset library");
                 var secondSession = NewSession(adapter);
+                var secondWorkspace = CreateHtmlToolWorkspace(executor, secondSession);
                 var secondRuntime = executor.CreateNativeRuntime(secondSession, tools,
                     new AppSettings(), "agent", false, manualRun: true);
                 var notListed = ExecuteHtmlNative(secondRuntime,
                     HtmlWorkspaceToolCatalog.ImportAssetToolId,
-                    new JObject { ["id"] = "saved-helper", ["version"] = "1.0.0" });
+                    new JObject { ["workspace"] = secondWorkspace, ["id"] = "saved-helper", ["version"] = "1.0.0" });
                 AssertEqual(ToolExecutionOutcome.Error, notListed.Outcome,
                     "a second chat must discover the asset first");
                 var secondList = ExecuteHtmlNative(secondRuntime,
@@ -108,9 +110,9 @@ namespace RNAssistant.Harness
                     new JObject { ["query"] = "saved-helper" });
                 AssertEqual(ToolExecutionOutcome.Ok, secondList.Outcome,
                     "second chat can discover published package");
-                var reused = ExecuteHtmlNative(secondRuntime,
+                var reused = ExecuteHtmlViewFixture(executor, secondSession, secondRuntime,
                     HtmlWorkspaceToolCatalog.ImportAssetToolId,
-                    new JObject { ["id"] = "saved-helper",
+                    new JObject { ["workspace"] = secondWorkspace, ["id"] = "saved-helper",
                         ["version"] = "1.0.0" });
                 AssertEqual(ToolExecutionOutcome.Ok, reused.Outcome,
                     "published source can be reused in another workspace");
@@ -119,7 +121,7 @@ namespace RNAssistant.Harness
                     "reused source is exact");
                 var republish = ExecuteHtmlNative(runtime,
                     HtmlWorkspaceToolCatalog.PublishAssetToolId,
-                    new JObject { ["id"] = "saved-helper", ["version"] = "1.0.0",
+                    new JObject { ["workspace"] = workspace, ["id"] = "saved-helper", ["version"] = "1.0.0",
                         ["title"] = "Saved helper", ["description"] = "Reusable local helper",
                         ["files"] = new JArray("helper.js") });
                 AssertEqual(ToolExecutionOutcome.Error, republish.Outcome,

@@ -68,9 +68,11 @@ namespace RNAssistant.Harness
                     RuntimeThrows<ResourceRequestException>(() => editor.SaveFile(session, request, CancellationToken.None));
                     var empty = UploadHtmlSource(data, editor, session, new byte[0]);
                     editor.SaveFile(session, empty, CancellationToken.None);
-                    var attempts = File.ReadAllLines(Path.Combine(paths.ResourceAuthorityDirectory, "mutation-attempts.jsonl"))
-                        .Select(line => JsonConvert.DeserializeObject<MutationAttempt>(line)).ToArray();
-                    var prepared = attempts.First(item => item.State == MutationAttemptState.Prepared && item.ExpectedRevision == head.Revision.Revision);
+                    var resources = new ResourceJournal(paths);
+                    var publication = resources.Capture(scope).Commits.Single(commit => commit.HeadChanges.Any(change =>
+                        change.Identity.Equals(identity) && change.Before?.Revision?.Revision == head.Revision.Revision));
+                    var prepared = resources.Attempt(scope, publication.MutationAttemptId).Fact.Attempt;
+                    AssertEqual(head.Revision.Revision, prepared.ExpectedRevision, "the journal pins the displayed logical revision");
                     var intent = JObject.Parse(executor.Payloads.ReadText(prepared.Payload.ToBlobReference()));
                     AssertEqual(first, intent["expectedActiveHtmlArtifactId"].Value<string>(), "durable CAS intent retains the editor guard beside the logical expected revision");
                     AssertEqual("", intent["content"].Value<string>(), "even empty replacement is a complete CAS-backed mutation intent");
@@ -82,7 +84,7 @@ namespace RNAssistant.Harness
                     AssertEqual(1, session.HtmlWorkspace.DataSources.Count, "JSON goes through the existing bound-resource owner");
                     AssertTrue(session.Artifacts.Any(item => item.InlineText == json && item.MimeType == "application/json"), "exact JSON artifact is retained by the existing domain");
                     AssertEqual(3, persisted, "file/create/data share the same commit barrier");
-                    AssertEqual(0, new ResourceMutationJournal(paths).Unresolved().Count, "all writes reach terminal publication");
+                    AssertEqual(0, new ResourceJournal(paths).Unresolved().Count, "all writes reach terminal publication");
                     AssertEqual(0, adapter.VbaBackendCalls.Count, "HTML editing never calls Office");
                 }
             });
@@ -194,7 +196,7 @@ namespace RNAssistant.Harness
                     foreign.ChatId = session.Id; data.CloseUpload(session.Id, foreign.UploadLeaseId, HtmlWorkspaceEditorResourceService.Owner);
                     AssertEqual(original, session.ActiveHtmlArtifactId, "all refused requests preserve the existing workspace");
                     AssertEqual(generation, executor.ResourceAuthority.Store.Capture(scope).Generation, "refusal never poisons a known head");
-                    AssertEqual(0, new ResourceMutationJournal(paths).Unresolved().Count, "failed validation abandons prepared attempts before dispatch");
+                    AssertEqual(0, new ResourceJournal(paths).Unresolved().Count, "failed validation abandons prepared attempts before dispatch");
                     var stale = upload("stale");
                     editor.SaveFile(session, upload("newer"), CancellationToken.None);
                     AssertEqual("RESOURCE_REVISION_CHANGED", RuntimeThrows<ResourceRequestException>(() => editor.SaveFile(session, stale, CancellationToken.None)).ErrorCode, "stale whole-workspace guard fails closed");
@@ -202,13 +204,13 @@ namespace RNAssistant.Harness
                     var unknown = upload("unknown"); executor.ResourceAuthority.ReportExternalDrift(scope, identity);
                     AssertEqual("RESOURCE_SNAPSHOT_UNAVAILABLE", RuntimeThrows<ResourceRequestException>(() => editor.SaveFile(session, unknown, CancellationToken.None)).ErrorCode, "an exact artifact id cannot override Unknown authority");
                     AssertEqual("newer", session.HtmlWorkspace.Files.Single().Content, "no stale or unknown write is dispatched");
-                    AssertEqual(0, new ResourceMutationJournal(paths).Unresolved().Count, "stale/unknown refusals also terminate their preparations");
+                    AssertEqual(0, new ResourceJournal(paths).Unresolved().Count, "stale/unknown refusals also terminate their preparations");
                     AssertTrue(!session.HtmlWorkspaceRecovery.CanMutate, "unknown publication is visible as recovery");
                     var observed = executor.ResourceAuthority.Store.Capture(scope);
                     executor.ResourceAuthority.Store.Publish(ResourceAuthorityCommit.Create(scope, observed.Generation, null,
                         new[] { new ResourceHeadChange(identity, observed.GetHead(identity), ResourceHeadState.Known(known.Revision, observed.Generation + 1)) },
                         AuthorityCommitReason.Restore));
-                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, new ChatStore(paths).DocumentArtifacts);
+                    HtmlWorkspaceEditorResourceService.RefreshSelected(session, HtmlFixtureOwner(executor));
                     AssertTrue(session.HtmlWorkspaceRecovery.CanMutate, "verified recovery of the same snapshot clears the temporary error");
                     AssertEqual("newer", session.HtmlWorkspace.Files.Single().Content, "recovery never replays the rejected write");
                 }

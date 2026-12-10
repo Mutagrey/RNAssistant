@@ -65,10 +65,10 @@ namespace RNAssistant.Harness
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) =>
             {
-                var paths = FixturePaths.Value; var chats = new ChatStore(paths);
+                var paths = FixturePaths.Value; var artifacts = HtmlFixtureOwner(executor);
                 var registry = new DocumentAuthorityRegistry(paths);
-                var links = new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths));
-                var catalog = new ArtifactCatalogService(registry, chats.DocumentArtifacts, links, new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
+                var links = new ArtifactWorkingSetService(artifacts, executor.ResourceMutations);
+                var catalog = new ArtifactCatalogService(registry, artifacts, links, executor.ResourceAuthority.Store, executor.Payloads);
                 var author = NewSession(adapter); author.DocumentAuthorityId = registry.Resolve("word", "source", Path.Combine(paths.Root, "source.docx")).Id;
                 var reader = NewSession(adapter); reader.DocumentAuthorityId = registry.Resolve("word", "reader", Path.Combine(paths.Root, "reader.docx")).Id;
                 AssertTrue(WriteSharedHtmlFixture(executor, author, "<h1>version one</h1>").Success, "publish source");
@@ -87,7 +87,7 @@ namespace RNAssistant.Harness
                     "import persists only the exact transferred member-set");
                 AssertEqual(source.Title, reopened.Name, "project has the source title, not its private directory ID");
                 AssertEqual(source.Files.Single().Content, File.ReadAllText(Path.Combine(reopened.RootPath, "index.html")), "exact source bytes copied");
-                AssertEqual(result.WorkspaceId, store.ListConnected(ConversationStore(chats)).Single().WorkspaceId, "one existing workspace catalog entry");
+                AssertEqual(result.WorkspaceId, store.ListConnected(new ConversationJournal(paths, "workspace:" + reopened.WorkspaceId)).Single().WorkspaceId, "one existing workspace catalog entry");
                 var files = new WorkspaceFileService(paths); var saved = files.CaptureFile(reopened, "index.html", 1024);
                 File.WriteAllText(Path.Combine(reopened.RootPath, "index.html"), "local edit");
                 AssertEqual("<h1>version one</h1>", files.ReadExactText(reopened, "index.html", saved.Reference).Text, "file authority retains its own exact CAS history");

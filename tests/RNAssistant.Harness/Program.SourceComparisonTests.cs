@@ -39,14 +39,11 @@ namespace RNAssistant.Harness
         private static void SourceComparisonHtmlExactSources()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) => {
-                var paths = FixturePaths.Value; var chats = new ChatStore(paths); var documents = new DocumentAuthorityRegistry(paths);
+                var paths = FixturePaths.Value; var artifacts = HtmlFixtureOwner(executor); var documents = new DocumentAuthorityRegistry(paths);
                 var session = NewSession(adapter);
                 session.DocumentAuthorityId = documents.Resolve("word", "source", Path.Combine(paths.Root, "source.docx")).Id;
-                var catalog = new ArtifactCatalogService(documents, chats.DocumentArtifacts,
-                    new ArtifactWorkingSetService(chats.DocumentArtifacts, new ResourceMutationJournal(paths)),
-                    new ResourceAuthorityStore(paths), new ChatBlobStore(paths));
                 AssertTrue(WriteSharedHtmlFixture(executor, session, "<h1>before</h1>").Success, "first saved source");
-                var first = SaveHtmlCheckpoint(chats.DocumentArtifacts, session, "before");
+                var first = SaveHtmlCheckpoint(artifacts, session, "before");
                 executor.MutateLocalResources(session, "html.source.write", new Dictionary<string, object>(), () => {
                     session.HtmlWorkspace.DataSources.Add(new HtmlWorkspaceDataSource { Name = "unavailable", Binding = new HtmlWorkspaceDataBinding {
                         Resource = new ResourceRef(ResourceUri.Create("excel", session.DocumentAuthorityId, "range", "Sheet1", "A1"), "missing"), Policy = "exact", View = "text" } });
@@ -54,7 +51,7 @@ namespace RNAssistant.Harness
                 });
                 var after = ChatResourceUri.CreateArtifactRevisionUri(session, session.Artifacts.Single(a => a.Id == session.ActiveHtmlArtifactId));
                 var selected = session.ActiveHtmlArtifactId; var revision = session.Revision;
-                var service = new DocumentHtmlVersionService(paths, chats.DocumentArtifacts);
+                var service = new DocumentHtmlVersionService(paths, artifacts, executor.ResourceMutations);
                 var metadata = ConversationMetadata.From(session);
                 var target = service.Resolve(metadata, new BrowserResolveRequest {
                     OwnerScope = new BrowserOwnerScope { Kind = BrowserOwnerKind.Document, ScopeId = session.DocumentAuthorityId, ChatId = session.Id },
@@ -68,7 +65,7 @@ namespace RNAssistant.Harness
                 AssertEqual(revision, session.Revision, "read does not mutate the chat");
                 var other = NewSession(adapter); other.DocumentAuthorityId = session.DocumentAuthorityId;
                 AssertTrue(WriteSharedHtmlFixture(executor, other, "other project").Success, "another project");
-                request.BeforeId = SaveHtmlCheckpoint(chats.DocumentArtifacts, other, "other").VersionId;
+                request.BeforeId = SaveHtmlCheckpoint(artifacts, other, "other").VersionId;
                 SavedFailure(() => service.Compare(metadata, request), "version_unavailable");
                 request.BeforeId = first.VersionId; request.AfterId = after + "/source";
                 RuntimeThrows<InvalidOperationException>(() => service.Compare(metadata, request));

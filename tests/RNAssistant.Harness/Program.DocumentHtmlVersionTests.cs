@@ -81,7 +81,7 @@ namespace RNAssistant.Harness
         private static void NewHtmlAutomaticRevisionsStayTechnical()
         {
             WithTempExecutor(FakeOfficeAdapter.ForHost("Word"), (executor, adapter) => {
-                var chat = NewSession(adapter); var store = new ChatStore(FixturePaths.Value).DocumentArtifacts;
+                var chat = NewSession(adapter); var store = HtmlFixtureOwner(executor);
                 AssertTrue(WriteSharedHtmlFixture(executor, chat, "<h1>new</h1>").Success, "initial mutation");
                 var metadata = ConversationMetadata.From(chat); var logical = HtmlWorkspaceIdentity.LogicalId(chat.ActiveHtmlArtifactId);
                 AssertEqual(0, store.HtmlVersions(metadata, logical, null).Items.Count, "new project starts without artificial legacy checkpoints");
