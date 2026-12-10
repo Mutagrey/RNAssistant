@@ -340,13 +340,15 @@ the core or any reference changes the package revision. Delete removes the custo
 authoring directory, not previously committed catalog snapshots. External file
 drift cannot silently change an active publication.
 
-The existing Library UI already owns skills under `Library → Instructions → Skills`.
+The Library UI owns skills under `Library → Skills`.
 It supports Markdown edit/preview, references, enable/disable, clone and custom
 delete; built-ins are read-only. It does not currently expose useful revision
 history, restore, provenance or a complete version display.
 The editor labels built-ins as read-only and offers an editable copy after the
-core text has loaded. The copy has a distinct id; the original keeps its
-published id.
+core text has loaded. New drafts start at `skills.common.new`. Copies use a
+normalized id such as `skills.excel.sales.analysis.copy`, with a numeric suffix
+for collisions. Existing custom ids remain editable. Renaming updates a title
+that matched the published id and preserves a separately authored title.
 
 Agent-side package authoring uses `skills.upsert/delete`. `core.patch` also edits
 the body of an existing custom skill through the same owner: target `skill: <id>`

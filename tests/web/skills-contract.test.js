@@ -118,7 +118,7 @@ function library(skills) {
   assert.equal(/StoragePath|storagePath|response\s*\|\|\s*\[\]/.test(source), false);
   assert.match(source, /expectedPackageRevision/);
   assert.match(source, /skillLibraryMutationRequestType/);
-  assert.match(chatSessionSource, /applyChatState\(init\)/);
+  assert.match(chatSessionSource, /applyChatState\(init[,)]/);
   assert.match(chatStateSource, /applyLibraryCatalogState\(response\)/);
   assert.match(chatStateSource,
     /skillLibraryItemsFromContract\(response\.skills\)/);
@@ -147,4 +147,51 @@ function library(skills) {
   console.log("PASS skill contract: shared chat projection applies typed catalogs and retains selection");
 }
 
-console.log("OK 5/5");
+{
+  context.state.skills = [];
+  const first = context.nextSkillDraftId();
+  assert.equal(first, "skills.common.new");
+  context.state.skills.push({ Id: first });
+  assert.equal(context.nextSkillDraftId(), "skills.common.new2");
+
+  const legacy = { Id: "Excel.sales_analysis" };
+  const copy = context.nextSkillDraftId(legacy);
+  assert.equal(copy, "skills.excel.sales.analysis.copy");
+  context.state.skills.push({ Id: "skills.other.draft", _baseId: copy });
+  assert.equal(context.nextSkillDraftId(legacy), copy + "2", "a pending rename still owns the published ID");
+  context.state.tools = [{ Id: copy.toUpperCase() + "2" }];
+  assert.equal(context.nextSkillDraftId(legacy), copy + "3");
+  assert.equal(context.nextSkillDraftId({ Id: first }), first + ".copy");
+  const longCopy = context.nextSkillDraftId({ Id: "skills." + "a".repeat(121) });
+  assert.ok(longCopy.length <= 128);
+  assert.match(longCopy, /^skills(?:\.[a-z][a-z0-9]*)+$/);
+  console.log("PASS skill contract: new drafts and copies use available authoring IDs");
+}
+
+{
+  const named = item("excel.legacy", "a".repeat(64));
+  named.name = "Sales";
+  context.state.skills = context.skillLibraryItemsFromContract(library([
+    named, item("skills.common.old", "b".repeat(64))
+  ]));
+  context.setSkillLibraryBaseline(context.state.skills);
+  const fields = {
+    skillIdInput: { value: "Sales" },
+    skillHostInput: { value: "Common" },
+    skillDescriptionInput: { value: "Edited" },
+    skillEnabledInput: { checked: true }
+  };
+  context.$ = id => fields[id];
+  context.state.selectedSkillIndex = 0;
+  context.syncSelectedSkillFromEditor();
+  fields.skillIdInput.value = "skills.excel.sales";
+  context.syncSelectedSkillFromEditor();
+  context.state.selectedSkillIndex = 1;
+  fields.skillIdInput.value = "skills.common.renamed";
+  const mutations = context.skillLibraryMutations();
+  assert.equal(mutations[0].name, "Sales", "typing through the display name preserves it");
+  assert.equal(mutations[1].name, "skills.common.renamed", "an ID used as the title follows the rename");
+  console.log("PASS skill contract: renaming preserves custom titles");
+}
+
+console.log("OK 7/7");

@@ -10,7 +10,7 @@
   function render(model) {
     model = model || {};
     return '<div class="form-grid tool-form skill-editor-fields rna-skill-fields" id="skillForm">' +
-      '<label>ID навыка<input id="skillIdInput" data-field="skillId" value="' + escape(model.id || "") + '" placeholder="common.review_contract"></label>' +
+      '<label>ID навыка<input id="skillIdInput" data-field="skillId" value="' + escape(model.id || "") + '" placeholder="skills.common.review"></label>' +
       '<label>Приложение<select id="skillHostInput" data-field="skillHost">' +
       ["Common", "Excel", "Word", "PowerPoint", "Outlook"].map(function (host) {
         return '<option' + (host === (model.host || "Common") ? ' selected' : '') + '>' + host + '</option>';

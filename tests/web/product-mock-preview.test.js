@@ -215,6 +215,7 @@ async function serve() {
     assert.equal(await normal.locator("#saveSkillsButton").isVisible(), true);
     await normal.locator("#saveSkillsButton").click();
     await normal.waitForFunction(() => state.skills[0].Revision === "preview-skill-2" && !state.skillLibraryDirty);
+    assert.equal(await normal.locator("#skillTitle").textContent(), "Анализ продаж", "editing the body preserves the display name");
     assert.match(await normal.evaluate(() => getCodeEditorValue("skillBodyInput")), /Проверка mock bridge/);
     await normal.locator("#skillActionsMenu summary").click();
     const productMenuStyle = await normal.locator("#skillActionsMenu .rna-action-menu-body").evaluate(menu => {
@@ -233,7 +234,8 @@ async function serve() {
     await normal.waitForFunction(() => state.skills.length === 2 && state.skillLibraryDirty);
     await normal.locator("#saveSkillsButton").click();
     await normal.waitForFunction(() => state.skills.length === 2 && !state.skillLibraryDirty &&
-      state.skills.some(skill => skill.Id === "excel.sales_analysis.copy" && skill.Revision === "preview-skill-3"));
+      state.skills.some(skill => skill.Id === "skills.excel.sales.analysis.copy" && skill.Revision === "preview-skill-3"));
+    assert.equal(await normal.evaluate(() => state.skills[0].Name), "Анализ продаж", "copying preserves the original name");
     await normal.locator('[data-skill-page="files"]').click();
     assert.equal(await normal.locator('.skill-page-tabs [data-skill-page="files"][aria-current="page"]').count(), 1);
     normal.once("dialog", dialog => dialog.accept("details.md"));
