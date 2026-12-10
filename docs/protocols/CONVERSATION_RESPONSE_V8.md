@@ -27,12 +27,15 @@ unknown fields and authority violations still fail. Source strings and scalar
 types are never rewritten. Generated schemas and model instructions retain the
 canonical shape; normalization is local parsing, not a second wire protocol.
 
-In `json_object`, an argument object containing only another `arguments`
-object can lose that one redundant layer. Every candidate root must be closed
-and exclude a field named `arguments`. The inner object must already satisfy
-exactly one alternative. The normal validator checks the result again. This
-applies to both content and separate function proposals. No siblings are
-dropped, no recursive unwrapping occurs and declared business fields survive.
+In `json_object`, content and separate function proposals may repeat a single
+transport layer inside arguments. The layer must contain only `arguments`
+(an object) and optionally `name` (the exact, case-sensitive callable ID).
+Every candidate root must be closed and exclude every discarded field, including
+case variants. The inner object must already validate. When alternatives overlap,
+the matching branches must agree on the effective arguments after defaults.
+Runtime compares copies and passes the original inner fields to normal validation.
+Accepted history contains the canonical call. Additional siblings, conflicting
+names, declared business fields and recursive wrappers preclude this repair.
 
 Prompt schema 72 clarifies that a normally returned macro or other opaque call proves
 invocation completion, not its effect. It remains callable under the current policy

@@ -1634,7 +1634,9 @@ When a response calls a catalog tool absent from the callable set, the parser re
 
 
 The call's `arguments` value is itself the root object validated against the selected
-tool schema. A nested `arguments`, `parameters`, schema or other wrapper is invalid.
+tool schema. In `json_object` the parser can remove one redundant transport
+layer under the [v8 normalization rules](protocols/CONVERSATION_RESPONSE_V8.md).
+Other wrappers must be corrected.
 Format repair explicitly maps `$ contains unsupported property arguments` to a
 removed wrapper, moving declared fields up first only when necessary, and forbids
 repeating the rejected object unchanged.

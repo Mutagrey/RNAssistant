@@ -404,25 +404,36 @@ namespace RNAssistant.Core.Tools
             }
         }
 
-        // Some JSON-object providers repeat the transport field inside the
-        // argument object. Strip exactly one layer only when it cannot be data.
-        internal static JObject UnwrapModelArguments(JObject arguments, JObject schema)
+        // Some providers repeat arguments or the whole call inside arguments.
+        // Strip one layer only when every discarded field is transport metadata.
+        internal static JObject UnwrapModelArguments(string toolId, JObject arguments, JObject schema)
         {
-            if (arguments.Count != 1 || !(arguments["arguments"] is JObject inner) ||
-                (schema["properties"] as JObject)?.Property("arguments", StringComparison.OrdinalIgnoreCase) != null ||
+            if (!(arguments["arguments"] is JObject inner)) return arguments;
+            if (arguments.Count != 1 && (arguments.Count != 2 || arguments["name"]?.Type != JTokenType.String ||
+                !string.Equals((string)arguments["name"], toolId, StringComparison.Ordinal))) return arguments;
+
+            bool DeclaresWrapperField(JObject fields) => fields != null && arguments.Properties()
+                .Any(field => fields.Property(field.Name, StringComparison.OrdinalIgnoreCase) != null);
+            if (DeclaresWrapperField(schema["properties"] as JObject) ||
                 inner.Properties().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
                 return arguments;
 
             var branches = schema["anyOf"] == null ? new[] { schema } : EffectiveAlternatives(schema);
-            var matches = 0;
+            JObject effective = null;
             foreach (var branch in branches)
             {
                 if (branch["anyOf"] != null || (bool?)branch["additionalProperties"] != false ||
-                    !(branch["properties"] is JObject fields) || fields.Property("arguments", StringComparison.OrdinalIgnoreCase) != null)
+                    !(branch["properties"] is JObject fields) || DeclaresWrapperField(fields))
                     return arguments;
-                if (ValidateArguments(inner, branch, false, out _)) matches++;
+                // Overlapping alternatives can accept the same payload. Check
+                // agreement on defaults on copies, keeping the proposal literal.
+                var candidate = (JObject)inner.DeepClone();
+                if (!ValidateArguments(candidate, branch, false, out _)) continue;
+                if (!ValidateArguments(candidate, branch, true, out _) ||
+                    (effective != null && !JToken.DeepEquals(effective, candidate))) return arguments;
+                effective = candidate;
             }
-            return matches == 1 ? inner : arguments;
+            return effective != null ? inner : arguments;
         }
 
         public static bool ValidateArguments(JObject arguments, JObject schema, bool applyDefaults, out string error)

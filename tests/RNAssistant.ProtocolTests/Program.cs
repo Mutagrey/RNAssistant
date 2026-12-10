@@ -179,12 +179,27 @@ internal static class Program
         Check(JToken.DeepEquals(unwrapped.ToolCalls.Single().Arguments, wrappedArguments["arguments"]), "only schema arguments survive");
         var declared = JObject.Parse(@"{'type':'object','additionalProperties':false,'required':['arguments'],
             'properties':{'arguments':{'type':'object'}}}");
-        Check(ReferenceEquals(wrappedArguments, ToolSchemaSupport.UnwrapModelArguments(wrappedArguments, declared)),
+        Check(ReferenceEquals(wrappedArguments, ToolSchemaSupport.UnwrapModelArguments("probe.read", wrappedArguments, declared)),
             "a declared arguments field belongs to the tool");
+        var named = Change(wrappedArguments, "name", "probe.read");
+        var namedCall = Change(execute, "tool_calls", new JArray(Change(Call("probe.read"), "arguments", named)));
+        var normalized = Case("exact repeated call", namedCall, schemaValid: false);
+        Check(JToken.DeepEquals(normalized.ToolCalls.Single().Arguments, named["arguments"]), "content echo becomes ordinary arguments");
+        Check(!ModelProtocolWire.Parse(new JObject { ["response"] = namedCall }.ToString(), Tools, Tools, Context, true).Success,
+            "strict transport rejects the extra call envelope");
         var branch = JObject.Parse(Tools.First(tool => tool.Id == "probe.read").ArgumentSchemaJson);
         var alternatives = new JObject { ["anyOf"] = new JArray(branch, branch.DeepClone()) };
-        Check(ReferenceEquals(wrappedArguments, ToolSchemaSupport.UnwrapModelArguments(wrappedArguments, alternatives)),
-            "ambiguous branches never authorize unwrapping");
+        Check(JToken.DeepEquals(named["arguments"], ToolSchemaSupport.UnwrapModelArguments("probe.read", named, alternatives)),
+            "overlapping alternatives with identical effective arguments are unambiguous");
+        alternatives["anyOf"][1]["properties"]["limit"] = JObject.Parse("{type:'integer',default:2}");
+        Check(ReferenceEquals(named, ToolSchemaSupport.UnwrapModelArguments("probe.read", named, alternatives)),
+            "different branch defaults prevent unwrapping");
+        alternatives["anyOf"][0]["properties"]["limit"] = JObject.Parse("{type:'integer',default:2}");
+        var literal = ToolSchemaSupport.UnwrapModelArguments("probe.read", named, alternatives);
+        Check(literal.Count == 1 && (string)literal["kind"] == "sheets", "matching defaults stay out of accepted arguments");
+        alternatives["anyOf"][1]["properties"]["name"] = JObject.Parse("{type:'string'}");
+        Check(ReferenceEquals(named, ToolSchemaSupport.UnwrapModelArguments("probe.read", named, alternatives)),
+            "a declared name in any branch can be business data");
         foreach (var args in new[] { new JObject(), new JObject { ["kind"] = "wrong" }, new JObject { ["kind"] = "sheets", ["extra"] = 1 },
             new JObject { ["arguments"] = wrappedArguments }, Change(wrappedArguments, "extra", 1) })
             Case("bad dynamic args " + args, Change(execute, "tool_calls", new JArray(Change(Call("probe.read"), "arguments", args))), "invalid_arguments");

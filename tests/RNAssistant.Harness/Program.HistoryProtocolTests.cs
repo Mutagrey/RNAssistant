@@ -375,10 +375,19 @@ namespace RNAssistant.Harness
             var split = await Admit(Reply("{\"action\":\"execute\",\"reason\":\"Read.\",\"tool_calls\":[],\"message\":\"Checking.\"}", wrapped));
             AssertEqual("Checking.", split.Response.Message, "split execute preserves the explicit message");
             AssertEqual("first", (string)split.Response.ToolCalls.Single().Arguments["query"], "one redundant argument envelope is removed");
+            var echoed = ProviderFunction(0, "test.read", "{\"arguments\":{\"query\":\"first\"},\"name\":\"test.read\"}");
+            var batch = await Admit(Reply("Inspect both sources.", echoed, second));
+            AssertTrue(batch.Response != null && batch.Response.ToolCalls.Count == 2,
+                "a native call echo is accepted with its batch in one request");
+            AssertTrue(JToken.DeepEquals(batch.Response.ToolCalls[0].Arguments, new JObject { ["query"] = "first" }),
+                "only literal tool arguments reach accepted history");
             foreach (var conflict in new[] { V8Envelope(V8Call()), "{\"action\":\"finish\"}", "{\"action\":\"reflection\"}",
                 "prefix {\"action\":\"execute\"}", "{\"action\":\"execute\",\"reason\":\"Read\",\"id\":1}" })
                 AssertTrue((await Admit(Reply(conflict, valid))).Failure != null, "conflicting or malformed content rejects the proposal");
             foreach (var args in new[] { "[]", "{\"query\":\"a\",\"query\":\"b\"}", "{\"query\":1}",
+                "{\"name\":\"TEST.read\",\"arguments\":{\"query\":\"a\"}}",
+                "{\"name\":\"other\",\"arguments\":{\"query\":\"a\"}}",
+                "{\"name\":\"test.read\",\"arguments\":{\"query\":\"a\"},\"id\":1}",
                 "{\"arguments\":{\"query\":\"a\"},\"extra\":1}", "{\"query\":\"x\",}", "{\"query\":\"x\"}{}" })
                 AssertTrue((await Admit(Reply("", valid, ProviderFunction(1, "test.read", args)))).Failure != null,
                     "an invalid second call rejects the whole batch");
