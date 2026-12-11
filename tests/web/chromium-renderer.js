@@ -29,7 +29,7 @@ async function run() {
     let pageError, resourceError;
     page.on('pageerror', e => { pageError = e.message.slice(0, 1024); });
     const cdp = await context.newCDPSession(page);
-    let world, point;
+    let world, point, prepared;
     async function evaluate(expression) {
       const reply = await cdp.send('Runtime.evaluate', { expression, contextId: world, returnByValue: true });
       if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.text);
@@ -68,12 +68,25 @@ async function run() {
         case 'condition': return invoke('condition', input.condition, input.region);
         case 'prepare':
           point = await invoke('prepare', input.observation, input.id, input.request);
+          prepared = input.request;
           return true;
         case 'admit': return invoke('admit', input.id);
-        case 'click':
+        case 'act': {
           await invoke('dispatch', input.id);
-          await page.mouse.click(point.x, point.y);
-          return invoke('verify', input.id, true);
+          if (prepared.action === 'press_key') {
+            if (!await invoke('focus', input.id)) throw Error('The prepared Browser element did not receive focus.');
+            for (let index = 0; index < prepared.count; index++) await page.keyboard.press(prepared.key);
+          } else if (prepared.action === 'click') {
+            await page.mouse.click(point.x, point.y);
+          } else throw Error('Unsupported prepared action');
+          const until = performance.now() + (prepared.expect?.timeoutMs ?? 1000);
+          for (;;) {
+            const expired = performance.now() >= until;
+            const result = await invoke('verify', input.id, expired);
+            if (result.code !== 'browser_condition_pending') return result;
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+        }
         default: throw new Error('Unsupported renderer command');
       }
     }

@@ -354,7 +354,7 @@ namespace RNAssistant.Harness
                 Observation = page.Read,
                 Info = new BrowserReadInfo {
                     Region = region ?? "Viewport", PageState = "ready", SemanticInputAvailable = page.Visible && !page.Manual && !page.Blocked,
-                    ImageUnavailable = "The test host supports semantic inspection, clicks, reload and close."
+                    ImageUnavailable = "The test host supports semantic inspection, named clicks, key presses, reload and close."
                 }
             };
         }
@@ -378,13 +378,14 @@ namespace RNAssistant.Harness
                 {
                     case "reload": page.PreparedCommand = BrowserCommandKind.Reload; break;
                     case "close": page.PreparedCommand = BrowserCommandKind.Close; break;
+                    case "click" when request.Button != "left" || request.Count != 1 || request.Modifiers?.Length > 0 || request.Point != null:
+                        throw new NotSupportedException("The test renderer supports one unmodified left click on a named element.");
                     case "click":
-                        if (request.Button != "left" || request.Count != 1 || request.Modifiers?.Length > 0 || request.Point != null)
-                            throw new NotSupportedException("The test renderer supports one unmodified left click on a named element.");
+                    case "press_key":
                         await page.Send(new { method = "prepare", observation = page.Read.ObservationId, id, request }, token);
                         break;
                     default:
-                        throw new NotSupportedException("The test renderer supports click, reload and close.");
+                        throw new NotSupportedException("The test renderer supports click, press_key, reload and close.");
                 }
                 page.Prepared = id;
                 page.PreparedAt = DateTime.UtcNow;
@@ -403,7 +404,7 @@ namespace RNAssistant.Harness
                 await page.Send(new { method = "admit", id }, token);
                 token.ThrowIfCancellationRequested();
                 beforeDispatch();
-                var result = (await page.Send(new { method = "click", id }, token)).ToObject<BrowserActionResult>();
+                var result = (await page.Send(new { method = "act", id }, token)).ToObject<BrowserActionResult>();
                 result.Inspection = await InspectPage(page, null, token);
                 return result;
             });
