@@ -8,11 +8,13 @@ import subprocess
 import time
 
 from conversation_v8_model_compare import model_digest
-from pilot_relay import MODEL, TASK_REQUESTS, TASK_SECONDS, model_limits, relay, save
+from pilot_relay import MODEL, TASK_SECONDS, model_limits, relay, save
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "tests/web/html-comparison.js"
 MODES = ("plain", "solo", "team")
+VISUAL_TASKS_FILE = Path(__file__).with_name("visual_tasks.json")
+VISUAL_TASKS = json.loads(VISUAL_TASKS_FILE.read_text(encoding="utf-8"))
 TASK = (
     """Сделай для совещания наглядную интерактивную схему «Баланс куста» в одном автономном HTML. Три скважины подают продукцию на общую установку. Покажи потоки, состояние каждой скважины и суточный итог по кусту. Данные в формате «нефть, т/сут / вода, м³/сут»:
 101 — 60 / 30, 102 — 40 / 70, 103 — 20 / 50.
@@ -26,7 +28,14 @@ AGENT = ("Сохрани автономный index.html в корне прое�
          "Кратко сообщи результат по-русски.")
 
 
-def prompts(mode, directed=False):
+def prompts(mode, directed=False, case="cluster-v1"):
+    if case != "cluster-v1":
+        if directed:
+            raise ValueError("Directed review is defined for cluster-v1 only")
+        delivery = (PLAIN if mode == "plain" else
+                    "Сохрани целый автономный документ в index.html в корне проекта. "
+                    "Можешь использовать доступные возможности и проверять результат. Кратко сообщи, что удалось проверить.")
+        return [task + "\n\n" + delivery for task in VISUAL_TASKS[case]["tasks"]]
     if directed:
         delivery = ("Запиши готовый index.html в корень проекта. Проверку кнопок в браузере проведёт стенд. "
                     "Дай краткий ответ по-русски.")
@@ -106,12 +115,15 @@ class Admission:
         return dict(turn=turn, number=self.count)
 
 
-def run_mode(root, mode, limit, total, manual=False, port=11434, series=None, directed=False):
+def run_mode(root, mode, limit, total, manual=False, port=11434, series=None, directed=False, case="cluster-v1"):
     run = (series or root) / mode
     run.mkdir()
-    tasks = prompts(mode, directed)
+    tasks = prompts(mode, directed, case)
     save(run / "prompts.json", tasks)
     cap = 1 if mode == "plain" else limit
+    reserved = len(list(root.glob("request-*")))
+    save(run / "budget-start.json", dict(seriesLimit=total, reserved=reserved, available=max(0, total - reserved),
+                                         perTurn=cap))
     guard = Admission(run, mode, cap, tasks)
     context, output = model_limits()
     with relay(root, run, cap * 2, port, total=total, admit=guard) as server:
@@ -138,11 +150,14 @@ def main():
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--directed", action="store_true", help="Separate technical run requiring two helpers in turn two")
     parser.add_argument("--series", help="Fresh named series sharing the directory's request budget")
-    parser.add_argument("--per-turn", type=int, default=TASK_REQUESTS)
+    parser.add_argument("--case", choices=["cluster-v1", *VISUAL_TASKS], default="cluster-v1")
+    parser.add_argument("--per-turn", type=int, help="Optional shared cap for one agent turn (defaults to the series budget)")
     parser.add_argument("--max-requests", type=int, required=True)
     args = parser.parse_args()
-    if args.directed and args.modes != ["team"]:
-        parser.error("--directed requires team alone in its own series")
+    if args.per_turn is None:
+        args.per_turn = args.max_requests
+    if args.directed and (args.modes != ["team"] or args.case != "cluster-v1"):
+        parser.error("--directed requires team alone in its own cluster-v1 series")
     if min(args.per_turn, args.max_requests) < 1:
         parser.error("Positive request limits required")
     root = args.directory.resolve()
@@ -156,7 +171,7 @@ def main():
     web = [path for path in (ROOT / "web").rglob("*") if path.is_file()]
     endpoint = "http://127.0.0.1:11434"
     context, output = model_limits()
-    profile = dict(case="cluster-v1", model=MODEL, endpoint=endpoint, digest=model_digest(endpoint, MODEL),
+    profile = dict(case=args.case, model=MODEL, endpoint=endpoint, digest=model_digest(endpoint, MODEL),
                    binary=digest(binary), runtime=fingerprint(binary.parent.glob("*.dll")), web=fingerprint(web),
                    driver=fingerprint([DRIVER, DRIVER.with_name("mock-live-chat.js"), DRIVER.with_name("mock-recording.js"),
                                        DRIVER.with_name("chromium-renderer.js"), Path(__file__).resolve(),
@@ -165,7 +180,7 @@ def main():
                    manual=args.manual, total=args.max_requests, agentPerTurn=args.per_turn, plainPerTurn=1,
                    participants=dict(plain=1, solo=1, team=4), secondsPerTurn=TASK_SECONDS,
                    directed=args.directed,
-                   prompts={mode: prompts(mode, args.directed) for mode in (["team"] if args.directed else MODES)})
+                   prompts={mode: prompts(mode, args.directed, args.case) for mode in (["team"] if args.directed else MODES)})
     manifest = series / "manifest.json"
     if manifest.exists() and json.loads(manifest.read_text()) != profile:
         parser.error("Series profile changed. Use a new series and account for previous spending.")
@@ -177,7 +192,8 @@ def main():
             parser.error("Model changed during series")
         if len(list(root.glob("request-*"))) >= args.max_requests:
             parser.error("Series request limit reached")
-        if not run_mode(root, mode, args.per_turn, args.max_requests, args.manual, series=series, directed=args.directed):
+        if not run_mode(root, mode, args.per_turn, args.max_requests, args.manual, series=series,
+                        directed=args.directed, case=args.case):
             incomplete.append(mode)
     if incomplete:
         raise SystemExit("Incomplete runs (evidence retained): " + ", ".join(incomplete))

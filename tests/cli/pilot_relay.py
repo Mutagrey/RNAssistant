@@ -10,8 +10,7 @@ from http.server import BaseHTTPRequestHandler
 from conversation_v8_model_compare import CaptureServer
 
 MODEL = "deepseek-v4.1-flash:cloud"
-TOTAL = 100
-TASK_REQUESTS = 64
+TOTAL = 1000
 TASK_SECONDS = 3600
 
 

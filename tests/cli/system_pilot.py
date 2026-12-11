@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler
 
-from pilot_relay import MODEL, TASK_REQUESTS, TASK_SECONDS, TOTAL, model_limits, relay, save
+from pilot_relay import MODEL, TASK_SECONDS, TOTAL, model_limits, relay, save
 from conversation_v8_model_compare import (
     CaptureServer, TASKS, model_digest, response_envelope, sha256,
 )
@@ -453,9 +453,11 @@ def main():
     offline = parser.add_mutually_exclusive_group()
     offline.add_argument("--report", action="store_true", help="Summarize retained runs offline")
     offline.add_argument("--replay", metavar="RUN", help="Replay captured serial decisions locally on fresh fixtures")
-    parser.add_argument("--limit", type=int, default=TASK_REQUESTS, help="Maximum requests per case")
+    parser.add_argument("--limit", type=int, help="Optional per-case cap within the shared directory budget")
     parser.add_argument("--max-requests", type=int, default=TOTAL, help="Total including previous requests in this directory")
     args = parser.parse_args()
+    if args.limit is None:
+        args.limit = args.max_requests
     if min(args.limit, args.max_requests) < 1:
         parser.error("Positive request limits required")
     root = args.root.resolve()

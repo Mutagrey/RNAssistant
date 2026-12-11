@@ -8,7 +8,7 @@ import re
 import threading
 
 from conversation_transport import finish, tool_receipts
-from html_comparison import MODES, prompts, run_mode
+from html_comparison import MODES, VISUAL_TASKS, prompts, run_mode
 from team_workflow_smoke import call
 
 
@@ -16,7 +16,7 @@ def document(turn):
     return f"<!doctype html>\r\n<html><body>Проверка {turn}</body></html>"
 
 
-def decision(request, mode):
+def decision(request, mode, case):
     messages = [m["content"] for m in request["messages"] if m["role"] == "user"]
     incoming = next((m for m in messages if m.startswith("[Message from another agent") and
                      "assignment=true]" in m), None)
@@ -27,7 +27,7 @@ def decision(request, mode):
             return finish(request, "Проверено.", historical=True)
         identity = re.search(r'message_id="([^"]+)"', incoming)[1]
         return call("agents.resolve", request_id=identity, outcome="completed", text="Проверено.")
-    second = any(prompts(mode)[1] in m for m in messages)
+    second = any(prompts(mode, case=case)[1] in m for m in messages)
     replies = [m for m in messages if m.startswith("[Message from another agent") and 'reported_outcome="completed"' in m]
     if mode == "team" and not second:
         spawned = [r["data"]["message_id"] for r in receipts if r.get("name") == "agents.spawn"]
@@ -57,7 +57,7 @@ class Script(BaseHTTPRequestHandler):
         if self.server.mode == "plain":
             content = document(1) if len(request["messages"]) == 1 else "```html\n" + document(2) + "\n```"
         else:
-            content = json.dumps(decision(request, self.server.mode))
+            content = json.dumps(decision(request, self.server.mode, self.server.case))
         body = json.dumps({"choices": [{"message": {"role": "assistant", "content": content},
                                         "finish_reason": "stop"}]}).encode()
         self.send_response(200)
@@ -71,15 +71,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("modes", nargs="+", choices=MODES)
+    parser.add_argument("--case", choices=["cluster-v1", *VISUAL_TASKS], default="cluster-v1")
     args = parser.parse_args()
     root = args.directory.resolve()
     root.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Script) as server:
+        server.case = args.case
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for mode in args.modes:
                 server.mode = mode
-                complete = run_mode(root, mode, 15, 70, port=server.server_port)
+                complete = run_mode(root, mode, 15, 70, port=server.server_port, case=args.case)
                 assert complete, mode
                 run = root / mode
                 assert not json.loads((run / "budget.json").read_text())["exhausted"]

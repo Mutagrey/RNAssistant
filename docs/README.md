@@ -64,7 +64,7 @@
 
 - Живое сравнение чата, агента и команды (проект стенда) —
   [план реализации](testing/LIVE_BENCHMARK_PLAN.md), [семь задач](testing/SCENARIOS.md),
-  [первый опыт «Промысел за год»](testing/FIELD_SIMULATOR.md),
+  [игру и редактор](testing/VISUAL_TRIALS.md), [«Промысел за год»](testing/FIELD_SIMULATOR.md),
   [методика оценки](testing/EVALUATION.md), [видеозапись](testing/VIDEO_CAPTURE.md)
   и [границы Fake Office](testing/FAKE_OFFICE.md).
 - Режим работы и слои: [master plan](stabilization/STABILIZATION_MASTER_PLAN.md),

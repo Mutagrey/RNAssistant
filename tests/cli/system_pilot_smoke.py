@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from system_pilot import CaptureServer, MODEL, TOTAL, relay
+from system_pilot import CaptureServer, MODEL, relay
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -33,14 +33,15 @@ def send(port):
 def main():
     with tempfile.TemporaryDirectory() as tmp, CaptureServer(("127.0.0.1", 0), Provider) as provider:
         root = Path(tmp)
-        for index in range(1, TOTAL - 2):
+        total = 5
+        for index in (1, 2):
             (root / ("request-%03d" % index)).mkdir()
         provider.requests = []
         threading.Thread(target=provider.serve_forever, daemon=True).start()
         try:
-            with relay(root, root, 2, provider.server_port) as first, ThreadPoolExecutor(6) as pool:
+            with relay(root, root, 2, provider.server_port, total=total) as first, ThreadPoolExecutor(6) as pool:
                 assert sorted(pool.map(send, [first.server_port] * 6)) == [403] * 4 + [500] * 2
-            with relay(root, root, 10, provider.server_port) as second:
+            with relay(root, root, 10, provider.server_port, total=total) as second:
                 assert send(second.server_port) == 500
                 assert send(second.server_port) == 403
             assert len(provider.requests) == 3

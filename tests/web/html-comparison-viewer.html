@@ -20,7 +20,8 @@ video{aspect-ratio:16/9;cursor:zoom-in}iframe{height:61vh}.screen{position:relat
 </style>
 <main>
 <header><h1>RNAssistant · Баланс куста</h1><small id="profile"></small></header>
-<nav><button id="compare">Сравнить режимы</button><button id="directed">Команда по поручению</button></nav>
+<nav><button id="compare">Сравнить режимы</button><button id="directed">Команда по поручению</button>
+<a id="artist" href="artist.mp4" target="_blank" rel="noopener" hidden>Рисование агентом в готовом редакторе · запись попытки</a></nav>
 <p id="note"></p>
 <nav><button id="record">Запись работы</button><button id="first">Схема скважин</button><button id="second">Схема с лимитом воды</button></nav>
 <div class="controls" id="controls">
@@ -53,7 +54,9 @@ const labels = { completed: 'завершён', failed: 'ошибка', cancelle
 function status(turn) {
   if (!turn) return 'нет записи';
   const checks = turn.expected ? ' · ' + turn.passed + '/' + turn.expected + ' проверок итогов' : '';
-  return (labels[turn.status.toLowerCase()] || turn.status) + checks +
+  const assessment = turn.outcome === 'partial' ? ' · агент сообщил о частичном результате' : '';
+  const elapsed = turn.end === undefined ? '' : ' · ' + format((turn.end - turn.start) / 1000);
+  return (labels[turn.status.toLowerCase()] || turn.status) + assessment + elapsed + checks +
     (turn.issues ? ' · есть ошибки проверки' : '') + (turn.fits === false ? ' · нужна прокрутка' : '');
 }
 function sync(force) {
@@ -92,7 +95,7 @@ function render() {
     ? 'Во втором сообщении пользователь просит двух помощников независимо проверить расчёт и граничные случаи. Записи совмещены по времени захвата.'
     : 'Одна задача, затем одинаковое изменение условий. Записи совмещены по началу первой подачи. В свободном режиме модель сама решает, кого подключить.';
   byId('hint').textContent = version
-    ? 'Откройте схему отдельно для полного размера. Остановите скважину 103 и сравните итог. При лимите добыча должна вырасти с 72 до 90 т/сут.'
+    ? (data.visual?.hint || 'Откройте схему отдельно для полного размера. Остановите скважину 103 и сравните итог. При лимите добыча должна вырасти с 72 до 90 т/сут.')
     : 'Нажмите на видео для полноэкранного просмотра. После окончания короткой записи остаётся последний кадр. Отдельные MP4 содержат начало каждого захвата.';
   let next = Infinity;
   for (const key of keys) {
@@ -103,7 +106,7 @@ function render() {
     for (const [i, item] of views.entries()) {
       const dir = key + '/' + (i ? 'participant-' + i + '/' : '');
       const card = make(byId('grid'), 'article');
-      make(card, 'h2', item.label);
+      make(card, 'h2', !i && run.letter ? run.letter + ' · ' + item.label : item.label);
       if (version) {
         if (!run.turns[version-1]?.sha256) { make(card,'p','Файл недоступен'); continue; }
         const frame = make(card, 'iframe');
@@ -123,7 +126,7 @@ function render() {
         duration = Math.max(duration, offset + item.duration);
       }
       const links = make(card, 'div'); links.className = 'links';
-      link(links, version ? 'Открыть схему' : 'Полная запись', dir + (version ? 'v' + version + '.html' : 'run.mp4'));
+      link(links, version ? (data.visual ? 'Открыть результат' : 'Открыть схему') : 'Полная запись', dir + (version ? 'v' + version + '.html' : 'run.mp4'));
       if (i) { make(card,'p',labels[item.status?.toLowerCase()] || item.status || ''); continue; }
       link(links, 'Запросы', dir + 'prompts.json');
       make(card, 'small', 'Запросов к модели ' + run.requests + ' · помощников в записи ' + run.peers.length);
@@ -136,6 +139,12 @@ function render() {
   byId('seek').max = duration;
   sync(true);
 }
+if (data.visual) {
+  document.title = document.querySelector('h1').textContent = 'RNAssistant · ' + data.visual.title;
+  byId('first').textContent = data.visual.versions[0];
+  byId('second').textContent = data.visual.versions[1];
+}
+byId('artist').hidden = !data.artist;
 byId('profile').textContent = data.model + ' · контекст ' + data.context.toLocaleString('ru') + ' · ответ до ' + data.output.toLocaleString('ru');
 byId('compare').onclick = () => { directed = false; version = 0; render(); };
 byId('directed').onclick = () => { directed = true; version = 0; render(); };
