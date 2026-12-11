@@ -27,6 +27,7 @@ const version = document.getElementById('version');
 const frame = document.querySelector('iframe');
 const openLink = document.getElementById('open');
 if (trial.case === 'paint-editor') document.getElementById('clip').textContent = 'Запись проверки редактора';
+if (trial.case === 'field-year') document.getElementById('clip').textContent = 'Запись проверки промысла';
 let letter = 'A';
 document.querySelector('h1').textContent = trial.title;
 trial.versions.forEach((name, i) => version.add(new Option(name, String(i + 1))));

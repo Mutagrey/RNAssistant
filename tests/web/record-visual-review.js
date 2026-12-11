@@ -63,7 +63,7 @@ async function review(turn, out, exercise, options) {
     }
     try {
       await page.goto(origin);
-      await exercise({ page, report, frame, click, stamp, out, second });
+      await exercise({ page, report, frame, click, stamp, out, second, turn });
     } catch (error) {
       report.observationError = error.message;
     } finally {

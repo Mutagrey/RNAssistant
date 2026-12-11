@@ -95,6 +95,8 @@ def blind_view(output, runs, data):
                     raise ValueError("Gameplay was recorded from a different revision")
                 shutil.copyfile(review / "play.mp4", destination / f"play-v{version}.mp4")
                 shutil.copyfile(review / "observations.json", destination / f"observations-v{version}.json")
+                if data["case"] == "field-year" and (review / "public-route.json").exists():
+                    shutil.copyfile(review / "public-route.json", destination / f"route-v{version}.json")
                 if data["case"] == "paint-editor":
                     for state in ("drawing", "hidden", "restored"):
                         image = review / (state + "-export.png")
@@ -103,10 +105,7 @@ def blind_view(output, runs, data):
     template = (ROOT / "tests/web/visual-blind.html").read_text(encoding="utf-8")
     payload = dict(title=data["visual"]["title"], versions=data["visual"]["versions"], available=available,
                    recordings=recordings, case=data["case"])
-    questions = (["Указать целевой пласт и бур", "Определить направление в глубину",
-                  "Показать по следу выход из пласта", "Повернуть сцену (v1) или остановить повтор (v2)"]
-                 if data["case"] == "geo-game" else
-                 ["Найти нужный инструмент", "Провести выбранный штрих", "Исправить штрих", "Сохранить видимый рисунок"])
+    questions = VISUAL_TASKS[data["case"]]["questions"]
     with (output / "score.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         sheet = csv.writer(handle)
         sheet.writerow(["Зритель", "Версия", "Вариант", "Действие", "Баллы от 0 до 2", "Секунд", "Ошибок", "Наблюдение"])
@@ -141,6 +140,35 @@ def gameplay_comparison(output, font):
     subprocess.run(command + ["-filter_complex", ";".join(filters), "-map", "[final]", "-an", "-c:v", "libx264",
                               "-crf", "19", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                               str(output / "gameplay-comparison.mp4")], check=True)
+
+
+def field_comparison(output, font):
+    command = ["ffmpeg", "-nostdin", "-loglevel", "error"]
+    filters, segments = [], []
+    for index, letter in enumerate("ABC"):
+        directory = output / "blind" / letter
+        log = directory / "observations-v2.json"
+        if not log.exists():
+            return
+        review = read(log)
+        frames = {frame["name"]: frame["ms"] / 1000 for frame in review["frames"]}
+        states = {"july", "summer", "applied", "returned"}
+        if (review.get("observationError") or not states.issubset(frames) or
+                any(item.split(":", 1)[0] in states for item in review["missing"])):
+            return
+        start, end = max(0, frames["july"] - 0.50), frames["returned"] + 0.38
+        clip = directory / "play-v2.mp4"
+        command.extend(["-ss", str(start), "-t", str(end - start), "-i", str(clip)])
+        label = f"{letter}   ·   Июль, летний лимит и перенос водоизоляции"
+        filters.append(f"[{index}:v]setpts=2.5*(PTS-STARTPTS),pad=iw:ih+44:0:44:color=0x172433,"
+                       f"drawtext=fontfile='{font}':text='{label}':fontsize=22:fontcolor=white:x=16:y=9[v{index}]")
+        segments.append(dict(letter=letter, source=clip.relative_to(output).as_posix(),
+                             start=start, end=end, playbackSpeed=0.4))
+    filters.append("[v0][v1][v2]concat=n=3:v=1:a=0[all]")
+    subprocess.run(command + ["-filter_complex", ";".join(filters), "-map", "[all]", "-an", "-c:v", "libx264",
+                              "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                              str(output / "field-review.mp4")], check=True)
+    (output / "field-review.json").write_text(json.dumps(segments, indent=2), encoding="utf-8")
 
 
 def mosaic(output, filename, sources, font):
@@ -211,6 +239,8 @@ def main():
         font = args.video_font.resolve(strict=True)
         if case == "geo-game":
             gameplay_comparison(args.output, font)
+        elif case == "field-year":
+            field_comparison(args.output, font)
         comparison = []
         for key in ("team", "plain", "solo"):
             item = data["runs"][key]

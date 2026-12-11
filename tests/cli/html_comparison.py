@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -35,7 +36,15 @@ def prompts(mode, directed=False, case="cluster-v1"):
         delivery = (PLAIN if mode == "plain" else
                     "Сохрани целый автономный документ в index.html в корне проекта. "
                     "Можешь использовать доступные возможности и проверять результат. Кратко сообщи, что удалось проверить.")
-        return [task + "\n\n" + delivery for task in VISUAL_TASKS[case]["tasks"]]
+        spec = VISUAL_TASKS[case]
+        if "promptSha256" in spec:
+            source = (ROOT / spec["source"]).read_text(encoding="utf-8")
+            tasks = re.findall(r"^```text\n(.*?)\n```$", source, re.MULTILINE | re.DOTALL)
+            if [hashlib.sha256(task.encode()).hexdigest() for task in tasks] != spec["promptSha256"]:
+                raise ValueError("The two public tasks differ from the frozen benchmark")
+        else:
+            tasks = spec["tasks"]
+        return [task + "\n\n" + delivery for task in tasks]
     if directed:
         delivery = ("Запиши готовый index.html в корень проекта. Проверку кнопок в браузере проведёт стенд. "
                     "Дай краткий ответ по-русски.")

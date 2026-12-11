@@ -182,6 +182,14 @@ python3 -B tests/cli/export_html_comparison.py "$run_dir/view" --plain "$series/
 Для добавления его записи в архив редакторов передайте экспортёру `--artist "$run_dir/live/brush"`.
 [Входы и критерии](../../docs/testing/VISUAL_TRIALS.md).
 
+Для «Промысла за год» укажите `--case field-year`. Две открытые реплики берутся из
+[задания F01](../../docs/testing/FIELD_SIMULATOR.md) с проверкой их хешей. Численный эталон и
+[критерии оценки](../../docs/testing/F01_CHECKS.csv) остаются у проверяющего. Для каждой ревизии
+сохраните `public-route.json` с её SHA-256 и маршрутом по видимым элементам. Команда
+`node tests/web/review-field-year.js "$series/solo/turn-2" "$series/solo/turn-2/review"`
+снимает реальные нажатия, видимый текст и кадры. Для проверки воспроизводимости
+повторите команду с новым выходным каталогом на той же ревизии.
+
 #### Остальные сценарии пилота
 
 Для пользовательских задач начинайте с [правил сквозной проверки](../../docs/development-rules.md#product-scenarios).
