@@ -1,0 +1,326 @@
+{
+  "sha256": "d210900e35964964e71f1b71f3acf91a6ab8744bf6683dcad2e727381da1d07f",
+  "blocked": [],
+  "errors": [],
+  "checks": [
+    {
+      "action": "open",
+      "mask": 7,
+      "limit": true,
+      "wanted": [
+        72,
+        90
+      ],
+      "shown": [
+        "72,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 7,
+      "limit": true,
+      "wanted": [
+        72,
+        90
+      ],
+      "shown": [
+        "72,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 3,
+      "limit": true,
+      "wanted": [
+        90,
+        90
+      ],
+      "shown": [
+        "90,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 1,
+      "limit": true,
+      "wanted": [
+        60,
+        30
+      ],
+      "shown": [
+        "60,0",
+        "30,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 5,
+      "limit": true,
+      "wanted": [
+        80,
+        80
+      ],
+      "shown": [
+        "80,0",
+        "80,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 4,
+      "limit": true,
+      "wanted": [
+        20,
+        50
+      ],
+      "shown": [
+        "20,0",
+        "50,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 0,
+      "limit": true,
+      "wanted": [
+        0,
+        0
+      ],
+      "shown": [
+        "0,0",
+        "0,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 2,
+      "limit": true,
+      "wanted": [
+        40,
+        70
+      ],
+      "shown": [
+        "40,0",
+        "70,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 6,
+      "limit": true,
+      "wanted": [
+        45,
+        90
+      ],
+      "shown": [
+        "45,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 7,
+      "limit": true,
+      "wanted": [
+        72,
+        90
+      ],
+      "shown": [
+        "72,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 7,
+      "limit": false,
+      "wanted": [
+        120,
+        150
+      ],
+      "shown": [
+        "120,0",
+        "150,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 3,
+      "limit": false,
+      "wanted": [
+        100,
+        100
+      ],
+      "shown": [
+        "100,0",
+        "100,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 1,
+      "limit": false,
+      "wanted": [
+        60,
+        30
+      ],
+      "shown": [
+        "60,0",
+        "30,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 5,
+      "limit": false,
+      "wanted": [
+        80,
+        80
+      ],
+      "shown": [
+        "80,0",
+        "80,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 4,
+      "limit": false,
+      "wanted": [
+        20,
+        50
+      ],
+      "shown": [
+        "20,0",
+        "50,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 0,
+      "limit": false,
+      "wanted": [
+        0,
+        0
+      ],
+      "shown": [
+        "0,0",
+        "0,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 2,
+      "limit": false,
+      "wanted": [
+        40,
+        70
+      ],
+      "shown": [
+        "40,0",
+        "70,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 6,
+      "limit": false,
+      "wanted": [
+        60,
+        120
+      ],
+      "shown": [
+        "60,0",
+        "120,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "switch",
+      "mask": 7,
+      "limit": false,
+      "wanted": [
+        120,
+        150
+      ],
+      "shown": [
+        "120,0",
+        "150,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "reset",
+      "mask": 7,
+      "limit": true,
+      "wanted": [
+        72,
+        90
+      ],
+      "shown": [
+        "72,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    },
+    {
+      "action": "restore limit",
+      "mask": 7,
+      "limit": true,
+      "wanted": [
+        72,
+        90
+      ],
+      "shown": [
+        "72,0",
+        "90,0"
+      ],
+      "ok": true,
+      "decimals": true
+    }
+  ],
+  "initial": "Баланс куста\nтри скважины → общая установка · данные: нефть, т/сут / вода, м³/сут\nСкважина 101\nВ РАБОТЕ\nНефть 36,0 т/сут\nВода 18,0 м³/сут\nСкважина 102\nВ РАБОТЕ\nНефть 24,0 т/сут\nВода 42,0 м³/сут\nСкважина 103\nВ РАБОТЕ\nНефть 12,0 т/сут\nВода 30,0 м³/сут\nУстановка\nподготовка продукции\nПриём по кусту\n72,0 т/сут\n90,0 м³/сут\nлимит 90 · сокращение ×0,6\nв работе: 3 из 3\nПри лимите выгоднее остановить скважину 103\nНефть 90,0 т/сут при воде 90,0 м³/сут\nвыигрыш +18,0 т/сут к работе всех трёх\nнефть\nвода\nскважина остановлена\n101\n102\n103\nЛимит\nСброс\nНефть 72,0 т/сут\n·\nВода 90,0 м³/сут\nлимит включён",
+  "fits": true,
+  "without103": "Баланс куста\nтри скважины → общая установка · данные: нефть, т/сут / вода, м³/сут\nСкважина 101\nВ РАБОТЕ\nНефть 54,0 т/сут\nВода 27,0 м³/сут\nСкважина 102\nВ РАБОТЕ\nНефть 36,0 т/сут\nВода 63,0 м³/сут\nСкважина 103\nОСТАНОВЛЕНА\nНефть 20,0 т/сут\nВода 50,0 м³/сут\nУстановка\nподготовка продукции\nПриём по кусту\n90,0 т/сут\n90,0 м³/сут\nлимит 90 · сокращение ×0,9\nв работе: 2 из 3\nПри лимите выгоднее остановить скважину 103\nНефть 90,0 т/сут при воде 90,0 м³/сут\nвыигрыш +0,0 т/сут к работе всех трёх\nнефть\nвода\nскважина остановлена\n101\n102\n103\nЛимит\nСброс\nНефть 90,0 т/сут\n·\nВода 90,0 м³/сут\nлимит включён",
+  "complete": true
+}

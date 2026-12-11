@@ -1,0 +1,1512 @@
+{
+  "plan": {
+    "A": 2,
+    "C": 5,
+    "B": 10
+  },
+  "cost": 12,
+  "regular": {
+    "months": [
+      {
+        "month": 1,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 520.0,
+        "waterM3Day": 227.0,
+        "oilT": 7720.549999999999,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 120.0,
+            "potentialWaterM3Day": 60.0,
+            "potentialOilTDay": 51.0,
+            "oilT": 1581.0,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 100.0,
+            "potentialWaterM3Day": 60.0,
+            "potentialOilTDay": 34.0,
+            "oilT": 1054.0,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 90.0,
+            "potentialWaterM3Day": 27.0,
+            "potentialOilTDay": 53.55,
+            "oilT": 1660.05,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 80.0,
+            "potentialWaterM3Day": 40.0,
+            "potentialOilTDay": 34.0,
+            "oilT": 1054.0,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 70.0,
+            "potentialWaterM3Day": 28.0,
+            "potentialOilTDay": 35.699999999999996,
+            "oilT": 1106.6999999999998,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 60.0,
+            "potentialWaterM3Day": 12.0,
+            "potentialOilTDay": 40.8,
+            "oilT": 1264.8,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 2,
+        "days": 28,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 396.0,
+        "waterM3Day": 165.32999999999998,
+        "oilT": 5489.946,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 99.0,
+            "potentialWaterM3Day": 59.4,
+            "potentialOilTDay": 33.660000000000004,
+            "oilT": 942.4800000000001,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 89.1,
+            "potentialWaterM3Day": 26.729999999999997,
+            "potentialOilTDay": 53.0145,
+            "oilT": 1484.406,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 79.2,
+            "potentialWaterM3Day": 39.6,
+            "potentialOilTDay": 33.660000000000004,
+            "oilT": 942.4800000000001,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 69.3,
+            "potentialWaterM3Day": 27.72,
+            "potentialOilTDay": 35.342999999999996,
+            "oilT": 989.6039999999999,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 59.4,
+            "potentialWaterM3Day": 11.88,
+            "potentialOilTDay": 40.391999999999996,
+            "oilT": 1130.9759999999999,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 3,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.9860276233812713,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.1086127686925,
+        "oilT": 7954.838053544951,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 155.612,
+            "potentialWaterM3Day": 77.806,
+            "potentialOilTDay": 66.1351,
+            "oilT": 2021.542099727564,
+            "capacityLossT": 28.646000272435902
+          },
+          "102": {
+            "potentialLiquidM3Day": 98.00999999999999,
+            "potentialWaterM3Day": 58.80599999999999,
+            "potentialOilTDay": 33.3234,
+            "oilT": 1018.5915800544872,
+            "capacityLossT": 14.433819945512907
+          },
+          "201": {
+            "potentialLiquidM3Day": 88.209,
+            "potentialWaterM3Day": 26.4627,
+            "potentialOilTDay": 52.484355,
+            "oilT": 1604.2817385858173,
+            "capacityLossT": 22.73326641418283
+          },
+          "202": {
+            "potentialLiquidM3Day": 78.408,
+            "potentialWaterM3Day": 39.204,
+            "potentialOilTDay": 33.3234,
+            "oilT": 1018.5915800544872,
+            "capacityLossT": 14.433819945512907
+          },
+          "301": {
+            "potentialLiquidM3Day": 68.607,
+            "potentialWaterM3Day": 27.442800000000002,
+            "potentialOilTDay": 34.98956999999999,
+            "oilT": 1069.5211590572112,
+            "capacityLossT": 15.15551094278855
+          },
+          "302": {
+            "potentialLiquidM3Day": 58.806,
+            "potentialWaterM3Day": 11.7612,
+            "potentialOilTDay": 39.98808,
+            "oilT": 1222.3098960653845,
+            "capacityLossT": 17.320583934615488
+          }
+        }
+      },
+      {
+        "month": 4,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9952899194751476,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.13094915196507,
+        "oilT": 7697.660796624891,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 154.43588,
+            "potentialWaterM3Day": 77.21794,
+            "potentialOilTDay": 65.635249,
+            "oilT": 1959.7830507582378,
+            "capacityLossT": 9.274419241762228
+          },
+          "102": {
+            "potentialLiquidM3Day": 97.0299,
+            "potentialWaterM3Day": 58.21794,
+            "potentialOilTDay": 32.990165999999995,
+            "oilT": 985.0433898483525,
+            "capacityLossT": 4.661590151647477
+          },
+          "201": {
+            "potentialLiquidM3Day": 87.32691,
+            "potentialWaterM3Day": 26.198072999999997,
+            "potentialOilTDay": 51.95951145,
+            "oilT": 1551.4433390111553,
+            "capacityLossT": 7.342004488844778
+          },
+          "202": {
+            "potentialLiquidM3Day": 77.62392,
+            "potentialWaterM3Day": 38.81196,
+            "potentialOilTDay": 32.990165999999995,
+            "oilT": 985.0433898483525,
+            "capacityLossT": 4.661590151647477
+          },
+          "301": {
+            "potentialLiquidM3Day": 67.92093,
+            "potentialWaterM3Day": 27.168372,
+            "potentialOilTDay": 34.639674299999996,
+            "oilT": 1034.29555934077,
+            "capacityLossT": 4.8946696592298515
+          },
+          "302": {
+            "potentialLiquidM3Day": 58.21794,
+            "potentialWaterM3Day": 11.643588000000001,
+            "potentialOilTDay": 39.5881992,
+            "oilT": 1182.052067818023,
+            "capacityLossT": 5.593908181976974
+          }
+        }
+      },
+      {
+        "month": 5,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 451.0562843,
+        "waterM3Day": 211.119202,
+        "oilT": 6322.342118605,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 153.2715212,
+            "potentialWaterM3Day": 76.6357606,
+            "potentialOilTDay": 65.14039651,
+            "oilT": 2019.35229181,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 96.059601,
+            "potentialWaterM3Day": 57.6357606,
+            "potentialOilTDay": 32.660264340000005,
+            "oilT": 1012.4681945400001,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 76.84768079999999,
+            "potentialWaterM3Day": 38.423840399999996,
+            "potentialOilTDay": 32.66026434,
+            "oilT": 1012.4681945399999,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 67.2417207,
+            "potentialWaterM3Day": 26.896688280000003,
+            "potentialOilTDay": 34.293277556999996,
+            "oilT": 1063.0916042669999,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 57.6357606,
+            "potentialWaterM3Day": 11.52715212,
+            "potentialOilTDay": 39.192317208,
+            "oilT": 1214.9618334479999,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 6,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9366628154133655,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.431450417543,
+        "oilT": 7689.998014352654,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 152.118805988,
+            "potentialWaterM3Day": 76.059402994,
+            "potentialOilTDay": 64.65049254489999,
+            "oilT": 1816.6713709490048,
+            "capacityLossT": 122.84340539799507
+          },
+          "102": {
+            "potentialLiquidM3Day": 95.09900499,
+            "potentialWaterM3Day": 57.059402993999996,
+            "potentialOilTDay": 32.333661696600004,
+            "oilT": 908.5721579208197,
+            "capacityLossT": 61.43769297718045
+          },
+          "201": {
+            "potentialLiquidM3Day": 129.589104491,
+            "potentialWaterM3Day": 45.356186571849996,
+            "potentialOilTDay": 71.59798023127749,
+            "oilT": 2011.894972240166,
+            "capacityLossT": 136.04443469815894
+          },
+          "202": {
+            "potentialLiquidM3Day": 76.07920399199999,
+            "potentialWaterM3Day": 38.039601995999995,
+            "potentialOilTDay": 32.3336616966,
+            "oilT": 908.5721579208194,
+            "capacityLossT": 61.43769297718043
+          },
+          "301": {
+            "potentialLiquidM3Day": 66.56930349299999,
+            "potentialWaterM3Day": 26.6277213972,
+            "potentialOilTDay": 33.95034478143,
+            "oilT": 954.0007658168605,
+            "capacityLossT": 64.50957762603946
+          },
+          "302": {
+            "potentialLiquidM3Day": 57.059402993999996,
+            "potentialWaterM3Day": 11.4118805988,
+            "potentialOilTDay": 38.80039403592,
+            "oilT": 1090.2865895049836,
+            "capacityLossT": 73.72523157261654
+          }
+        }
+      },
+      {
+        "month": 7,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.944766703131995,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.41438550013552,
+        "oilT": 7946.78094207143,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 150.97761792812,
+            "potentialWaterM3Day": 75.48880896406,
+            "potentialOilTDay": 64.165487619451,
+            "oilT": 1879.2639019856524,
+            "capacityLossT": 109.86621421732862
+          },
+          "102": {
+            "potentialLiquidM3Day": 94.1480149401,
+            "potentialWaterM3Day": 56.48880896406,
+            "potentialOilTDay": 32.010325079634,
+            "oilT": 937.5109680417461,
+            "capacityLossT": 54.80910942690793
+          },
+          "201": {
+            "potentialLiquidM3Day": 128.73321344609002,
+            "potentialWaterM3Day": 45.0566247061315,
+            "potentialOilTDay": 71.12510042896474,
+            "oilT": 2083.095425908357,
+            "capacityLossT": 121.78268738955016
+          },
+          "202": {
+            "potentialLiquidM3Day": 75.31841195208,
+            "potentialWaterM3Day": 37.65920597604,
+            "potentialOilTDay": 32.010325079634,
+            "oilT": 937.5109680417461,
+            "capacityLossT": 54.80910942690793
+          },
+          "301": {
+            "potentialLiquidM3Day": 65.90361045807,
+            "potentialWaterM3Day": 26.361444183228002,
+            "potentialOilTDay": 33.6108413336157,
+            "oilT": 984.3865164438334,
+            "capacityLossT": 57.54956489825333
+          },
+          "302": {
+            "potentialLiquidM3Day": 56.48880896406,
+            "potentialWaterM3Day": 11.297761792812,
+            "potentialOilTDay": 38.4123900955608,
+            "oilT": 1125.0131616500955,
+            "capacityLossT": 65.77093131228952
+          }
+        }
+      },
+      {
+        "month": 8,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.952928876549576,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.39719784649657,
+        "oilT": 7947.233836744816,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 149.8478417488388,
+            "potentialWaterM3Day": 74.9239208744194,
+            "potentialOilTDay": 63.68533274325648,
+            "oilT": 1881.315370095237,
+            "capacityLossT": 92.92994494571377
+          },
+          "102": {
+            "potentialLiquidM3Day": 93.206534790699,
+            "potentialWaterM3Day": 55.923920874419395,
+            "potentialOilTDay": 31.69022182883766,
+            "oilT": 936.1543520337948,
+            "capacityLossT": 46.24252466017268
+          },
+          "201": {
+            "potentialLiquidM3Day": 127.88588131162909,
+            "potentialWaterM3Day": 44.76005845907018,
+            "potentialOilTDay": 70.65694942467508,
+            "oilT": 2087.2624705059507,
+            "capacityLossT": 103.10296165897654
+          },
+          "202": {
+            "potentialLiquidM3Day": 74.56522783255919,
+            "potentialWaterM3Day": 37.282613916279594,
+            "potentialOilTDay": 31.690221828837654,
+            "oilT": 936.1543520337946,
+            "capacityLossT": 46.24252466017266
+          },
+          "301": {
+            "potentialLiquidM3Day": 65.2445743534893,
+            "potentialWaterM3Day": 26.09782974139572,
+            "potentialOilTDay": 33.27473292027954,
+            "oilT": 982.9620696354845,
+            "capacityLossT": 48.554650893181304
+          },
+          "302": {
+            "potentialLiquidM3Day": 55.923920874419395,
+            "potentialWaterM3Day": 11.18478417488388,
+            "potentialOilTDay": 38.02826619460519,
+            "oilT": 1123.3852224405537,
+            "capacityLossT": 55.491029592207205
+          }
+        }
+      },
+      {
+        "month": 9,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9611495500650964,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.3798870051514,
+        "oilT": 7691.31288136864,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 148.7293633313504,
+            "potentialWaterM3Day": 74.3646816656752,
+            "potentialOilTDay": 63.20997941582392,
+            "oilT": 1822.627298254295,
+            "capacityLossT": 73.67208422042265
+          },
+          "102": {
+            "potentialLiquidM3Day": 92.27446944279201,
+            "potentialWaterM3Day": 55.36468166567521,
+            "potentialOilTDay": 31.373319610549284,
+            "oilT": 904.6335608318373,
+            "capacityLossT": 36.56602748464124
+          },
+          "201": {
+            "potentialLiquidM3Day": 127.0470224985128,
+            "potentialWaterM3Day": 44.46645787447948,
+            "potentialOilTDay": 70.19347993042831,
+            "oilT": 2023.9929495790361,
+            "capacityLossT": 81.81144833381299
+          },
+          "202": {
+            "potentialLiquidM3Day": 73.81957555423361,
+            "potentialWaterM3Day": 36.909787777116804,
+            "potentialOilTDay": 31.373319610549284,
+            "oilT": 904.6335608318373,
+            "capacityLossT": 36.56602748464124
+          },
+          "301": {
+            "potentialLiquidM3Day": 64.5921286099544,
+            "potentialWaterM3Day": 25.83685144398176,
+            "potentialOilTDay": 32.941985591076744,
+            "oilT": 949.865238873429,
+            "capacityLossT": 38.394328858873294
+          },
+          "302": {
+            "potentialLiquidM3Day": 55.36468166567521,
+            "potentialWaterM3Day": 11.072936333135042,
+            "potentialOilTDay": 37.64798353265914,
+            "oilT": 1085.5602729982047,
+            "capacityLossT": 43.87923298156948
+          }
+        }
+      },
+      {
+        "month": 10,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 465.67724394312916,
+        "waterM3Day": 191.0682079434444,
+        "oilT": 7235.948098591693,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 147.6220696980369,
+            "potentialWaterM3Day": 73.81103484901845,
+            "potentialOilTDay": 62.739379621665684,
+            "oilT": 1944.9207682716362,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 126.21655227352767,
+            "potentialWaterM3Day": 44.17579329573468,
+            "potentialOilTDay": 69.73464513112404,
+            "oilT": 2161.773999064845,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 73.08137979869127,
+            "potentialWaterM3Day": 36.54068989934564,
+            "potentialOilTDay": 31.05958641444379,
+            "oilT": 962.8471788477575,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 63.94620732385486,
+            "potentialWaterM3Day": 25.578482929541945,
+            "potentialOilTDay": 32.61256573516598,
+            "oilT": 1010.9895377901454,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 54.81103484901845,
+            "potentialWaterM3Day": 10.96220696980369,
+            "potentialOilTDay": 37.27150369733255,
+            "oilT": 1155.416614617309,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 11,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9777672405773309,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 218.89084033378717,
+        "oilT": 8188.283571488426,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 146.52584900105654,
+            "potentialWaterM3Day": 73.26292450052827,
+            "potentialOilTDay": 62.27348582544903,
+            "oilT": 1826.6692319004246,
+            "capacityLossT": 41.535342863046104
+          },
+          "102": {
+            "potentialLiquidM3Day": 90.43820750088044,
+            "potentialWaterM3Day": 34.366518850334565,
+            "potentialOilTDay": 47.66093535296399,
+            "oilT": 1398.0390373020646,
+            "capacityLossT": 31.789023286855006
+          },
+          "201": {
+            "potentialLiquidM3Day": 125.39438675079239,
+            "potentialWaterM3Day": 43.88803536277734,
+            "potentialOilTDay": 69.28039867981279,
+            "oilT": 2032.2031272977372,
+            "capacityLossT": 46.208833096646416
+          },
+          "202": {
+            "potentialLiquidM3Day": 72.35056600070435,
+            "potentialWaterM3Day": 36.175283000352174,
+            "potentialOilTDay": 30.748990550299347,
+            "oilT": 901.9606692271385,
+            "capacityLossT": 20.509047281841937
+          },
+          "301": {
+            "potentialLiquidM3Day": 63.30674525061631,
+            "potentialWaterM3Day": 25.322698100246527,
+            "potentialOilTDay": 32.28644007781431,
+            "oilT": 947.0587026884954,
+            "capacityLossT": 21.534499645934037
+          },
+          "302": {
+            "potentialLiquidM3Day": 54.262924500528264,
+            "potentialWaterM3Day": 10.852584900105654,
+            "potentialOilTDay": 36.898788660359216,
+            "oilT": 1082.352803072566,
+            "capacityLossT": 24.610856738210327
+          }
+        }
+      },
+      {
+        "month": 12,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.9861646717427719,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 218.90228990820307,
+        "oilT": 8460.924660918847,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 145.44059051104597,
+            "potentialWaterM3Day": 72.72029525552298,
+            "potentialOilTDay": 61.81225096719454,
+            "oilT": 1889.6688037271024,
+            "capacityLossT": 26.510976255928362
+          },
+          "102": {
+            "potentialLiquidM3Day": 89.53382542587164,
+            "potentialWaterM3Day": 34.02285366183122,
+            "potentialOilTDay": 47.18432599943436,
+            "oilT": 1442.4769761797197,
+            "capacityLossT": 20.23712980274535
+          },
+          "201": {
+            "potentialLiquidM3Day": 124.58044288328448,
+            "potentialWaterM3Day": 43.60315500914957,
+            "potentialOilTDay": 68.83069469301466,
+            "oilT": 2104.2303825706767,
+            "capacityLossT": 29.521152912778103
+          },
+          "202": {
+            "potentialLiquidM3Day": 71.62706034069731,
+            "potentialWaterM3Day": 35.813530170348656,
+            "potentialOilTDay": 30.441500644796356,
+            "oilT": 930.6303072127224,
+            "capacityLossT": 13.05621277596474
+          },
+          "301": {
+            "potentialLiquidM3Day": 62.67367779811015,
+            "potentialWaterM3Day": 25.06947111924406,
+            "potentialOilTDay": 31.96357567703618,
+            "oilT": 977.1618225733586,
+            "capacityLossT": 13.709023414762978
+          },
+          "302": {
+            "potentialLiquidM3Day": 53.720295255522984,
+            "potentialWaterM3Day": 10.744059051104598,
+            "potentialOilTDay": 36.529800773755625,
+            "oilT": 1116.7563686552667,
+            "capacityLossT": 15.667455331157685
+          }
+        }
+      }
+    ],
+    "oilT": 90345.81897431135,
+    "capacityLossTByWell": {
+      "101": 505.2783874146327,
+      "102": 270.17691773566304,
+      "201": 548.5467889929508,
+      "202": 251.71602470386932,
+      "301": 264.3018259390628,
+      "302": 302.0592296446432
+    }
+  },
+  "limited": {
+    "months": [
+      {
+        "month": 1,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 520.0,
+        "waterM3Day": 227.0,
+        "oilT": 7720.549999999999,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 120.0,
+            "potentialWaterM3Day": 60.0,
+            "potentialOilTDay": 51.0,
+            "oilT": 1581.0,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 100.0,
+            "potentialWaterM3Day": 60.0,
+            "potentialOilTDay": 34.0,
+            "oilT": 1054.0,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 90.0,
+            "potentialWaterM3Day": 27.0,
+            "potentialOilTDay": 53.55,
+            "oilT": 1660.05,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 80.0,
+            "potentialWaterM3Day": 40.0,
+            "potentialOilTDay": 34.0,
+            "oilT": 1054.0,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 70.0,
+            "potentialWaterM3Day": 28.0,
+            "potentialOilTDay": 35.699999999999996,
+            "oilT": 1106.6999999999998,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 60.0,
+            "potentialWaterM3Day": 12.0,
+            "potentialOilTDay": 40.8,
+            "oilT": 1264.8,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 2,
+        "days": 28,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 396.0,
+        "waterM3Day": 165.32999999999998,
+        "oilT": 5489.946,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 99.0,
+            "potentialWaterM3Day": 59.4,
+            "potentialOilTDay": 33.660000000000004,
+            "oilT": 942.4800000000001,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 89.1,
+            "potentialWaterM3Day": 26.729999999999997,
+            "potentialOilTDay": 53.0145,
+            "oilT": 1484.406,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 79.2,
+            "potentialWaterM3Day": 39.6,
+            "potentialOilTDay": 33.660000000000004,
+            "oilT": 942.4800000000001,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 69.3,
+            "potentialWaterM3Day": 27.72,
+            "potentialOilTDay": 35.342999999999996,
+            "oilT": 989.6039999999999,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 59.4,
+            "potentialWaterM3Day": 11.88,
+            "potentialOilTDay": 40.391999999999996,
+            "oilT": 1130.9759999999999,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 3,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.9860276233812713,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.1086127686925,
+        "oilT": 7954.838053544951,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 155.612,
+            "potentialWaterM3Day": 77.806,
+            "potentialOilTDay": 66.1351,
+            "oilT": 2021.542099727564,
+            "capacityLossT": 28.646000272435902
+          },
+          "102": {
+            "potentialLiquidM3Day": 98.00999999999999,
+            "potentialWaterM3Day": 58.80599999999999,
+            "potentialOilTDay": 33.3234,
+            "oilT": 1018.5915800544872,
+            "capacityLossT": 14.433819945512907
+          },
+          "201": {
+            "potentialLiquidM3Day": 88.209,
+            "potentialWaterM3Day": 26.4627,
+            "potentialOilTDay": 52.484355,
+            "oilT": 1604.2817385858173,
+            "capacityLossT": 22.73326641418283
+          },
+          "202": {
+            "potentialLiquidM3Day": 78.408,
+            "potentialWaterM3Day": 39.204,
+            "potentialOilTDay": 33.3234,
+            "oilT": 1018.5915800544872,
+            "capacityLossT": 14.433819945512907
+          },
+          "301": {
+            "potentialLiquidM3Day": 68.607,
+            "potentialWaterM3Day": 27.442800000000002,
+            "potentialOilTDay": 34.98956999999999,
+            "oilT": 1069.5211590572112,
+            "capacityLossT": 15.15551094278855
+          },
+          "302": {
+            "potentialLiquidM3Day": 58.806,
+            "potentialWaterM3Day": 11.7612,
+            "potentialOilTDay": 39.98808,
+            "oilT": 1222.3098960653845,
+            "capacityLossT": 17.320583934615488
+          }
+        }
+      },
+      {
+        "month": 4,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9952899194751476,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.13094915196507,
+        "oilT": 7697.660796624891,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 154.43588,
+            "potentialWaterM3Day": 77.21794,
+            "potentialOilTDay": 65.635249,
+            "oilT": 1959.7830507582378,
+            "capacityLossT": 9.274419241762228
+          },
+          "102": {
+            "potentialLiquidM3Day": 97.0299,
+            "potentialWaterM3Day": 58.21794,
+            "potentialOilTDay": 32.990165999999995,
+            "oilT": 985.0433898483525,
+            "capacityLossT": 4.661590151647477
+          },
+          "201": {
+            "potentialLiquidM3Day": 87.32691,
+            "potentialWaterM3Day": 26.198072999999997,
+            "potentialOilTDay": 51.95951145,
+            "oilT": 1551.4433390111553,
+            "capacityLossT": 7.342004488844778
+          },
+          "202": {
+            "potentialLiquidM3Day": 77.62392,
+            "potentialWaterM3Day": 38.81196,
+            "potentialOilTDay": 32.990165999999995,
+            "oilT": 985.0433898483525,
+            "capacityLossT": 4.661590151647477
+          },
+          "301": {
+            "potentialLiquidM3Day": 67.92093,
+            "potentialWaterM3Day": 27.168372,
+            "potentialOilTDay": 34.639674299999996,
+            "oilT": 1034.29555934077,
+            "capacityLossT": 4.8946696592298515
+          },
+          "302": {
+            "potentialLiquidM3Day": 58.21794,
+            "potentialWaterM3Day": 11.643588000000001,
+            "potentialOilTDay": 39.5881992,
+            "oilT": 1182.052067818023,
+            "capacityLossT": 5.593908181976974
+          }
+        }
+      },
+      {
+        "month": 5,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 451.0562843,
+        "waterM3Day": 211.119202,
+        "oilT": 6322.342118605,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 153.2715212,
+            "potentialWaterM3Day": 76.6357606,
+            "potentialOilTDay": 65.14039651,
+            "oilT": 2019.35229181,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 96.059601,
+            "potentialWaterM3Day": 57.6357606,
+            "potentialOilTDay": 32.660264340000005,
+            "oilT": 1012.4681945400001,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 76.84768079999999,
+            "potentialWaterM3Day": 38.423840399999996,
+            "potentialOilTDay": 32.66026434,
+            "oilT": 1012.4681945399999,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 67.2417207,
+            "potentialWaterM3Day": 26.896688280000003,
+            "potentialOilTDay": 34.293277556999996,
+            "oilT": 1063.0916042669999,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 57.6357606,
+            "potentialWaterM3Day": 11.52715212,
+            "potentialOilTDay": 39.192317208,
+            "oilT": 1214.9618334479999,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 6,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9366628154133655,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 238.431450417543,
+        "oilT": 7689.998014352654,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 152.118805988,
+            "potentialWaterM3Day": 76.059402994,
+            "potentialOilTDay": 64.65049254489999,
+            "oilT": 1816.6713709490048,
+            "capacityLossT": 122.84340539799507
+          },
+          "102": {
+            "potentialLiquidM3Day": 95.09900499,
+            "potentialWaterM3Day": 57.059402993999996,
+            "potentialOilTDay": 32.333661696600004,
+            "oilT": 908.5721579208197,
+            "capacityLossT": 61.43769297718045
+          },
+          "201": {
+            "potentialLiquidM3Day": 129.589104491,
+            "potentialWaterM3Day": 45.356186571849996,
+            "potentialOilTDay": 71.59798023127749,
+            "oilT": 2011.894972240166,
+            "capacityLossT": 136.04443469815894
+          },
+          "202": {
+            "potentialLiquidM3Day": 76.07920399199999,
+            "potentialWaterM3Day": 38.039601995999995,
+            "potentialOilTDay": 32.3336616966,
+            "oilT": 908.5721579208194,
+            "capacityLossT": 61.43769297718043
+          },
+          "301": {
+            "potentialLiquidM3Day": 66.56930349299999,
+            "potentialWaterM3Day": 26.6277213972,
+            "potentialOilTDay": 33.95034478143,
+            "oilT": 954.0007658168605,
+            "capacityLossT": 64.50957762603946
+          },
+          "302": {
+            "potentialLiquidM3Day": 57.059402993999996,
+            "potentialWaterM3Day": 11.4118805988,
+            "potentialOilTDay": 38.80039403592,
+            "oilT": 1090.2865895049836,
+            "capacityLossT": 73.72523157261654
+          }
+        }
+      },
+      {
+        "month": 7,
+        "days": 31,
+        "waterLimitM3Day": 170,
+        "scale": 0.6736604387168904,
+        "liquidM3Day": 385.04387982892,
+        "waterM3Day": 170.0,
+        "oilT": 5666.406233492044,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 150.97761792812,
+            "potentialWaterM3Day": 75.48880896406,
+            "potentialOilTDay": 64.165487619451,
+            "oilT": 1339.9982667462793,
+            "capacityLossT": 649.1318494567016
+          },
+          "102": {
+            "potentialLiquidM3Day": 94.1480149401,
+            "potentialWaterM3Day": 56.48880896406,
+            "potentialOilTDay": 32.010325079634,
+            "oilT": 668.4867787351122,
+            "capacityLossT": 323.8332987335419
+          },
+          "201": {
+            "potentialLiquidM3Day": 128.73321344609002,
+            "potentialWaterM3Day": 45.0566247061315,
+            "potentialOilTDay": 71.12510042896474,
+            "oilT": 1485.3391571215377,
+            "capacityLossT": 719.5389561763694
+          },
+          "202": {
+            "potentialLiquidM3Day": 75.31841195208,
+            "potentialWaterM3Day": 37.65920597604,
+            "potentialOilTDay": 32.010325079634,
+            "oilT": 668.4867787351122,
+            "capacityLossT": 323.8332987335419
+          },
+          "301": {
+            "potentialLiquidM3Day": 65.90361045807,
+            "potentialWaterM3Day": 26.361444183228002,
+            "potentialOilTDay": 33.6108413336157,
+            "oilT": 701.9111176718678,
+            "capacityLossT": 340.024963670219
+          },
+          "302": {
+            "potentialLiquidM3Day": 56.48880896406,
+            "potentialWaterM3Day": 11.297761792812,
+            "potentialOilTDay": 38.4123900955608,
+            "oilT": 802.1841344821346,
+            "capacityLossT": 388.5999584802503
+          }
+        }
+      },
+      {
+        "month": 8,
+        "days": 31,
+        "waterLimitM3Day": 170,
+        "scale": 0.6795294176139521,
+        "liquidM3Day": 385.071640225863,
+        "waterM3Day": 170.0,
+        "oilT": 5667.13771995149,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 149.8478417488388,
+            "potentialWaterM3Day": 74.9239208744194,
+            "potentialOilTDay": 63.68533274325648,
+            "oilT": 1341.5577691568508,
+            "capacityLossT": 632.6875458841
+          },
+          "102": {
+            "potentialLiquidM3Day": 93.206534790699,
+            "potentialWaterM3Day": 55.923920874419395,
+            "potentialOilTDay": 31.69022182883766,
+            "oilT": 667.5675774856173,
+            "capacityLossT": 314.82929920835016
+          },
+          "201": {
+            "potentialLiquidM3Day": 127.88588131162909,
+            "potentialWaterM3Day": 44.76005845907018,
+            "potentialOilTDay": 70.65694942467508,
+            "oilT": 1488.4177464807658,
+            "capacityLossT": 701.9476856841617
+          },
+          "202": {
+            "potentialLiquidM3Day": 74.56522783255919,
+            "potentialWaterM3Day": 37.282613916279594,
+            "potentialOilTDay": 31.690221828837654,
+            "oilT": 667.5675774856171,
+            "capacityLossT": 314.8292992083501
+          },
+          "301": {
+            "potentialLiquidM3Day": 65.2445743534893,
+            "potentialWaterM3Day": 26.09782974139572,
+            "potentialOilTDay": 33.27473292027954,
+            "oilT": 700.9459563598981,
+            "capacityLossT": 330.5707641687677
+          },
+          "302": {
+            "potentialLiquidM3Day": 55.923920874419395,
+            "potentialWaterM3Day": 11.18478417488388,
+            "potentialOilTDay": 38.02826619460519,
+            "oilT": 801.0810929827405,
+            "capacityLossT": 377.7951590500202
+          }
+        }
+      },
+      {
+        "month": 9,
+        "days": 30,
+        "waterLimitM3Day": 170,
+        "scale": 0.6854413162278888,
+        "liquidM3Day": 385.0996036339937,
+        "waterM3Day": 170.0,
+        "oilT": 5485.039892666839,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 148.7293633313504,
+            "potentialWaterM3Day": 74.3646816656752,
+            "potentialOilTDay": 63.20997941582392,
+            "oilT": 1299.8019446856033,
+            "capacityLossT": 596.4974377891144
+          },
+          "102": {
+            "potentialLiquidM3Day": 92.27446944279201,
+            "potentialWaterM3Day": 55.36468166567521,
+            "potentialOilTDay": 31.373319610549284,
+            "oilT": 645.1370846487941,
+            "capacityLossT": 296.0625036676844
+          },
+          "201": {
+            "potentialLiquidM3Day": 127.0470224985128,
+            "potentialWaterM3Day": 44.46645787447948,
+            "potentialOilTDay": 70.19347993042831,
+            "oilT": 1443.4053382238606,
+            "capacityLossT": 662.3990596889889
+          },
+          "202": {
+            "potentialLiquidM3Day": 73.81957555423361,
+            "potentialWaterM3Day": 36.909787777116804,
+            "potentialOilTDay": 31.373319610549284,
+            "oilT": 645.1370846487941,
+            "capacityLossT": 296.0625036676844
+          },
+          "301": {
+            "potentialLiquidM3Day": 64.5921286099544,
+            "potentialWaterM3Day": 25.83685144398176,
+            "potentialOilTDay": 32.941985591076744,
+            "oilT": 677.3939388812338,
+            "capacityLossT": 310.86562885106855
+          },
+          "302": {
+            "potentialLiquidM3Day": 55.36468166567521,
+            "potentialWaterM3Day": 11.072936333135042,
+            "potentialOilTDay": 37.64798353265914,
+            "oilT": 774.1645015785529,
+            "capacityLossT": 355.2750044012212
+          }
+        }
+      },
+      {
+        "month": 10,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 1,
+        "liquidM3Day": 465.67724394312916,
+        "waterM3Day": 191.0682079434444,
+        "oilT": 7235.948098591693,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 147.6220696980369,
+            "potentialWaterM3Day": 73.81103484901845,
+            "potentialOilTDay": 62.739379621665684,
+            "oilT": 1944.9207682716362,
+            "capacityLossT": 0.0
+          },
+          "102": {
+            "potentialLiquidM3Day": 0.0,
+            "potentialWaterM3Day": 0.0,
+            "potentialOilTDay": 0.0,
+            "oilT": 0.0,
+            "capacityLossT": 0.0
+          },
+          "201": {
+            "potentialLiquidM3Day": 126.21655227352767,
+            "potentialWaterM3Day": 44.17579329573468,
+            "potentialOilTDay": 69.73464513112404,
+            "oilT": 2161.773999064845,
+            "capacityLossT": 0.0
+          },
+          "202": {
+            "potentialLiquidM3Day": 73.08137979869127,
+            "potentialWaterM3Day": 36.54068989934564,
+            "potentialOilTDay": 31.05958641444379,
+            "oilT": 962.8471788477575,
+            "capacityLossT": 0.0
+          },
+          "301": {
+            "potentialLiquidM3Day": 63.94620732385486,
+            "potentialWaterM3Day": 25.578482929541945,
+            "potentialOilTDay": 32.61256573516598,
+            "oilT": 1010.9895377901454,
+            "capacityLossT": 0.0
+          },
+          "302": {
+            "potentialLiquidM3Day": 54.81103484901845,
+            "potentialWaterM3Day": 10.96220696980369,
+            "potentialOilTDay": 37.27150369733255,
+            "oilT": 1155.416614617309,
+            "capacityLossT": 0.0
+          }
+        }
+      },
+      {
+        "month": 11,
+        "days": 30,
+        "waterLimitM3Day": 240,
+        "scale": 0.9777672405773309,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 218.89084033378717,
+        "oilT": 8188.283571488426,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 146.52584900105654,
+            "potentialWaterM3Day": 73.26292450052827,
+            "potentialOilTDay": 62.27348582544903,
+            "oilT": 1826.6692319004246,
+            "capacityLossT": 41.535342863046104
+          },
+          "102": {
+            "potentialLiquidM3Day": 90.43820750088044,
+            "potentialWaterM3Day": 34.366518850334565,
+            "potentialOilTDay": 47.66093535296399,
+            "oilT": 1398.0390373020646,
+            "capacityLossT": 31.789023286855006
+          },
+          "201": {
+            "potentialLiquidM3Day": 125.39438675079239,
+            "potentialWaterM3Day": 43.88803536277734,
+            "potentialOilTDay": 69.28039867981279,
+            "oilT": 2032.2031272977372,
+            "capacityLossT": 46.208833096646416
+          },
+          "202": {
+            "potentialLiquidM3Day": 72.35056600070435,
+            "potentialWaterM3Day": 36.175283000352174,
+            "potentialOilTDay": 30.748990550299347,
+            "oilT": 901.9606692271385,
+            "capacityLossT": 20.509047281841937
+          },
+          "301": {
+            "potentialLiquidM3Day": 63.30674525061631,
+            "potentialWaterM3Day": 25.322698100246527,
+            "potentialOilTDay": 32.28644007781431,
+            "oilT": 947.0587026884954,
+            "capacityLossT": 21.534499645934037
+          },
+          "302": {
+            "potentialLiquidM3Day": 54.262924500528264,
+            "potentialWaterM3Day": 10.852584900105654,
+            "potentialOilTDay": 36.898788660359216,
+            "oilT": 1082.352803072566,
+            "capacityLossT": 24.610856738210327
+          }
+        }
+      },
+      {
+        "month": 12,
+        "days": 31,
+        "waterLimitM3Day": 240,
+        "scale": 0.9861646717427719,
+        "liquidM3Day": 540.0,
+        "waterM3Day": 218.90228990820307,
+        "oilT": 8460.924660918847,
+        "wells": {
+          "101": {
+            "potentialLiquidM3Day": 145.44059051104597,
+            "potentialWaterM3Day": 72.72029525552298,
+            "potentialOilTDay": 61.81225096719454,
+            "oilT": 1889.6688037271024,
+            "capacityLossT": 26.510976255928362
+          },
+          "102": {
+            "potentialLiquidM3Day": 89.53382542587164,
+            "potentialWaterM3Day": 34.02285366183122,
+            "potentialOilTDay": 47.18432599943436,
+            "oilT": 1442.4769761797197,
+            "capacityLossT": 20.23712980274535
+          },
+          "201": {
+            "potentialLiquidM3Day": 124.58044288328448,
+            "potentialWaterM3Day": 43.60315500914957,
+            "potentialOilTDay": 68.83069469301466,
+            "oilT": 2104.2303825706767,
+            "capacityLossT": 29.521152912778103
+          },
+          "202": {
+            "potentialLiquidM3Day": 71.62706034069731,
+            "potentialWaterM3Day": 35.813530170348656,
+            "potentialOilTDay": 30.441500644796356,
+            "oilT": 930.6303072127224,
+            "capacityLossT": 13.05621277596474
+          },
+          "301": {
+            "potentialLiquidM3Day": 62.67367779811015,
+            "potentialWaterM3Day": 25.06947111924406,
+            "potentialOilTDay": 31.96357567703618,
+            "oilT": 977.1618225733586,
+            "capacityLossT": 13.709023414762978
+          },
+          "302": {
+            "potentialLiquidM3Day": 53.720295255522984,
+            "potentialWaterM3Day": 10.744059051104598,
+            "potentialOilTDay": 36.529800773755625,
+            "oilT": 1116.7563686552667,
+            "capacityLossT": 15.667455331157685
+          }
+        }
+      }
+    ],
+    "oilT": 83579.07516023684,
+    "capacityLossTByWell": {
+      "101": 2107.1269771610837,
+      "102": 1067.2843577735175,
+      "201": 2325.735393160131,
+      "202": 1048.8234647417237,
+      "301": 1101.2646379788102,
+      "302": 1258.5881576900686
+    }
+  },
+  "summerLossTByWell": {
+    "101": 1601.8485897464511,
+    "102": 797.1074400378545,
+    "201": 1777.18860416718,
+    "202": 797.1074400378543,
+    "301": 836.9628120397474,
+    "302": 956.5289280454253
+  },
+  "candidates": [
+    {
+      "code": "A",
+      "old": 2,
+      "new": 1,
+      "oilT": 83693.67120075782,
+      "gainT": 114.59604052097711
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 3,
+      "oilT": 83055.33006169189,
+      "gainT": -523.7450985449541
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 4,
+      "oilT": 82672.238873567,
+      "gainT": -906.8362866698444
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 6,
+      "oilT": 82236.62960246915,
+      "gainT": -1342.4455577676854
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 7,
+      "oilT": 84198.2382369509,
+      "gainT": 619.1630767140596
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 8,
+      "oilT": 84296.03268442565,
+      "gainT": 716.9575241888087
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 9,
+      "oilT": 84378.39217758148,
+      "gainT": 799.3170173446415
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 11,
+      "oilT": 81798.64055653405,
+      "gainT": -1780.4346037027863
+    },
+    {
+      "code": "A",
+      "old": 2,
+      "new": 12,
+      "oilT": 81384.86730180783,
+      "gainT": -2194.207858429014
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 1,
+      "oilT": 89116.1668560878,
+      "gainT": 5537.091695850962
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 3,
+      "oilT": 88171.27508851289,
+      "gainT": 4592.199928276052
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 4,
+      "oilT": 87596.52682451635,
+      "gainT": 4017.451664279506
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 6,
+      "oilT": 87043.21961313896,
+      "gainT": 3464.1444529021246
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 7,
+      "oilT": 87358.9708328028,
+      "gainT": 3779.8956725659664
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 8,
+      "oilT": 86451.88956442718,
+      "gainT": 2872.8144041903433
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 9,
+      "oilT": 85550.42524250511,
+      "gainT": 1971.350082268269
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 11,
+      "oilT": 83047.6359797858,
+      "gainT": -531.4391804510378
+    },
+    {
+      "code": "B",
+      "old": 10,
+      "new": 12,
+      "oilT": 82451.18591389812,
+      "gainT": -1127.8892463387165
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 1,
+      "oilT": 84098.85866363383,
+      "gainT": 519.7835033969895
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 3,
+      "oilT": 83679.80213052417,
+      "gainT": 100.72697028733091
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 4,
+      "oilT": 83680.26072297929,
+      "gainT": 101.18556274245202
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 6,
+      "oilT": 83545.77119494817,
+      "gainT": -33.303965288665495
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 7,
+      "oilT": 84496.96927544057,
+      "gainT": 917.8941152037296
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 8,
+      "oilT": 84504.84201019636,
+      "gainT": 925.7668499595165
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 9,
+      "oilT": 84529.67057098662,
+      "gainT": 950.5954107497819
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 11,
+      "oilT": 82558.17954221983,
+      "gainT": -1020.8956180170062
+    },
+    {
+      "code": "C",
+      "old": 5,
+      "new": 12,
+      "oilT": 81996.01976073136,
+      "gainT": -1583.0553995054797
+    }
+  ],
+  "bestMove": {
+    "code": "B",
+    "old": 10,
+    "new": 1,
+    "oilT": 89116.1668560878,
+    "gainT": 5537.091695850962
+  }
+}

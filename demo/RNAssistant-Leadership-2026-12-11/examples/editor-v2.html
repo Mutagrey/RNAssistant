@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Редактор рисования — Ночная буровая над водой (2 слоя)</title>
+<style>
+  :root{
+    --bg:#0f1420;
+    --panel:#1a2233;
+    --panel-2:#222c42;
+    --text:#e8eefc;
+    --muted:#9fb0d0;
+    --accent:#4da3ff;
+    --border:#2e3a55;
+    --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: radial-gradient(1200px 600px at 50% -10%, #1b2740 0%, var(--bg) 60%);
+    color:var(--text);
+    display:flex;
+    flex-direction:column;
+    min-height:100vh;
+  }
+  header{
+    padding:12px 16px;
+    display:flex;
+    align-items:center;
+    gap:12px;
+    flex-wrap:wrap;
+    border-bottom:1px solid var(--border);
+    background:rgba(15,20,32,.7);
+    backdrop-filter: blur(6px);
+  }
+  h1{
+    font-size:16px;
+    margin:0;
+    font-weight:600;
+    letter-spacing:.2px;
+    color:var(--muted);
+  }
+  .toolbar{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    flex-wrap:wrap;
+    padding:10px 16px;
+    background:var(--panel);
+    border-bottom:1px solid var(--border);
+  }
+  .group{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:6px 10px;
+    background:var(--panel-2);
+    border:1px solid var(--border);
+    border-radius:10px;
+  }
+  .group label{
+    font-size:13px;
+    color:var(--muted);
+    user-select:none;
+  }
+  button{
+    font:inherit;
+    font-size:13px;
+    color:var(--text);
+    background:#2b3752;
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:7px 12px;
+    cursor:pointer;
+    transition: background .15s, border-color .15s, transform .05s;
+    user-select:none;
+  }
+  button:hover{background:#34425f; border-color:#3d4d70}
+  button:active{transform: translateY(1px)}
+  button:disabled{opacity:.45; cursor:not-allowed}
+  button.active{
+    background:var(--accent);
+    border-color:var(--accent);
+    color:#06101f;
+    font-weight:600;
+  }
+  input[type="color"]{
+    width:38px;height:32px;padding:0;border:1px solid var(--border);
+    border-radius:8px;background:transparent;cursor:pointer;
+  }
+  input[type="range"]{
+    width:130px; accent-color: var(--accent);
+  }
+  .val{
+    min-width:34px;
+    text-align:right;
+    font-variant-numeric: tabular-nums;
+    font-size:13px;
+    color:var(--muted);
+  }
+  main{
+    flex:1;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:16px;
+    min-height:0;
+  }
+  .canvas-wrap{
+    position:relative;
+    background:#0b0f18;
+    border:1px solid var(--border);
+    border-radius:14px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.02);
+    overflow:hidden;
+    max-width:100%;
+    max-height:100%;
+  }
+  canvas{
+    display:block;
+    cursor: crosshair;
+    touch-action: none;
+    background:#ffffff;
+    max-width:100%;
+    height:auto;
+  }
+  .hint{
+    font-size:12px;
+    color:var(--muted);
+    margin-left:auto;
+    padding-right:4px;
+  }
+  /* Панель слоёв */
+  .layers{
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+    padding:8px 10px;
+    background:var(--panel-2);
+    border:1px solid var(--border);
+    border-radius:10px;
+    min-width:220px;
+  }
+  .layers-title{
+    font-size:12px;
+    color:var(--muted);
+    text-transform:uppercase;
+    letter-spacing:.6px;
+    margin-bottom:2px;
+  }
+  .layer-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:6px 8px;
+    border-radius:8px;
+    border:1px solid transparent;
+    cursor:pointer;
+    user-select:none;
+    transition: background .12s, border-color .12s;
+  }
+  .layer-row:hover{background:#2b3752}
+  .layer-row.selected{
+    background:#2b3752;
+    border-color:var(--accent);
+  }
+  .layer-row .eye{
+    width:26px;height:26px;
+    display:inline-flex;align-items:center;justify-content:center;
+    border-radius:6px;
+    border:1px solid var(--border);
+    background:#1a2233;
+    font-size:14px;
+    line-height:1;
+    padding:0;
+    color:var(--text);
+  }
+  .layer-row .eye.off{color:#5a6a88}
+  .layer-row .name{
+    flex:1;
+    font-size:13px;
+  }
+  .layer-row .badge{
+    font-size:11px;
+    color:var(--muted);
+    padding:1px 6px;
+    border-radius:6px;
+    background:#1a2233;
+    border:1px solid var(--border);
+  }
+  @media (max-width: 900px){
+    .hint{display:none}
+    input[type="range"]{width:90px}
+    .layers{min-width:180px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Ночная буровая над водой — редактор (2 слоя)</h1>
+  <span class="hint">Рисуйте мышью или пальцем. Штрих идёт за указателем.</span>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <button id="btnBrush" class="active" title="Кисть (B)">Кисть</button>
+    <button id="btnEraser" title="Ластик (E)">Ластик</button>
+  </div>
+
+  <div class="group">
+    <label for="color">Цвет</label>
+    <input id="color" type="color" value="#0b1a33" title="Цвет кисти">
+  </div>
+
+  <div class="group">
+    <label for="size">Толщина</label>
+    <input id="size" type="range" min="1" max="80" value="6">
+    <span class="val" id="sizeVal">6</span>
+  </div>
+
+  <div class="group">
+    <button id="btnUndo" title="Отменить (Ctrl+Z)">Отменить</button>
+    <button id="btnRedo" title="Вернуть (Ctrl+Y)">Вернуть</button>
+  </div>
+
+  <div class="group">
+    <button id="btnClear" title="Очистить выбранный слой">Очистить слой</button>
+    <button id="btnSave" title="Скачать PNG (видимые слои)">Скачать PNG</button>
+  </div>
+
+  <div class="layers" id="layersPanel">
+    <div class="layers-title">Слои</div>
+    <!-- строки слоёв генерируются скриптом -->
+  </div>
+</div>
+
+<main>
+  <div class="canvas-wrap">
+    <canvas id="c" width="1280" height="800"></canvas>
+  </div>
+</main>
+
+<script>
+(function(){
+  "use strict";
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  // ---------- Слои ----------
+  // Каждый слой — отдельный offscreen-canvas того же размера.
+  // Порядок в массиве: снизу вверх.
+  function makeLayer(name, visible){
+    const cv = document.createElement('canvas');
+    cv.width = canvas.width;
+    cv.height = canvas.height;
+    const cx = cv.getContext('2d');
+    return { name, visible, canvas: cv, ctx: cx };
+  }
+
+  const layers = [
+    makeLayer('Фон', true),    // небо + отражение
+    makeLayer('Вышка', true)   // вышка + огни
+  ];
+  let activeLayerIndex = 0;
+
+  // ---------- Состояние ----------
+  const state = {
+    tool: 'brush',          // 'brush' | 'eraser'
+    color: '#0b1a33',
+    size: 6,
+    drawing: false,
+    lastX: 0,
+    lastY: 0,
+    // История: массив снимков { layerIndex, imageData }
+    history: [],
+    redoStack: [],
+    maxHistory: 60
+  };
+
+  // ---------- Композит ----------
+  function render(){
+    // Белый фон под всеми слоями
+    ctx.save();
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.restore();
+
+    for (const layer of layers){
+      if (!layer.visible) continue;
+      ctx.drawImage(layer.canvas, 0, 0);
+    }
+  }
+
+  // ---------- Утилиты ----------
+  function getPos(evt){
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    let clientX, clientY;
+    if (evt.touches && evt.touches.length){
+      clientX = evt.touches[0].clientX;
+      clientY = evt.touches[0].clientY;
+    } else {
+      clientX = evt.clientX;
+      clientY = evt.clientY;
+    }
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
+  }
+
+  function snapshotLayer(idx){
+    const layer = layers[idx];
+    return {
+      layerIndex: idx,
+      imageData: layer.ctx.getImageData(0,0,layer.canvas.width,layer.canvas.height)
+    };
+  }
+
+  function pushHistory(snap){
+    state.history.push(snap);
+    if (state.history.length > state.maxHistory){
+      state.history.shift();
+    }
+    state.redoStack.length = 0;
+    updateButtons();
+  }
+
+  function restoreSnapshot(snap){
+    const layer = layers[snap.layerIndex];
+    layer.ctx.putImageData(snap.imageData, 0, 0);
+    render();
+  }
+
+  function updateButtons(){
+    document.getElementById('btnUndo').disabled = state.history.length === 0;
+    document.getElementById('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  // ---------- Рисование на активном слое ----------
+  function activeLayer(){
+    return layers[activeLayerIndex];
+  }
+
+  function configureContext(cx){
+    cx.lineCap = 'round';
+    cx.lineJoin = 'round';
+    cx.globalCompositeOperation = 'source-over';
+    if (state.tool === 'eraser'){
+      cx.strokeStyle = 'rgba(0,0,0,1)';
+      cx.fillStyle = 'rgba(0,0,0,1)';
+      cx.globalCompositeOperation = 'destination-out';
+    } else {
+      cx.strokeStyle = state.color;
+      cx.fillStyle = state.color;
+    }
+    cx.lineWidth = state.size;
+  }
+
+  function drawDot(x, y){
+    const cx = activeLayer().ctx;
+    configureContext(cx);
+    cx.beginPath();
+    cx.arc(x, y, Math.max(0.5, state.size/2), 0, Math.PI*2);
+    cx.fill();
+    render();
+  }
+
+  function drawSegment(x0, y0, x1, y1){
+    const cx = activeLayer().ctx;
+    configureContext(cx);
+    cx.beginPath();
+    cx.moveTo(x0, y0);
+    cx.lineTo(x1, y1);
+    cx.stroke();
+    render();
+  }
+
+  // ---------- Обработчики рисования ----------
+  function startStroke(evt){
+    evt.preventDefault();
+    if (state.drawing) return;
+    if (!activeLayer().visible){
+      // Рисовать на скрытом слое бессмысленно — предупредим и не начнём
+      return;
+    }
+    state.drawing = true;
+    const p = getPos(evt);
+    state.lastX = p.x;
+    state.lastY = p.y;
+
+    // Снимок ДО штриха — для отмены
+    pushHistory(snapshotLayer(activeLayerIndex));
+
+    drawDot(p.x, p.y);
+  }
+
+  function moveStroke(evt){
+    if (!state.drawing) return;
+    evt.preventDefault();
+    const p = getPos(evt);
+    drawSegment(state.lastX, state.lastY, p.x, p.y);
+    state.lastX = p.x;
+    state.lastY = p.y;
+  }
+
+  function endStroke(evt){
+    if (!state.drawing) return;
+    if (evt) evt.preventDefault();
+    state.drawing = false;
+    updateButtons();
+  }
+
+  canvas.addEventListener('mousedown', startStroke);
+  canvas.addEventListener('mousemove', moveStroke);
+  window.addEventListener('mouseup', endStroke);
+  canvas.addEventListener('mouseleave', function(e){
+    if (state.drawing) endStroke(e);
+  });
+
+  canvas.addEventListener('touchstart', startStroke, {passive:false});
+  canvas.addEventListener('touchmove', moveStroke, {passive:false});
+  canvas.addEventListener('touchend', endStroke, {passive:false});
+  canvas.addEventListener('touchcancel', endStroke, {passive:false});
+
+  // ---------- Панель слоёв ----------
+  const layersPanel = document.getElementById('layersPanel');
+
+  function buildLayersUI(){
+    // Удаляем старые строки (кроме заголовка)
+    [...layersPanel.querySelectorAll('.layer-row')].forEach(el => el.remove());
+
+    // Показываем сверху вниз: верхний слой — первым
+    for (let i = layers.length - 1; i >= 0; i--){
+      const layer = layers[i];
+      const row = document.createElement('div');
+      row.className = 'layer-row' + (i === activeLayerIndex ? ' selected' : '');
+      row.dataset.index = i;
+
+      const eye = document.createElement('button');
+      eye.className = 'eye' + (layer.visible ? '' : ' off');
+      eye.title = layer.visible ? 'Скрыть слой' : 'Показать слой';
+      eye.textContent = layer.visible ? '👁' : '🚫';
+      eye.addEventListener('click', (e) => {
+        e.stopPropagation();
+        layer.visible = !layer.visible;
+        render();
+        buildLayersUI();
+      });
+
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = layer.name;
+
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = i === activeLayerIndex ? 'актив' : '';
+
+      row.appendChild(eye);
+      row.appendChild(name);
+      row.appendChild(badge);
+
+      row.addEventListener('click', () => {
+        activeLayerIndex = i;
+        buildLayersUI();
+      });
+
+      layersPanel.appendChild(row);
+    }
+  }
+
+  // ---------- Кнопки ----------
+  const btnBrush = document.getElementById('btnBrush');
+  const btnEraser = document.getElementById('btnEraser');
+  const colorInput = document.getElementById('color');
+  const sizeInput = document.getElementById('size');
+  const sizeVal = document.getElementById('sizeVal');
+  const btnUndo = document.getElementById('btnUndo');
+  const btnRedo = document.getElementById('btnRedo');
+  const btnClear = document.getElementById('btnClear');
+  const btnSave = document.getElementById('btnSave');
+
+  function setTool(tool){
+    state.tool = tool;
+    btnBrush.classList.toggle('active', tool === 'brush');
+    btnEraser.classList.toggle('active', tool === 'eraser');
+    canvas.style.cursor = tool === 'eraser' ? 'cell' : 'crosshair';
+  }
+
+  btnBrush.addEventListener('click', () => setTool('brush'));
+  btnEraser.addEventListener('click', () => setTool('eraser'));
+
+  colorInput.addEventListener('input', (e) => {
+    state.color = e.target.value;
+    if (state.tool === 'eraser') setTool('brush');
+  });
+
+  sizeInput.addEventListener('input', (e) => {
+    state.size = parseInt(e.target.value, 10);
+    sizeVal.textContent = state.size;
+  });
+
+  btnUndo.addEventListener('click', () => {
+    if (state.history.length === 0) return;
+    const current = snapshotLayer(activeLayerIndex);
+    const prev = state.history.pop();
+    state.redoStack.push(current);
+    restoreSnapshot(prev);
+    updateButtons();
+  });
+
+  btnRedo.addEventListener('click', () => {
+    if (state.redoStack.length === 0) return;
+    const current = snapshotLayer(activeLayerIndex);
+    const next = state.redoStack.pop();
+    state.history.push(current);
+    restoreSnapshot(next);
+    updateButtons();
+  });
+
+  btnClear.addEventListener('click', () => {
+    const layer = activeLayer();
+    if (!confirm(`Очистить слой «${layer.name}»? Действие можно отменить.`)) return;
+    pushHistory(snapshotLayer(activeLayerIndex));
+    layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+    render();
+    updateButtons();
+  });
+
+  btnSave.addEventListener('click', () => {
+    // Сохраняем видимый результат: белый фон + видимые слои
+    const out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, out.width, out.height);
+    for (const layer of layers){
+      if (layer.visible) octx.drawImage(layer.canvas, 0, 0);
+    }
+
+    const link = document.createElement('a');
+    const ts = new Date();
+    const pad = n => String(n).padStart(2,'0');
+    const name = `буровая_${ts.getFullYear()}-${pad(ts.getMonth()+1)}-${pad(ts.getDate())}_${pad(ts.getHours())}-${pad(ts.getMinutes())}-${pad(ts.getSeconds())}.png`;
+    link.download = name;
+    link.href = out.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  });
+
+  // ---------- Горячие клавиши ----------
+  window.addEventListener('keydown', (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey){
+      e.preventDefault();
+      btnUndo.click();
+    } else if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')){
+      e.preventDefault();
+      btnRedo.click();
+    } else if (!ctrl && e.key.toLowerCase() === 'b'){
+      setTool('brush');
+    } else if (!ctrl && e.key.toLowerCase() === 'e'){
+      setTool('eraser');
+    }
+  });
+
+  // ---------- Старт ----------
+  setTool('brush');
+  buildLayersUI();
+  render();
+  updateButtons();
+})();
+</script>
+</body>
+</html>

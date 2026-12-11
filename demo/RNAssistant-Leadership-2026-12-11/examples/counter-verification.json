@@ -1,0 +1,19 @@
+{
+  "sha256": "99740d5b4370a53e752e6a4453e30f9f2fbdf3ef6cadfa1e82035528d27d6710",
+  "browser": "159.0.8154.58",
+  "offline": true,
+  "checkedCounterAndSixCards": [
+    6,
+    5,
+    4,
+    3,
+    2,
+    1,
+    0,
+    0,
+    6
+  ],
+  "disabledAtZero": true,
+  "blocked": [],
+  "errors": []
+}

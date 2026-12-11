@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Баланс куста</title>
+<style>
+  :root{
+    --bg:#0f1720;
+    --panel:#16212c;
+    --panel-2:#1d2b38;
+    --line:#2c3e4f;
+    --text:#e8eef4;
+    --muted:#93a6b8;
+    --oil:#e0a33a;
+    --water:#3f9fd6;
+    --on:#3ecf8e;
+    --off:#e05a5a;
+    --limit:#c9a227;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:radial-gradient(1200px 700px at 50% -10%, #1b2a38 0%, var(--bg) 60%);
+    color:var(--text);
+    font-family:"Segoe UI",Roboto,Arial,sans-serif;
+    display:flex;
+    flex-direction:column;
+    min-height:100vh;
+    overflow:hidden;
+  }
+  header{
+    padding:12px 22px 4px;
+    display:flex;
+    align-items:baseline;
+    gap:14px;
+    flex-wrap:wrap;
+  }
+  header h1{
+    margin:0;
+    font-size:20px;
+    letter-spacing:.4px;
+    font-weight:600;
+  }
+  header .sub{color:var(--muted);font-size:13px;}
+  main{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    padding:4px 22px 14px;
+    min-height:0;
+  }
+  .stage{
+    flex:1;
+    min-height:0;
+    background:linear-gradient(180deg,var(--panel) 0%, #131d26 100%);
+    border:1px solid var(--line);
+    border-radius:16px;
+    position:relative;
+    overflow:hidden;
+  }
+  svg{width:100%;height:100%;display:block;}
+  .well-box{fill:var(--panel-2);stroke:var(--line);stroke-width:1.5;}
+  .well-box.on{stroke:var(--on);}
+  .well-box.off{stroke:var(--off);}
+  .well-title{fill:var(--text);font-size:17px;font-weight:600;}
+  .well-state{font-size:12px;font-weight:600;letter-spacing:.5px;}
+  .well-state.on{fill:var(--on);}
+  .well-state.off{fill:var(--off);}
+  .val{font-size:13px;}
+  .val.oil{fill:var(--oil);}
+  .val.water{fill:var(--water);}
+  .val.dim{fill:#5d7183;}
+  .val.cut{fill:#f0c674;}
+  .pipe{fill:none;stroke-width:7;stroke-linecap:round;transition:stroke .25s, opacity .25s;}
+  .pipe.oil{stroke:var(--oil);}
+  .pipe.water{stroke:var(--water);}
+  .pipe.idle{stroke:#33475a;stroke-dasharray:10 10;}
+  .pipe.flow{stroke-dasharray:14 12;animation:flow 1s linear infinite;}
+  @keyframes flow{to{stroke-dashoffset:-26;}}
+  .unit{fill:var(--panel-2);stroke:var(--line);stroke-width:1.5;}
+  .unit.limited{stroke:var(--limit);}
+  .unit-title{fill:var(--text);font-size:16px;font-weight:600;}
+  .unit-sub{fill:var(--muted);font-size:12px;}
+  .unit-val{font-size:15px;font-weight:600;}
+  .unit-val.oil{fill:var(--oil);}
+  .unit-val.water{fill:var(--water);}
+  .unit-val.limit{fill:var(--limit);}
+  .legend{fill:var(--muted);font-size:12px;}
+  .hint-box{fill:#1a2733;stroke:#2c3e4f;stroke-width:1.2;}
+  .hint-title{fill:var(--text);font-size:13px;font-weight:600;}
+  .hint-text{fill:var(--muted);font-size:12px;}
+  .hint-good{fill:var(--on);font-size:12px;font-weight:600;}
+  .controls{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+  button{
+    font:inherit;
+    font-size:15px;
+    font-weight:600;
+    color:var(--text);
+    background:var(--panel-2);
+    border:1.5px solid var(--line);
+    border-radius:10px;
+    padding:8px 18px;
+    cursor:pointer;
+    transition:background .15s,border-color .15s,transform .05s;
+    min-width:74px;
+  }
+  button:hover{background:#243646;}
+  button:active{transform:translateY(1px);}
+  button:focus-visible{outline:2px solid #6fb6e8;outline-offset:2px;}
+  button.well-btn[aria-pressed="true"]{border-color:var(--on);box-shadow:inset 0 0 0 1px rgba(62,207,142,.35);}
+  button.well-btn[aria-pressed="false"]{border-color:var(--off);color:#f0b4b4;}
+  button.limit-btn[aria-pressed="true"]{border-color:var(--limit);color:#f2d98a;box-shadow:inset 0 0 0 1px rgba(201,162,39,.35);}
+  button.limit-btn[aria-pressed="false"]{color:var(--muted);}
+  button.reset{margin-left:auto;background:#22303d;}
+  .total{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:10px 18px;
+    font-size:18px;
+    font-weight:600;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .total .dot{width:9px;height:9px;border-radius:50%;background:var(--on);flex:none;}
+  .total .oil{color:var(--oil);}
+  .total .water{color:var(--water);}
+  .total .sep{color:var(--muted);font-weight:400;}
+  .total .mode{color:var(--muted);font-weight:400;font-size:13px;margin-left:auto;}
+  @media (max-width:640px){
+    header{padding:10px 14px 4px;}
+    main{padding:4px 14px 12px;}
+    .total{font-size:15px;padding:8px 12px;}
+    button{padding:7px 12px;min-width:60px;font-size:14px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Баланс куста</h1>
+  <span class="sub">три скважины → общая установка · данные: нефть, т/сут / вода, м³/сут</span>
+</header>
+
+<main>
+  <div class="stage">
+    <svg id="scheme" viewBox="0 0 1000 520" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Схема куста: три скважины и общая установка">
+      <defs>
+        <marker id="arrowOil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#e0a33a"/>
+        </marker>
+        <marker id="arrowWater" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#3f9fd6"/>
+        </marker>
+        <marker id="arrowIdle" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#33475a"/>
+        </marker>
+      </defs>
+
+      <g id="wells"></g>
+      <g id="pipes"></g>
+
+      <g id="unit">
+        <rect class="unit" id="unitBox" x="700" y="130" width="250" height="240" rx="16"/>
+        <text class="unit-title" x="825" y="168" text-anchor="middle">Установка</text>
+        <text class="unit-sub" x="825" y="188" text-anchor="middle">подготовка продукции</text>
+        <line x1="730" y1="204" x2="920" y2="204" stroke="#2c3e4f" stroke-width="1"/>
+        <text class="unit-sub" x="825" y="228" text-anchor="middle">Приём по кусту</text>
+        <text class="unit-val oil" id="unitOil" x="825" y="258" text-anchor="middle">72,0 т/сут</text>
+        <text class="unit-val water" id="unitWater" x="825" y="286" text-anchor="middle">90,0 м³/сут</text>
+        <text class="unit-val limit" id="unitLimit" x="825" y="314" text-anchor="middle">лимит воды 90 м³/сут</text>
+        <text class="unit-sub" id="unitWells" x="825" y="342" text-anchor="middle">в работе: 3 из 3</text>
+      </g>
+
+      <g id="hint">
+        <rect class="hint-box" x="40" y="492" width="910" height="0" rx="10" visibility="hidden"/>
+      </g>
+
+      <g id="legend">
+        <line x1="40" y1="492" x2="70" y2="492" stroke="#e0a33a" stroke-width="6" stroke-linecap="round"/>
+        <text class="legend" x="78" y="496">нефть</text>
+        <line x1="140" y1="492" x2="170" y2="492" stroke="#3f9fd6" stroke-width="6" stroke-linecap="round"/>
+        <text class="legend" x="178" y="496">вода</text>
+        <line x1="240" y1="492" x2="270" y2="492" stroke="#33475a" stroke-width="6" stroke-linecap="round" stroke-dasharray="10 10"/>
+        <text class="legend" x="278" y="496">скважина остановлена</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button class="well-btn" id="btn101" type="button" aria-pressed="true">101</button>
+    <button class="well-btn" id="btn102" type="button" aria-pressed="true">102</button>
+    <button class="well-btn" id="btn103" type="button" aria-pressed="true">103</button>
+    <button class="limit-btn" id="btnLimit" type="button" aria-pressed="true">Лимит</button>
+    <button class="reset" id="btnReset" type="button">Сброс</button>
+  </div>
+
+  <div class="total" id="total" aria-live="polite">
+    <span class="dot" id="totalDot"></span>
+    <span>Нефть <span class="oil" id="totalOil">72,0</span> т/сут</span>
+    <span class="sep">·</span>
+    <span>Вода <span class="water" id="totalWater">90,0</span> м³/сут</span>
+    <span class="mode" id="totalMode">лимит включён</span>
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var WELLS = [
+    { id: "101", oil: 60, water: 30 },
+    { id: "102", oil: 40, water: 70 },
+    { id: "103", oil: 20, water: 50 }
+  ];
+  var WATER_LIMIT = 90;
+
+  var state = {};
+  var limitOn = true;
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var wellsLayer = document.getElementById("wells");
+  var pipesLayer = document.getElementById("pipes");
+  var unitBox = document.getElementById("unitBox");
+  var unitOil = document.getElementById("unitOil");
+  var unitWater = document.getElementById("unitWater");
+  var unitLimit = document.getElementById("unitLimit");
+  var unitWells = document.getElementById("unitWells");
+  var totalOil = document.getElementById("totalOil");
+  var totalWater = document.getElementById("totalWater");
+  var totalDot = document.getElementById("totalDot");
+  var totalMode = document.getElementById("totalMode");
+  var hintLayer = document.getElementById("hint");
+  var legend = document.getElementById("legend");
+
+  var WELL_X = 40, WELL_W = 200, WELL_H = 120;
+  var WELL_Y = [40, 200, 360];
+  var UNIT_X = 700, UNIT_Y = 130;
+
+  function el(name, attrs) {
+    var node = document.createElementNS(SVG_NS, name);
+    for (var k in attrs) {
+      if (Object.prototype.hasOwnProperty.call(attrs, k)) node.setAttribute(k, attrs[k]);
+    }
+    return node;
+  }
+
+  function fmt(n) {
+    var v = Math.round(n * 10) / 10;
+    return v.toFixed(1).replace(".", ",");
+  }
+
+  // Статическая отрисовка скважин
+  WELLS.forEach(function (w, i) {
+    var y = WELL_Y[i];
+    var g = el("g", { "data-well": w.id });
+
+    g.appendChild(el("rect", {
+      "class": "well-box on",
+      x: WELL_X, y: y, width: WELL_W, height: WELL_H, rx: 14
+    }));
+
+    var title = el("text", { "class": "well-title", x: WELL_X + 18, y: y + 34 });
+    title.textContent = "Скважина " + w.id;
+    g.appendChild(title);
+
+    var st = el("text", { "class": "well-state on", x: WELL_X + WELL_W - 18, y: y + 34, "text-anchor": "end" });
+    st.textContent = "В РАБОТЕ";
+    st.setAttribute("data-role", "state");
+    g.appendChild(st);
+
+    var oil = el("text", { "class": "val oil", x: WELL_X + 18, y: y + 70 });
+    oil.setAttribute("data-role", "oil");
+    g.appendChild(oil);
+
+    var water = el("text", { "class": "val water", x: WELL_X + 18, y: y + 96 });
+    water.setAttribute("data-role", "water");
+    g.appendChild(water);
+
+    wellsLayer.appendChild(g);
+  });
+
+  // Трубы: от каждой скважины к установке
+  WELLS.forEach(function (w, i) {
+    var y = WELL_Y[i] + WELL_H / 2;
+    var x1 = WELL_X + WELL_W;
+    var x2 = UNIT_X;
+    var midX = (x1 + x2) / 2;
+    var targetY = UNIT_Y + 50 + i * 50;
+
+    var d = "M" + x1 + "," + y +
+            " C" + midX + "," + y + " " + midX + "," + targetY + " " + x2 + "," + targetY;
+
+    var oil = el("path", { "class": "pipe oil flow", d: d, "marker-end": "url(#arrowOil)" });
+    oil.setAttribute("data-role", "pipe-oil");
+    pipesLayer.appendChild(oil);
+
+    var water = el("path", { "class": "pipe water flow", d: d, "marker-end": "url(#arrowWater)" });
+    water.setAttribute("data-role", "pipe-water");
+    water.setAttribute("transform", "translate(0,7)");
+    pipesLayer.appendChild(water);
+  });
+
+  // Расчёт: коэффициент сокращения и фактические объёмы
+  function compute() {
+    var rawOil = 0, rawWater = 0, active = 0;
+    WELLS.forEach(function (w) {
+      if (state[w.id]) { rawOil += w.oil; rawWater += w.water; active++; }
+    });
+    var k = 1;
+    if (limitOn && rawWater > WATER_LIMIT) k = WATER_LIMIT / rawWater;
+    return { rawOil: rawOil, rawWater: rawWater, k: k, active: active,
+             oil: rawOil * k, water: rawWater * k };
+  }
+
+  // Оптимум: остановка одной скважины при включённом лимите
+  function bestStop() {
+    var best = null;
+    WELLS.forEach(function (w) {
+      var oil = 0, water = 0;
+      WELLS.forEach(function (o) {
+        if (o.id !== w.id) { oil += o.oil; water += o.water; }
+      });
+      var k = water > WATER_LIMIT ? WATER_LIMIT / water : 1;
+      var res = { id: w.id, oil: oil * k, water: water * k };
+      if (!best || res.oil > best.oil + 1e-9) best = res;
+    });
+    return best;
+  }
+
+  function renderHint(all) {
+    while (hintLayer.firstChild) hintLayer.removeChild(hintLayer.firstChild);
+    var show = limitOn;
+    var boxH = show ? 62 : 0;
+    var box = el("rect", { "class": "hint-box", x: 700, y: 386, width: 250, height: boxH, rx: 10 });
+    box.setAttribute("visibility", show ? "visible" : "hidden");
+    hintLayer.appendChild(box);
+    if (!show) return;
+
+    var best = bestStop();
+    var gain = best.oil - all.oil;
+    var t1 = el("text", { "class": "hint-title", x: 712, y: 404 });
+    t1.textContent = "При лимите выгоднее остановить скважину " + best.id;
+    hintLayer.appendChild(t1);
+
+    var t2 = el("text", { "class": "hint-text", x: 712, y: 420 });
+    t2.textContent = "Нефть " + fmt(best.oil) + " т/сут при воде " + fmt(best.water) + " м³/сут";
+    hintLayer.appendChild(t2);
+
+    var t3 = el("text", { "class": "hint-good", x: 712, y: 438 });
+    t3.textContent = "выигрыш +" + fmt(gain) + " т/сут к работе всех трёх";
+    hintLayer.appendChild(t3);
+  }
+
+  function render() {
+    var all = compute();
+
+    WELLS.forEach(function (w, i) {
+      var on = state[w.id];
+      var g = wellsLayer.querySelector('[data-well="' + w.id + '"]');
+      var box = g.querySelector("rect");
+      box.setAttribute("class", "well-box " + (on ? "on" : "off"));
+
+      var st = g.querySelector('[data-role="state"]');
+      st.setAttribute("class", "well-state " + (on ? "on" : "off"));
+      st.textContent = on ? "В РАБОТЕ" : "ОСТАНОВЛЕНА";
+
+      var oil = g.querySelector('[data-role="oil"]');
+      var water = g.querySelector('[data-role="water"]');
+      if (on) {
+        var cut = all.k < 1;
+        oil.setAttribute("class", "val oil" + (cut ? " cut" : ""));
+        water.setAttribute("class", "val water" + (cut ? " cut" : ""));
+        oil.textContent = "Нефть " + fmt(w.oil * all.k) + " т/сут";
+        water.textContent = "Вода " + fmt(w.water * all.k) + " м³/сут";
+      } else {
+        oil.setAttribute("class", "val oil dim");
+        water.setAttribute("class", "val water dim");
+        oil.textContent = "Нефть " + fmt(w.oil) + " т/сут";
+        water.textContent = "Вода " + fmt(w.water) + " м³/сут";
+      }
+
+      var pipeOil = pipesLayer.querySelectorAll('[data-role="pipe-oil"]')[i];
+      var pipeWater = pipesLayer.querySelectorAll('[data-role="pipe-water"]')[i];
+      [pipeOil, pipeWater].forEach(function (p) {
+        p.setAttribute("class", "pipe " + (p === pipeOil ? "oil" : "water") + (on ? " flow" : " idle"));
+        p.setAttribute("marker-end", on ? (p === pipeOil ? "url(#arrowOil)" : "url(#arrowWater)") : "url(#arrowIdle)");
+      });
+
+      var btn = document.getElementById("btn" + w.id);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.title = on ? "Остановить скважину " + w.id : "Запустить скважину " + w.id;
+    });
+
+    unitOil.textContent = fmt(all.oil) + " т/сут";
+    unitWater.textContent = fmt(all.water) + " м³/сут";
+    unitWells.textContent = "в работе: " + all.active + " из " + WELLS.length;
+    unitBox.setAttribute("class", "unit" + (limitOn ? " limited" : ""));
+    unitLimit.textContent = limitOn
+      ? (all.k < 1 ? "лимит 90 · сокращение ×" + fmt(all.k) : "лимит воды 90 м³/сут")
+      : "лимит отключён";
+
+    totalOil.textContent = fmt(all.oil);
+    totalWater.textContent = fmt(all.water);
+    totalDot.style.background = all.active > 0 ? "var(--on)" : "var(--off)";
+    totalMode.textContent = limitOn ? "лимит включён" : "лимит выключен";
+
+    var limitBtn = document.getElementById("btnLimit");
+    limitBtn.setAttribute("aria-pressed", limitOn ? "true" : "false");
+    limitBtn.title = limitOn ? "Сравнить с прежним режимом без лимита" : "Вернуть лимит воды 90 м³/сут";
+
+    renderHint(all);
+  }
+
+  function reset() {
+    WELLS.forEach(function (w) { state[w.id] = true; });
+    limitOn = true;
+    render();
+  }
+
+  WELLS.forEach(function (w) {
+    document.getElementById("btn" + w.id).addEventListener("click", function () {
+      state[w.id] = !state[w.id];
+      render();
+    });
+  });
+
+  document.getElementById("btnLimit").addEventListener("click", function () {
+    limitOn = !limitOn;
+    render();
+  });
+
+  document.getElementById("btnReset").addEventListener("click", reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

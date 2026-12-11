@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Баланс куста</title>
+<style>
+  :root{
+    --bg:#0f1720;
+    --panel:#16212c;
+    --panel-2:#1d2b38;
+    --line:#2c3e4f;
+    --text:#e8eef4;
+    --muted:#93a6b8;
+    --oil:#e0a33a;
+    --water:#3f9fd6;
+    --on:#3ecf8e;
+    --off:#e05a5a;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:radial-gradient(1200px 700px at 50% -10%, #1b2a38 0%, var(--bg) 60%);
+    color:var(--text);
+    font-family:"Segoe UI",Roboto,Arial,sans-serif;
+    display:flex;
+    flex-direction:column;
+    min-height:100vh;
+    overflow:hidden;
+  }
+  header{
+    padding:14px 22px 6px;
+    display:flex;
+    align-items:baseline;
+    gap:14px;
+    flex-wrap:wrap;
+  }
+  header h1{
+    margin:0;
+    font-size:20px;
+    letter-spacing:.4px;
+    font-weight:600;
+  }
+  header .sub{color:var(--muted);font-size:13px;}
+  main{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    padding:6px 22px 16px;
+    min-height:0;
+  }
+  .stage{
+    flex:1;
+    min-height:0;
+    background:linear-gradient(180deg,var(--panel) 0%, #131d26 100%);
+    border:1px solid var(--line);
+    border-radius:16px;
+    position:relative;
+    overflow:hidden;
+  }
+  svg{width:100%;height:100%;display:block;}
+  .well-box{fill:var(--panel-2);stroke:var(--line);stroke-width:1.5;}
+  .well-box.on{stroke:var(--on);}
+  .well-box.off{stroke:var(--off);}
+  .well-title{fill:var(--text);font-size:17px;font-weight:600;}
+  .well-state{font-size:12px;font-weight:600;letter-spacing:.5px;}
+  .well-state.on{fill:var(--on);}
+  .well-state.off{fill:var(--off);}
+  .val{font-size:13px;}
+  .val.oil{fill:var(--oil);}
+  .val.water{fill:var(--water);}
+  .val.dim{fill:#5d7183;}
+  .pipe{fill:none;stroke-width:7;stroke-linecap:round;transition:stroke .25s, opacity .25s;}
+  .pipe.oil{stroke:var(--oil);}
+  .pipe.water{stroke:var(--water);}
+  .pipe.idle{stroke:#33475a;stroke-dasharray:10 10;}
+  .pipe.flow{stroke-dasharray:14 12;animation:flow 1s linear infinite;}
+  @keyframes flow{to{stroke-dashoffset:-26;}}
+  .unit{fill:var(--panel-2);stroke:var(--line);stroke-width:1.5;}
+  .unit-title{fill:var(--text);font-size:16px;font-weight:600;}
+  .unit-sub{fill:var(--muted);font-size:12px;}
+  .unit-val{font-size:15px;font-weight:600;}
+  .unit-val.oil{fill:var(--oil);}
+  .unit-val.water{fill:var(--water);}
+  .legend{fill:var(--muted);font-size:12px;}
+  .controls{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+  button{
+    font:inherit;
+    font-size:15px;
+    font-weight:600;
+    color:var(--text);
+    background:var(--panel-2);
+    border:1.5px solid var(--line);
+    border-radius:10px;
+    padding:9px 18px;
+    cursor:pointer;
+    transition:background .15s,border-color .15s,transform .05s;
+    min-width:74px;
+  }
+  button:hover{background:#243646;}
+  button:active{transform:translateY(1px);}
+  button:focus-visible{outline:2px solid #6fb6e8;outline-offset:2px;}
+  button.well-btn[aria-pressed="true"]{border-color:var(--on);box-shadow:inset 0 0 0 1px rgba(62,207,142,.35);}
+  button.well-btn[aria-pressed="false"]{border-color:var(--off);color:#f0b4b4;}
+  button.reset{margin-left:auto;background:#22303d;}
+  .total{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:12px 18px;
+    font-size:18px;
+    font-weight:600;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .total .dot{width:9px;height:9px;border-radius:50%;background:var(--on);flex:none;}
+  .total .oil{color:var(--oil);}
+  .total .water{color:var(--water);}
+  .total .sep{color:var(--muted);font-weight:400;}
+  @media (max-width:640px){
+    header{padding:10px 14px 4px;}
+    main{padding:4px 14px 12px;}
+    .total{font-size:15px;padding:10px 12px;}
+    button{padding:8px 12px;min-width:60px;font-size:14px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Баланс куста</h1>
+  <span class="sub">три скважины → общая установка · данные: нефть, т/сут / вода, м³/сут</span>
+</header>
+
+<main>
+  <div class="stage">
+    <svg id="scheme" viewBox="0 0 1000 520" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Схема куста: три скважины и общая установка">
+      <defs>
+        <marker id="arrowOil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#e0a33a"/>
+        </marker>
+        <marker id="arrowWater" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#3f9fd6"/>
+        </marker>
+        <marker id="arrowIdle" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#33475a"/>
+        </marker>
+      </defs>
+
+      <!-- Скважины -->
+      <g id="wells"></g>
+
+      <!-- Трубы -->
+      <g id="pipes"></g>
+
+      <!-- Установка -->
+      <g id="unit">
+        <rect class="unit" x="700" y="150" width="250" height="220" rx="16"/>
+        <text class="unit-title" x="825" y="190" text-anchor="middle">Установка</text>
+        <text class="unit-sub" x="825" y="212" text-anchor="middle">подготовка продукции</text>
+        <line x1="730" y1="232" x2="920" y2="232" stroke="#2c3e4f" stroke-width="1"/>
+        <text class="unit-sub" x="825" y="258" text-anchor="middle">Приём по кусту</text>
+        <text class="unit-val oil" id="unitOil" x="825" y="292" text-anchor="middle">120 т/сут</text>
+        <text class="unit-val water" id="unitWater" x="825" y="322" text-anchor="middle">150 м³/сут</text>
+        <text class="unit-sub" id="unitWells" x="825" y="350" text-anchor="middle">в работе: 3 из 3</text>
+      </g>
+
+      <!-- Легенда -->
+      <g id="legend">
+        <line x1="40" y1="492" x2="70" y2="492" stroke="#e0a33a" stroke-width="6" stroke-linecap="round"/>
+        <text class="legend" x="78" y="496">нефть</text>
+        <line x1="140" y1="492" x2="170" y2="492" stroke="#3f9fd6" stroke-width="6" stroke-linecap="round"/>
+        <text class="legend" x="178" y="496">вода</text>
+        <line x1="240" y1="492" x2="270" y2="492" stroke="#33475a" stroke-width="6" stroke-linecap="round" stroke-dasharray="10 10"/>
+        <text class="legend" x="278" y="496">скважина остановлена</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button class="well-btn" id="btn101" type="button" aria-pressed="true">101</button>
+    <button class="well-btn" id="btn102" type="button" aria-pressed="true">102</button>
+    <button class="well-btn" id="btn103" type="button" aria-pressed="true">103</button>
+    <button class="reset" id="btnReset" type="button">Сброс</button>
+  </div>
+
+  <div class="total" id="total" aria-live="polite">
+    <span class="dot" id="totalDot"></span>
+    <span>Нефть <span class="oil" id="totalOil">120</span> т/сут</span>
+    <span class="sep">·</span>
+    <span>Вода <span class="water" id="totalWater">150</span> м³/сут</span>
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var WELLS = [
+    { id: "101", oil: 60, water: 30 },
+    { id: "102", oil: 40, water: 70 },
+    { id: "103", oil: 20, water: 50 }
+  ];
+
+  var state = {};
+  WELLS.forEach(function (w) { state[w.id] = true; });
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var wellsLayer = document.getElementById("wells");
+  var pipesLayer = document.getElementById("pipes");
+  var unitOil = document.getElementById("unitOil");
+  var unitWater = document.getElementById("unitWater");
+  var unitWells = document.getElementById("unitWells");
+  var totalOil = document.getElementById("totalOil");
+  var totalWater = document.getElementById("totalWater");
+  var totalDot = document.getElementById("totalDot");
+
+  var WELL_X = 40, WELL_W = 200, WELL_H = 120;
+  var WELL_Y = [40, 200, 360];
+  var UNIT_X = 700, UNIT_Y = 150, UNIT_H = 220;
+
+  function el(name, attrs) {
+    var node = document.createElementNS(SVG_NS, name);
+    for (var k in attrs) {
+      if (Object.prototype.hasOwnProperty.call(attrs, k)) node.setAttribute(k, attrs[k]);
+    }
+    return node;
+  }
+
+  function fmt(n) {
+    return String(n);
+  }
+
+  // Статическая отрисовка скважин
+  WELLS.forEach(function (w, i) {
+    var y = WELL_Y[i];
+    var g = el("g", { "data-well": w.id });
+
+    g.appendChild(el("rect", {
+      "class": "well-box on",
+      x: WELL_X, y: y, width: WELL_W, height: WELL_H, rx: 14
+    }));
+
+    var title = el("text", { "class": "well-title", x: WELL_X + 18, y: y + 34 });
+    title.textContent = "Скважина " + w.id;
+    g.appendChild(title);
+
+    var st = el("text", { "class": "well-state on", x: WELL_X + WELL_W - 18, y: y + 34, "text-anchor": "end" });
+    st.textContent = "В РАБОТЕ";
+    st.setAttribute("data-role", "state");
+    g.appendChild(st);
+
+    var oil = el("text", { "class": "val oil", x: WELL_X + 18, y: y + 70 });
+    oil.textContent = "Нефть " + fmt(w.oil) + " т/сут";
+    oil.setAttribute("data-role", "oil");
+    g.appendChild(oil);
+
+    var water = el("text", { "class": "val water", x: WELL_X + 18, y: y + 96 });
+    water.textContent = "Вода " + fmt(w.water) + " м³/сут";
+    water.setAttribute("data-role", "water");
+    g.appendChild(water);
+
+    wellsLayer.appendChild(g);
+  });
+
+  // Трубы: от каждой скважины к установке
+  WELLS.forEach(function (w, i) {
+    var y = WELL_Y[i] + WELL_H / 2;
+    var x1 = WELL_X + WELL_W;
+    var x2 = UNIT_X;
+    var midX = (x1 + x2) / 2;
+    var targetY = UNIT_Y + 60 + i * 50;
+
+    var d = "M" + x1 + "," + y +
+            " C" + midX + "," + y + " " + midX + "," + targetY + " " + x2 + "," + targetY;
+
+    var oil = el("path", { "class": "pipe oil flow", d: d, "marker-end": "url(#arrowOil)" });
+    oil.setAttribute("data-role", "pipe-oil");
+    pipesLayer.appendChild(oil);
+
+    var water = el("path", { "class": "pipe water flow", d: d, "marker-end": "url(#arrowWater)" });
+    water.setAttribute("data-role", "pipe-water");
+    water.setAttribute("transform", "translate(0,7)");
+    pipesLayer.appendChild(water);
+  });
+
+  function render() {
+    var sumOil = 0, sumWater = 0, active = 0;
+
+    WELLS.forEach(function (w, i) {
+      var on = state[w.id];
+      if (on) { sumOil += w.oil; sumWater += w.water; active++; }
+
+      var g = wellsLayer.querySelector('[data-well="' + w.id + '"]');
+      var box = g.querySelector("rect");
+      box.setAttribute("class", "well-box " + (on ? "on" : "off"));
+
+      var st = g.querySelector('[data-role="state"]');
+      st.setAttribute("class", "well-state " + (on ? "on" : "off"));
+      st.textContent = on ? "В РАБОТЕ" : "ОСТАНОВЛЕНА";
+
+      var oil = g.querySelector('[data-role="oil"]');
+      oil.setAttribute("class", "val oil" + (on ? "" : " dim"));
+      oil.textContent = "Нефть " + fmt(w.oil) + " т/сут";
+
+      var water = g.querySelector('[data-role="water"]');
+      water.setAttribute("class", "val water" + (on ? "" : " dim"));
+      water.textContent = "Вода " + fmt(w.water) + " м³/сут";
+
+      var pipeOil = pipesLayer.querySelectorAll('[data-role="pipe-oil"]')[i];
+      var pipeWater = pipesLayer.querySelectorAll('[data-role="pipe-water"]')[i];
+      [pipeOil, pipeWater].forEach(function (p) {
+        p.setAttribute("class", "pipe " + (p === pipeOil ? "oil" : "water") + (on ? " flow" : " idle"));
+        p.setAttribute("marker-end", on ? (p === pipeOil ? "url(#arrowOil)" : "url(#arrowWater)") : "url(#arrowIdle)");
+      });
+
+      var btn = document.getElementById("btn" + w.id);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.title = on ? "Остановить скважину " + w.id : "Запустить скважину " + w.id;
+    });
+
+    unitOil.textContent = fmt(sumOil) + " т/сут";
+    unitWater.textContent = fmt(sumWater) + " м³/сут";
+    unitWells.textContent = "в работе: " + active + " из " + WELLS.length;
+
+    totalOil.textContent = fmt(sumOil);
+    totalWater.textContent = fmt(sumWater);
+    totalDot.style.background = active > 0 ? "var(--on)" : "var(--off)";
+  }
+
+  WELLS.forEach(function (w) {
+    document.getElementById("btn" + w.id).addEventListener("click", function () {
+      state[w.id] = !state[w.id];
+      render();
+    });
+  });
+
+  document.getElementById("btnReset").addEventListener("click", function () {
+    WELLS.forEach(function (w) { state[w.id] = true; });
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

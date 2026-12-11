@@ -1,0 +1,23 @@
+[
+  {
+    "letter": "A",
+    "source": "blind/A/play-v2.mp4",
+    "start": 11.816,
+    "end": 15.49,
+    "playbackSpeed": 0.4
+  },
+  {
+    "letter": "B",
+    "source": "blind/B/play-v2.mp4",
+    "start": 11.621,
+    "end": 15.341000000000001,
+    "playbackSpeed": 0.4
+  },
+  {
+    "letter": "C",
+    "source": "blind/C/play-v2.mp4",
+    "start": 13.004,
+    "end": 17.020999999999997,
+    "playbackSpeed": 0.4
+  }
+]

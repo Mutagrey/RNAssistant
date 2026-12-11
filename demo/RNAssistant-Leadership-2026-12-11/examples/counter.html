@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Фонд скважин</title>
+<style>
+  :root {
+    --bg: #0b1a2b;
+    --panel: #12263d;
+    --panel-2: #17324f;
+    --accent: #2fd6a5;
+    --accent-2: #1fb98c;
+    --off: #3a4a5c;
+    --text: #eaf2fb;
+    --muted: #9db2c8;
+    --danger: #ff7a6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(1200px 600px at 20% -10%, #1b3a5c 0%, var(--bg) 55%, #07121e 100%);
+    color: var(--text);
+    font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 18px 40px;
+  }
+  header { text-align: center; margin-bottom: 22px; }
+  h1 {
+    margin: 0 0 6px;
+    font-size: clamp(24px, 3.4vw, 40px);
+    letter-spacing: 0.5px;
+    font-weight: 700;
+  }
+  .subtitle { color: var(--muted); font-size: 15px; }
+  .layout {
+    width: 100%;
+    max-width: 1080px;
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 22px;
+    align-items: start;
+  }
+  @media (max-width: 820px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .counter-card {
+    background: linear-gradient(160deg, var(--panel-2), var(--panel));
+    border: 1px solid rgba(47, 214, 165, 0.25);
+    border-radius: 18px;
+    padding: 24px 22px;
+    text-align: center;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  }
+  .counter-label {
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .counter-value {
+    font-size: clamp(72px, 12vw, 120px);
+    line-height: 1;
+    font-weight: 800;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    transition: color 0.25s ease, transform 0.25s ease;
+  }
+  .counter-value.zero { color: var(--danger); }
+  .counter-value.pulse { transform: scale(1.06); }
+  .counter-total { color: var(--muted); font-size: 15px; margin-top: 6px; }
+  .status-line {
+    margin-top: 14px;
+    font-size: 14px;
+    color: var(--muted);
+    min-height: 20px;
+  }
+  button {
+    margin-top: 18px;
+    width: 100%;
+    padding: 14px 18px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #06231a;
+    background: linear-gradient(180deg, var(--accent), var(--accent-2));
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: transform 0.12s ease, filter 0.2s ease, opacity 0.2s ease;
+  }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:active:not(:disabled) { transform: translateY(1px) scale(0.99); }
+  button:disabled {
+    background: var(--off);
+    color: #8fa3b8;
+    cursor: not-allowed;
+  }
+  .wells {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  @media (max-width: 560px) {
+    .wells { grid-template-columns: repeat(2, 1fr); }
+  }
+  .well {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 16px;
+    padding: 16px 14px 14px;
+    transition: background 0.3s ease, border-color 0.3s ease, opacity 0.3s ease;
+    overflow: hidden;
+  }
+  .well::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: var(--accent);
+    transition: background 0.3s ease;
+  }
+  .well.off { background: #101d2c; opacity: 0.72; }
+  .well.off::before { background: var(--off); }
+  .well-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .well-name { font-weight: 700; font-size: 17px; }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(47, 214, 165, 0.18);
+    transition: background 0.3s ease, box-shadow 0.3s ease;
+    flex: none;
+  }
+  .well.off .dot { background: var(--off); box-shadow: 0 0 0 4px rgba(58, 74, 92, 0.25); }
+  .well-state { font-size: 13px; color: var(--accent); font-weight: 600; }
+  .well.off .well-state { color: var(--muted); }
+  .well-meta { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .well-meta b { color: #cfe0f0; font-weight: 600; }
+  .bar {
+    margin-top: 10px;
+    height: 6px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .bar > span {
+    display: block;
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, var(--accent-2), var(--accent));
+    transition: width 0.4s ease, background 0.3s ease;
+  }
+  .well.off .bar > span { width: 0 !important; background: var(--off); }
+  footer { margin-top: 26px; color: var(--muted); font-size: 12.5px; text-align: center; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Фонд скважин</h1>
+    <div class="subtitle">Оперативная сводка для совещания</div>
+  </header>
+
+  <div class="layout">
+    <section class="counter-card" aria-live="polite">
+      <div class="counter-label">Работающие скважины</div>
+      <div class="counter-value" id="counter">6</div>
+      <div class="counter-total">из 6 в фонде</div>
+      <div class="status-line" id="status">Все скважины в работе</div>
+      <button id="stopBtn" type="button">Остановить одну</button>
+    </section>
+
+    <section class="wells" id="wells" aria-label="Список скважин"></section>
+  </div>
+
+  <footer>Данные условные, для демонстрации на совещании</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var WELLS = [
+    { id: "Скв-101", field: "Северное", depth: 2140, rate: 48 },
+    { id: "Скв-102", field: "Северное", depth: 2210, rate: 52 },
+    { id: "Скв-203", field: "Западное", depth: 1980, rate: 37 },
+    { id: "Скв-204", field: "Западное", depth: 2050, rate: 41 },
+    { id: "Скв-305", field: "Южное", depth: 2320, rate: 60 },
+    { id: "Скв-306", field: "Южное", depth: 2280, rate: 55 }
+  ];
+
+  var running = WELLS.map(function () { return true; });
+  var counterEl = document.getElementById("counter");
+  var statusEl = document.getElementById("status");
+  var stopBtn = document.getElementById("stopBtn");
+  var wellsEl = document.getElementById("wells");
+
+  function runningCount() {
+    return running.filter(Boolean).length;
+  }
+
+  function buildWells() {
+    WELLS.forEach(function (w, i) {
+      var card = document.createElement("article");
+      card.className = "well";
+      card.id = "well-" + i;
+      card.innerHTML =
+        '<div class="well-head">' +
+          '<span class="well-name">' + w.id + '</span>' +
+          '<span class="dot"></span>' +
+        '</div>' +
+        '<div class="well-state">В работе</div>' +
+        '<div class="well-meta">' +
+          'Месторождение: <b>' + w.field + '</b><br>' +
+          'Глубина: <b>' + w.depth + ' м</b><br>' +
+          'Дебит: <b>' + w.rate + ' т/сут</b>' +
+        '</div>' +
+        '<div class="bar"><span></span></div>';
+      wellsEl.appendChild(card);
+    });
+  }
+
+  function render() {
+    var count = runningCount();
+    counterEl.textContent = String(count);
+    counterEl.classList.toggle("zero", count === 0);
+    counterEl.classList.remove("pulse");
+    void counterEl.offsetWidth;
+    counterEl.classList.add("pulse");
+
+    running.forEach(function (isOn, i) {
+      var card = document.getElementById("well-" + i);
+      if (!card) return;
+      card.classList.toggle("off", !isOn);
+      card.querySelector(".well-state").textContent = isOn ? "В работе" : "Остановлена";
+    });
+
+    if (count === 0) {
+      statusEl.textContent = "Все скважины остановлены";
+    } else if (count === WELLS.length) {
+      statusEl.textContent = "Все скважины в работе";
+    } else {
+      statusEl.textContent = "Остановлено: " + (WELLS.length - count);
+    }
+
+    stopBtn.disabled = count === 0;
+  }
+
+  function stopOne() {
+    for (var i = running.length - 1; i >= 0; i--) {
+      if (running[i]) {
+        running[i] = false;
+        break;
+      }
+    }
+    render();
+  }
+
+  buildWells();
+  render();
+  stopBtn.addEventListener("click", stopOne);
+})();
+</script>
+</body>
+</html>

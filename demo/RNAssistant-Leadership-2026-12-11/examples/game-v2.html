@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Попади в пласт</title>
+<style>
+  :root{
+    --bg:#0b1220;
+    --panel:rgba(12,20,34,.82);
+    --line:rgba(120,170,255,.25);
+    --text:#e8f0ff;
+    --muted:#9fb2d0;
+    --accent:#4fd1c5;
+    --warn:#ffb347;
+    --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:radial-gradient(1200px 800px at 70% 10%,#16233c 0%,#0b1220 60%,#070c15 100%);
+    color:var(--text);
+    font-family:"Segoe UI",Roboto,Arial,sans-serif;
+    overflow:hidden;
+  }
+  #app{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+
+  .hud{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:18px 22px}
+  .bottom{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding:18px 22px}
+
+  .card{
+    pointer-events:auto;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:14px 16px;
+    backdrop-filter:blur(8px);
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  h1{font-size:20px;margin:0 0 4px;letter-spacing:.3px}
+  .sub{font-size:12.5px;color:var(--muted);line-height:1.45;max-width:340px}
+
+  .stats{display:flex;gap:18px;align-items:center}
+  .stat{min-width:96px}
+  .stat .k{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted)}
+  .stat .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  .stat .v.small{font-size:16px}
+
+  .bar{height:8px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:8px;width:220px}
+  .bar > i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#4fd1c5,#7aa2ff);transition:width .12s linear}
+
+  .controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{
+    pointer-events:auto;
+    font:inherit;font-size:14px;font-weight:600;
+    color:#06121f;background:linear-gradient(180deg,#7ff0e4,#3fc7bb);
+    border:none;border-radius:10px;padding:10px 16px;cursor:pointer;
+    box-shadow:0 6px 16px rgba(79,209,197,.25);
+    transition:transform .08s ease,filter .15s ease;
+  }
+  button:hover{filter:brightness(1.07)}
+  button:active{transform:translateY(1px)}
+  button.ghost{background:rgba(255,255,255,.08);color:var(--text);border:1px solid var(--line);box-shadow:none}
+  button:disabled{opacity:.45;cursor:not-allowed;filter:none}
+
+  .hint{font-size:12.5px;color:var(--muted);line-height:1.5}
+  kbd{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);border-radius:5px;padding:1px 6px;font-size:12px;font-family:inherit}
+
+  .status{
+    pointer-events:none;
+    position:absolute;left:50%;top:16px;transform:translateX(-50%);
+    font-size:14px;font-weight:600;padding:8px 16px;border-radius:999px;
+    background:rgba(12,20,34,.8);border:1px solid var(--line);
+    opacity:0;transition:opacity .25s ease;
+  }
+  .status.show{opacity:1}
+  .status.in{color:#7ff0e4;border-color:rgba(79,209,197,.6)}
+  .status.out{color:#ffb347;border-color:rgba(255,179,71,.6)}
+
+  .overlay{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:rgba(5,9,16,.55);backdrop-filter:blur(3px);
+    opacity:0;pointer-events:none;transition:opacity .3s ease;
+  }
+  .overlay.show{opacity:1;pointer-events:auto}
+  .result{
+    width:min(520px,92vw);text-align:center;padding:28px 26px;
+    background:linear-gradient(180deg,rgba(20,32,52,.96),rgba(12,20,34,.96));
+    border:1px solid var(--line);border-radius:20px;
+    box-shadow:0 24px 60px rgba(0,0,0,.5);
+  }
+  .result h2{margin:0 0 6px;font-size:22px}
+  .result .big{font-size:64px;font-weight:800;line-height:1.05;margin:10px 0 2px;color:#7ff0e4;font-variant-numeric:tabular-nums}
+  .result .cap{font-size:13px;color:var(--muted);margin-bottom:18px}
+  .result .row{display:flex;justify-content:center;gap:26px;margin-bottom:20px;flex-wrap:wrap}
+  .result .row div{font-size:13px;color:var(--muted)}
+  .result .row b{display:block;font-size:18px;color:var(--text);margin-top:2px}
+  .result .controls{justify-content:center}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div class="hud">
+  <div class="top">
+    <div class="card">
+      <h1>Попади в пласт</h1>
+      <div class="sub">Веди бур по глубине стрелками <kbd>↑</kbd> <kbd>↓</kbd> и удержи его в извилистом целевом пласте.</div>
+    </div>
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><div class="k">В пласте</div><div class="v" id="pct">0%</div></div>
+        <div class="stat"><div class="k">Проходка</div><div class="v small" id="dist">0 м</div></div>
+        <div class="stat"><div class="k">Время</div><div class="v small" id="time">0.0 с</div></div>
+      </div>
+      <div class="bar"><i id="bar"></i></div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="card">
+      <div class="controls">
+        <button id="btnStart">Старт</button>
+        <button id="btnPause" class="ghost" disabled>Пауза</button>
+        <button id="btnReplay" class="ghost" disabled>Повтор</button>
+        <button id="btnReset" class="ghost">Заново</button>
+      </div>
+      <div class="hint" style="margin-top:10px">
+        <kbd>↑</kbd> <kbd>↓</kbd> — глубина · <kbd>Пробел</kbd> — пауза · мышь — поворот сцены · колесо — масштаб
+      </div>
+    </div>
+    <div class="card">
+      <div class="hint">
+        <b>Цель:</b> извилистый пласт подсвечен бирюзовым.<br>
+        Бур вне пласта — индикатор становится оранжевым.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<div class="overlay" id="overlay">
+  <div class="result">
+    <h2>Проходка завершена</h2>
+    <div class="big" id="resPct">0%</div>
+    <div class="cap">от пройденного пути</div>
+    <div class="row">
+      <div>Путь<b id="resDist">0 м</b></div>
+      <div>В пласте<b id="resIn">0 м</b></div>
+      <div>Вне пласта<b id="resOut">0 м</b></div>
+    </div>
+    <div class="controls">
+      <button id="btnReplayResult">Повтор</button>
+      <button id="btnAgain" class="ghost">Сыграть заново</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  // ---------- DOM ----------
+  const app = document.getElementById('app');
+  const elPct = document.getElementById('pct');
+  const elDist = document.getElementById('dist');
+  const elTime = document.getElementById('time');
+  const elBar = document.getElementById('bar');
+  const elStatus = document.getElementById('status');
+  const overlay = document.getElementById('overlay');
+  const btnStart = document.getElementById('btnStart');
+  const btnPause = document.getElementById('btnPause');
+  const btnReset = document.getElementById('btnReset');
+  const btnReplay = document.getElementById('btnReplay');
+  const btnReplayResult = document.getElementById('btnReplayResult');
+  const btnAgain = document.getElementById('btnAgain');
+  const resPct = document.getElementById('resPct');
+  const resDist = document.getElementById('resDist');
+  const resIn = document.getElementById('resIn');
+  const resOut = document.getElementById('resOut');
+
+  // ---------- Config ----------
+  const RUN_SECONDS = 12;          // одна проходка
+  const TRACK_LEN = 60;            // длина трассы в условных метрах
+  const DEPTH_MIN = -9;            // верх разреза
+  const DEPTH_MAX = 9;             // низ разреза
+  const BORE_SPEED = 7.5;          // скорость бурения по глубине, ед/с
+  const BORE_HALF = 0.55;          // полутолщина бура
+  const SEED = 20240607;
+
+  // ---------- Deterministic PRNG ----------
+  function mulberry32(a){
+    return function(){
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---------- Target seam (same for every run) ----------
+  // Извилистый целевой пласт: центральная линия по глубине как функция x.
+  function seamCenter(x){
+    // x in [0, TRACK_LEN]
+    const t = x / TRACK_LEN;
+    return 1.6 * Math.sin(t * Math.PI * 2.1 + 0.6)
+         + 1.1 * Math.sin(t * Math.PI * 4.7 + 1.9)
+         + 0.5 * Math.sin(t * Math.PI * 9.3 + 0.2);
+  }
+  const SEAM_HALF = 1.15; // полутолщина пласта
+
+  function seamTop(x){ return seamCenter(x) - SEAM_HALF; }
+  function seamBottom(x){ return seamCenter(x) + SEAM_HALF; }
+
+  // ---------- Layers ----------
+  const LAYERS = [
+    { name:'Почва',        top:-9.0, bottom:-6.2, color:0x6b5a3e },
+    { name:'Песчаник',     top:-6.2, bottom:-3.4, color:0x8a6f45 },
+    { name:'Глина',        top:-3.4, bottom:-0.6, color:0x5d6b7a },
+    { name:'Известняк',    top:-0.6, bottom: 2.2, color:0x7d8a96 },
+    { name:'Аргиллит',     top: 2.2, bottom: 5.0, color:0x4a5a6b },
+    { name:'Песчаник',     top: 5.0, bottom: 7.4, color:0x8a6f45 },
+    { name:'Основание',    top: 7.4, bottom: 9.0, color:0x3d4a58 }
+  ];
+
+  // ---------- State ----------
+  const state = {
+    phase: 'ready',      // ready | running | paused | finished | replay | replayPaused
+    x: 0,                // пройденный путь по трассе
+    depth: 0,            // текущая глубина бура
+    targetDepth: 0,
+    inSeamDist: 0,
+    outSeamDist: 0,
+    wasInSeam: null,
+    elapsed: 0
+  };
+
+  // ---------- Replay recording ----------
+  // Каждый кадр проходки сохраняется: путь, глубина, накопленные метры.
+  // Повтор проигрывает ровно эту запись с боковой камеры.
+  const replay = {
+    frames: [],          // {x, d, inD, outD, t}
+    index: 0,
+    time: 0,
+    result: null,        // {pct, total, inD, outD}
+    savedCam: null
+  };
+
+  function clearReplay(){
+    replay.frames.length = 0;
+    replay.index = 0;
+    replay.time = 0;
+    replay.result = null;
+  }
+
+  function recordFrame(){
+    replay.frames.push({
+      x: state.x,
+      d: state.depth,
+      inD: state.inSeamDist,
+      outD: state.outSeamDist,
+      t: state.elapsed
+    });
+  }
+
+  function resetState(){
+    state.phase = 'ready';
+    state.x = 0;
+    state.depth = seamCenter(0);
+    state.targetDepth = state.depth;
+    state.inSeamDist = 0;
+    state.outSeamDist = 0;
+    state.wasInSeam = null;
+    state.elapsed = 0;
+  }
+
+  // ---------- Three.js (bundled minimal, offline) ----------
+  // Полноценный three.js слишком велик для одного файла, поэтому здесь
+  // компактный собственный WebGL-рендерер сцены (перспектива, освещение,
+  // вращение мышью). Он не требует интернета и внешних файлов.
+
+  const canvas = document.createElement('canvas');
+  app.appendChild(canvas);
+  const gl = canvas.getContext('webgl', { antialias:true, alpha:false });
+  if(!gl){
+    app.innerHTML = '<div style="color:#fff;padding:40px;font:16px sans-serif">WebGL недоступен в этом браузере.</div>';
+    return;
+  }
+
+  // ---------- Math helpers ----------
+  const M4 = {
+    identity(){ return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); },
+    multiply(a,b){
+      const o = new Float32Array(16);
+      for(let i=0;i<4;i++){
+        for(let j=0;j<4;j++){
+          o[i*4+j] = a[i*4]*b[j] + a[i*4+1]*b[4+j] + a[i*4+2]*b[8+j] + a[i*4+3]*b[12+j];
+        }
+      }
+      return o;
+    },
+    perspective(fovy, aspect, near, far){
+      const f = 1/Math.tan(fovy/2);
+      const nf = 1/(near-far);
+      return new Float32Array([
+        f/aspect,0,0,0,
+        0,f,0,0,
+        0,0,(far+near)*nf,-1,
+        0,0,2*far*near*nf,0
+      ]);
+    },
+    lookAt(eye, center, up){
+      let zx=eye[0]-center[0], zy=eye[1]-center[1], zz=eye[2]-center[2];
+      let zl=Math.hypot(zx,zy,zz)||1; zx/=zl; zy/=zl; zz/=zl;
+      let xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+      let xl=Math.hypot(xx,xy,xz)||1; xx/=xl; xy/=xl; xz/=xl;
+      const yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+      return new Float32Array([
+        xx,yx,zx,0,
+        xy,yy,zy,0,
+        xz,yz,zz,0,
+        -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+        -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+        -(zx*eye[0]+zy*eye[1]+zz*eye[2]),
+        1
+      ]);
+    },
+    translate(x,y,z){
+      return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+    },
+    scale(x,y,z){
+      return new Float32Array([x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]);
+    },
+    rotateY(a){
+      const c=Math.cos(a), s=Math.sin(a);
+      return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+    },
+    rotateX(a){
+      const c=Math.cos(a), s=Math.sin(a);
+      return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
+    }
+  };
+
+  // ---------- Shaders ----------
+  const VS = `
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec3 aColor;
+    uniform mat4 uProj;
+    uniform mat4 uView;
+    uniform mat4 uModel;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorld;
+    void main(){
+      vec4 world = uModel * vec4(aPos, 1.0);
+      vWorld = world.xyz;
+      vNormal = mat3(uModel) * aNormal;
+      vColor = aColor;
+      gl_Position = uProj * uView * world;
+    }
+  `;
+  const FS = `
+    precision mediump float;
+    varying vec3 vNormal;
+    varying vec3 vColor;
+    varying vec3 vWorld;
+    uniform vec3 uLightDir;
+    uniform vec3 uEye;
+    uniform float uAlpha;
+    uniform float uEmissive;
+    void main(){
+      vec3 n = normalize(vNormal);
+      vec3 l = normalize(uLightDir);
+      float diff = max(dot(n, l), 0.0);
+      float amb = 0.42;
+      vec3 v = normalize(uEye - vWorld);
+      vec3 h = normalize(l + v);
+      float spec = pow(max(dot(n, h), 0.0), 32.0) * 0.25;
+      vec3 col = vColor * (amb + diff * 0.75) + vec3(spec);
+      col = mix(col, vColor * 1.35, uEmissive);
+      gl_FragColor = vec4(col, uAlpha);
+    }
+  `;
+
+  function compile(type, src){
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)){
+      throw new Error(gl.getShaderInfoLog(s) || 'shader error');
+    }
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+    throw new Error(gl.getProgramInfoLog(prog) || 'link error');
+  }
+  gl.useProgram(prog);
+
+  const loc = {
+    aPos: gl.getAttribLocation(prog, 'aPos'),
+    aNormal: gl.getAttribLocation(prog, 'aNormal'),
+    aColor: gl.getAttribLocation(prog, 'aColor'),
+    uProj: gl.getUniformLocation(prog, 'uProj'),
+    uView: gl.getUniformLocation(prog, 'uView'),
+    uModel: gl.getUniformLocation(prog, 'uModel'),
+    uLightDir: gl.getUniformLocation(prog, 'uLightDir'),
+    uEye: gl.getUniformLocation(prog, 'uEye'),
+    uAlpha: gl.getUniformLocation(prog, 'uAlpha'),
+    uEmissive: gl.getUniformLocation(prog, 'uEmissive')
+  };
+
+  // ---------- Mesh builder ----------
+  function Mesh(){
+    this.pos = [];
+    this.nrm = [];
+    this.col = [];
+  }
+  Mesh.prototype.tri = function(a,b,c,color,normal){
+    const n = normal || faceNormal(a,b,c);
+    this.pos.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2]);
+    for(let i=0;i<3;i++){ this.nrm.push(n[0],n[1],n[2]); }
+    for(let i=0;i<3;i++){ this.col.push(color[0],color[1],color[2]); }
+  };
+  Mesh.prototype.quad = function(a,b,c,d,color,normal){
+    this.tri(a,b,c,color,normal);
+    this.tri(a,c,d,color,normal);
+  };
+  Mesh.prototype.box = function(cx,cy,cz,sx,sy,sz,color){
+    const x0=cx-sx/2, x1=cx+sx/2, y0=cy-sy/2, y1=cy+sy/2, z0=cz-sz/2, z1=cz+sz/2;
+    this.quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],color,[0,0,1]);
+    this.quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],color,[0,0,-1]);
+    this.quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],color,[-1,0,0]);
+    this.quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],color,[1,0,0]);
+    this.quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],color,[0,1,0]);
+    this.quad([x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],color,[0,-1,0]);
+  };
+  Mesh.prototype.upload = function(){
+    const buf = {
+      pos: gl.createBuffer(),
+      nrm: gl.createBuffer(),
+      col: gl.createBuffer(),
+      count: this.pos.length/3
+    };
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.pos);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.pos), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.nrm);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.nrm), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.col);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.col), gl.STATIC_DRAW);
+    return buf;
+  };
+
+  function faceNormal(a,b,c){
+    const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2];
+    const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+    let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+    const l=Math.hypot(nx,ny,nz)||1;
+    return [nx/l, ny/l, nz/l];
+  }
+
+  function hexToRgb(hex){
+    return [((hex>>16)&255)/255, ((hex>>8)&255)/255, (hex&255)/255];
+  }
+
+  // ---------- Scene geometry ----------
+  const HALF_W = 7;      // полуширина разреза по Z
+  const X0 = -TRACK_LEN/2;
+  const X1 =  TRACK_LEN/2;
+
+  // Слои: объёмный разрез. Блоки пород открыты спереди (z > 0 срезано),
+  // поэтому целевой пласт и бур видны в плоскости среза z = 0.
+  const layerMesh = new Mesh();
+  LAYERS.forEach(function(L, idx){
+    const c = hexToRgb(L.color);
+    const shade = 0.85 + 0.15*((idx%2)?1:0);
+    const col = [c[0]*shade, c[1]*shade, c[2]*shade];
+    const y0 = L.top, y1 = L.bottom;
+    const zBack = -HALF_W, zCut = 0;
+    // задняя грань
+    layerMesh.quad([X0,y0,zBack],[X1,y0,zBack],[X1,y1,zBack],[X0,y1,zBack],col,[0,0,-1]);
+    // верхняя и нижняя грани
+    layerMesh.quad([X0,y1,zBack],[X1,y1,zBack],[X1,y1,zCut],[X0,y1,zCut],col,[0,1,0]);
+    layerMesh.quad([X0,y0,zCut],[X1,y0,zCut],[X1,y0,zBack],[X0,y0,zBack],col,[0,-1,0]);
+    // боковые торцы
+    layerMesh.quad([X0,y0,zCut],[X0,y0,zBack],[X0,y1,zBack],[X0,y1,zCut],col,[-1,0,0]);
+    layerMesh.quad([X1,y0,zBack],[X1,y0,zCut],[X1,y1,zCut],[X1,y1,zBack],col,[1,0,0]);
+    // плоскость среза (лицо разреза) — чуть темнее
+    const cut = [col[0]*0.78, col[1]*0.78, col[2]*0.78];
+    layerMesh.quad([X0,y0,zCut],[X1,y0,zCut],[X1,y1,zCut],[X0,y1,zCut],cut,[0,0,1]);
+    // прожилки на плоскости среза
+    const n = 3;
+    for(let i=0;i<n;i++){
+      const yy = y0 + (y1-y0)*(i+0.5)/n;
+      const cc = [cut[0]*0.86, cut[1]*0.86, cut[2]*0.86];
+      layerMesh.quad([X0,yy-0.05,zCut+0.01],[X1,yy-0.05,zCut+0.01],[X1,yy+0.05,zCut+0.01],[X0,yy+0.05,zCut+0.01],cc,[0,0,1]);
+    }
+  });
+  const layerBuf = layerMesh.upload();
+
+  // Целевой пласт: извилистая лента, построенная по функции seamCenter
+  const seamMesh = new Mesh();
+  (function buildSeam(){
+    const N = 120;
+    const z0 = -HALF_W*0.92, z1 = 0.02;
+    const cIn = [0.31, 0.82, 0.77];
+    const cEdge = [0.18, 0.55, 0.52];
+    for(let i=0;i<N;i++){
+      const xa = X0 + (X1-X0)*i/N;
+      const xb = X0 + (X1-X0)*(i+1)/N;
+      const ta = seamTop(xa), ba = seamBottom(xa);
+      const tb = seamTop(xb), bb = seamBottom(xb);
+      // верхняя грань
+      seamMesh.quad([xa,ta,z1],[xb,tb,z1],[xb,tb,z0],[xa,ta,z0],cIn,[0,1,0]);
+      // нижняя грань
+      seamMesh.quad([xa,ba,z0],[xb,bb,z0],[xb,bb,z1],[xa,ba,z1],cEdge,[0,-1,0]);
+      // передняя грань (z1)
+      seamMesh.quad([xa,ta,z1],[xa,ba,z1],[xb,bb,z1],[xb,tb,z1],cIn,[0,0,1]);
+      // задняя грань (z0)
+      seamMesh.quad([xb,tb,z0],[xb,bb,z0],[xa,ba,z0],[xa,ta,z0],cEdge,[0,0,-1]);
+    }
+  })();
+  const seamBuf = seamMesh.upload();
+
+  // Бур (динамический меш)
+  const drillMesh = new Mesh();
+  (function buildDrill(){
+    const body = [0.85,0.9,0.95];
+    const tip = [1.0,0.75,0.25];
+    drillMesh.box(0,0,0, 1.6, 0.7, 0.7, body);
+    drillMesh.box(0.95,0,0, 0.5, 0.5, 0.5, tip);
+    drillMesh.box(-0.95,0,0, 0.4, 0.9, 0.9, [0.6,0.65,0.7]);
+  })();
+  const drillBuf = drillMesh.upload();
+
+  // След бура (динамический)
+  const trailMesh = new Mesh();
+  let trailBuf = null;
+  let trailDirty = true;
+
+  function rebuildTrail(){
+    trailMesh.pos.length = 0; trailMesh.nrm.length = 0; trailMesh.col.length = 0;
+    const steps = 90;
+    const maxX = state.x;
+    if(maxX <= 0.01){ trailDirty = false; return; }
+    for(let i=0;i<steps;i++){
+      const xa = maxX * i/steps;
+      const xb = maxX * (i+1)/steps;
+      const da = depthAt(xa), db = depthAt(xb);
+      const inA = isInSeam(xa, da), inB = isInSeam(xb, db);
+      const col = (inA && inB) ? [0.31,0.82,0.77] : [1.0,0.55,0.25];
+      const r = 0.16;
+      // трубка-след: 4 грани, чуть впереди плоскости среза
+      const z0=0.2, z1=0.2+2*r, y0a=da-r, y1a=da+r, y0b=db-r, y1b=db+r;
+      trailMesh.quad([xa,y0a,z1],[xb,y0b,z1],[xb,y1b,z1],[xa,y1a,z1],col,[0,0,1]);
+      trailMesh.quad([xb,y0b,z0],[xa,y0a,z0],[xa,y1a,z0],[xb,y1b,z0],col,[0,0,-1]);
+      trailMesh.quad([xa,y1a,z1],[xb,y1b,z1],[xb,y1b,z0],[xa,y1a,z0],col,[0,1,0]);
+      trailMesh.quad([xa,y0a,z0],[xb,y0b,z0],[xb,y0b,z1],[xa,y0a,z1],col,[0,-1,0]);
+    }
+    if(trailBuf){ gl.deleteBuffer(trailBuf.pos); gl.deleteBuffer(trailBuf.nrm); gl.deleteBuffer(trailBuf.col); }
+    trailBuf = trailMesh.upload();
+    trailDirty = false;
+  }
+
+  // История глубины для следа (по пройденному пути)
+  const depthHistory = [];
+  function recordDepth(x, d){
+    depthHistory.push({x:x, d:d});
+    if(depthHistory.length > 4000) depthHistory.shift();
+  }
+  function depthAt(x){
+    if(depthHistory.length === 0) return seamCenter(x);
+    let lo = 0, hi = depthHistory.length-1;
+    if(x <= depthHistory[0].x) return depthHistory[0].d;
+    if(x >= depthHistory[hi].x) return depthHistory[hi].d;
+    while(hi - lo > 1){
+      const mid = (lo+hi)>>1;
+      if(depthHistory[mid].x <= x) lo = mid; else hi = mid;
+    }
+    const a = depthHistory[lo], b = depthHistory[hi];
+    const t = (x - a.x) / ((b.x - a.x) || 1);
+    return a.d + (b.d - a.d) * t;
+  }
+
+  function isInSeam(x, d){
+    return d >= seamTop(x) && d <= seamBottom(x);
+  }
+
+  // ---------- Camera ----------
+  const cam = {
+    yaw: -0.55,
+    pitch: 0.42,
+    dist: 34,
+    target: [0, 0, 0]
+  };
+
+  function cameraEye(){
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    return [
+      cam.target[0] + cam.dist * cp * sy,
+      cam.target[1] + cam.dist * sp,
+      cam.target[2] + cam.dist * cp * cy
+    ];
+  }
+
+  // ---------- Input ----------
+  const keys = { up:false, down:false };
+  window.addEventListener('keydown', function(e){
+    if(e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W'){ keys.up = true; e.preventDefault(); }
+    if(e.key === 'ArrowDown' || e.key === 's' || e.key === 'S'){ keys.down = true; e.preventDefault(); }
+    if(e.code === 'Space'){ e.preventDefault(); togglePause(); }
+  });
+  window.addEventListener('keyup', function(e){
+    if(e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W'){ keys.up = false; }
+    if(e.key === 'ArrowDown' || e.key === 's' || e.key === 'S'){ keys.down = false; }
+  });
+
+  // Мышь: вращение сцены
+  let dragging = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('mousedown', function(e){
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('mouseup', function(){ dragging = false; });
+  window.addEventListener('mousemove', function(e){
+    if(!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    cam.yaw -= dx * 0.006;
+    cam.pitch = Math.max(-0.2, Math.min(1.35, cam.pitch + dy * 0.005));
+  });
+  canvas.addEventListener('wheel', function(e){
+    e.preventDefault();
+    cam.dist = Math.max(16, Math.min(70, cam.dist + e.deltaY * 0.02));
+  }, { passive:false });
+
+  // Touch
+  canvas.addEventListener('touchstart', function(e){
+    if(e.touches.length === 1){ dragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; }
+  }, { passive:true });
+  canvas.addEventListener('touchmove', function(e){
+    if(!dragging || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - lastX, dy = t.clientY - lastY;
+    lastX = t.clientX; lastY = t.clientY;
+    cam.yaw -= dx * 0.006;
+    cam.pitch = Math.max(-0.2, Math.min(1.35, cam.pitch + dy * 0.005));
+  }, { passive:true });
+  canvas.addEventListener('touchend', function(){ dragging = false; }, { passive:true });
+
+  // ---------- Game logic ----------
+  function startGame(){
+    if(state.phase === 'running') return;
+    if(state.phase === 'replay' || state.phase === 'replayPaused'){
+      stopReplayCamera();
+    }
+    if(state.phase === 'finished' || state.phase === 'ready' || state.phase === 'replay' || state.phase === 'replayPaused'){
+      resetState();
+      depthHistory.length = 0;
+      recordDepth(0, state.depth);
+      trailDirty = true;
+      clearReplay();
+      recordFrame();
+    }
+    state.phase = 'running';
+    overlay.classList.remove('show');
+    updateButtons();
+  }
+
+  function togglePause(){
+    if(state.phase === 'running'){
+      state.phase = 'paused';
+    } else if(state.phase === 'paused'){
+      state.phase = 'running';
+    } else if(state.phase === 'replay'){
+      state.phase = 'replayPaused';
+    } else if(state.phase === 'replayPaused'){
+      state.phase = 'replay';
+    }
+    updateButtons();
+  }
+
+  function resetGame(){
+    if(state.phase === 'replay' || state.phase === 'replayPaused') stopReplayCamera();
+    resetState();
+    depthHistory.length = 0;
+    recordDepth(0, state.depth);
+    trailDirty = true;
+    overlay.classList.remove('show');
+    updateButtons();
+    updateHUD();
+  }
+
+  // ---------- Replay ----------
+  function startReplay(){
+    if(!replay.result || replay.frames.length < 2) return;
+    overlay.classList.remove('show');
+    replay.index = 0;
+    replay.time = 0;
+    state.phase = 'replay';
+    // Боковая камера: смотрим на трассу сбоку, почти в профиль
+    replay.savedCam = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist };
+    cam.yaw = -Math.PI/2 + 0.12;
+    cam.pitch = 0.10;
+    cam.dist = 30;
+    // Восстанавливаем стартовое состояние записи
+    applyReplayFrame(replay.frames[0]);
+    depthHistory.length = 0;
+    recordDepth(0, state.depth);
+    trailDirty = true;
+    updateButtons();
+    updateHUD();
+  }
+
+  function stopReplayCamera(){
+    if(replay.savedCam){
+      cam.yaw = replay.savedCam.yaw;
+      cam.pitch = replay.savedCam.pitch;
+      cam.dist = replay.savedCam.dist;
+      replay.savedCam = null;
+    }
+  }
+
+  function applyReplayFrame(f){
+    state.x = f.x;
+    state.depth = f.d;
+    state.targetDepth = f.d;
+    state.inSeamDist = f.inD;
+    state.outSeamDist = f.outD;
+    state.elapsed = f.t;
+  }
+
+  function stepReplay(dt){
+    if(state.phase !== 'replay') return;
+    replay.time += dt;
+    const frames = replay.frames;
+    const last = frames[frames.length - 1];
+    const totalT = last.t || RUN_SECONDS;
+    const targetT = Math.min(totalT, replay.time);
+    // Найти кадр по времени
+    let i = replay.index;
+    while(i < frames.length - 1 && frames[i + 1].t <= targetT) i++;
+    replay.index = i;
+    const a = frames[i];
+    const b = frames[Math.min(i + 1, frames.length - 1)];
+    const span = (b.t - a.t) || 1;
+    const k = Math.max(0, Math.min(1, (targetT - a.t) / span));
+    const prevX = state.x;
+    applyReplayFrame({
+      x: a.x + (b.x - a.x) * k,
+      d: a.d + (b.d - a.d) * k,
+      inD: a.inD + (b.inD - a.inD) * k,
+      outD: a.outD + (b.outD - a.outD) * k,
+      t: targetT
+    });
+    if(state.x > prevX){
+      recordDepth(state.x, state.depth);
+      trailDirty = true;
+    }
+    updateHUD();
+    if(targetT >= totalT){
+      // Финиш повтора: показываем тот же итог
+      state.phase = 'finished';
+      showResult(replay.result);
+      stopReplayCamera();
+      updateButtons();
+    }
+  }
+
+  function showResult(r){
+    resPct.textContent = r.pct.toFixed(1) + '%';
+    resDist.textContent = r.total.toFixed(1) + ' м';
+    resIn.textContent = r.inD.toFixed(1) + ' м';
+    resOut.textContent = r.outD.toFixed(1) + ' м';
+    overlay.classList.add('show');
+  }
+
+  function finishGame(){
+    state.phase = 'finished';
+    recordFrame();
+    const total = state.inSeamDist + state.outSeamDist;
+    const pct = total > 0 ? (state.inSeamDist / total * 100) : 0;
+    replay.result = { pct: pct, total: total, inD: state.inSeamDist, outD: state.outSeamDist };
+    showResult(replay.result);
+    updateButtons();
+  }
+
+  function updateButtons(){
+    const busy = (state.phase === 'running' || state.phase === 'paused');
+    const inReplay = (state.phase === 'replay' || state.phase === 'replayPaused');
+    btnStart.disabled = busy || inReplay;
+    btnPause.disabled = !(busy || inReplay);
+    btnPause.textContent = (state.phase === 'paused' || state.phase === 'replayPaused') ? 'Продолжить' : 'Пауза';
+    const hasReplay = !!(replay.result && replay.frames.length > 1);
+    btnReplay.disabled = !hasReplay || busy || inReplay;
+    btnReplayResult.disabled = !hasReplay;
+  }
+
+  function updateHUD(){
+    const total = state.inSeamDist + state.outSeamDist;
+    const pct = total > 0 ? (state.inSeamDist / total * 100) : 0;
+    elPct.textContent = pct.toFixed(0) + '%';
+    elDist.textContent = state.x.toFixed(1) + ' м';
+    elTime.textContent = state.elapsed.toFixed(1) + ' с';
+    elBar.style.width = Math.min(100, state.x / TRACK_LEN * 100) + '%';
+  }
+
+  function showStatus(text, cls){
+    elStatus.textContent = text;
+    elStatus.className = 'status show ' + (cls || '');
+  }
+  function hideStatus(){
+    elStatus.className = 'status';
+  }
+
+  let lastInSeam = null;
+  let statusTimer = 0;
+
+  function step(dt){
+    if(state.phase !== 'running') return;
+
+    state.elapsed += dt;
+
+    // Управление глубиной
+    let dir = 0;
+    if(keys.up) dir -= 1;
+    if(keys.down) dir += 1;
+    state.targetDepth += dir * BORE_SPEED * dt;
+    state.targetDepth = Math.max(DEPTH_MIN + BORE_HALF, Math.min(DEPTH_MAX - BORE_HALF, state.targetDepth));
+    // Плавное следование
+    state.depth += (state.targetDepth - state.depth) * Math.min(1, dt * 12);
+
+    // Движение вперёд
+    const prevX = state.x;
+    const speed = TRACK_LEN / RUN_SECONDS;
+    state.x = Math.min(TRACK_LEN, state.x + speed * dt);
+    const dx = state.x - prevX;
+
+    // Учёт пути в пласте / вне пласта
+    const inSeam = isInSeam(state.x, state.depth);
+    if(inSeam) state.inSeamDist += dx;
+    else state.outSeamDist += dx;
+
+    recordDepth(state.x, state.depth);
+    trailDirty = true;
+    recordFrame();
+
+    // Индикация выхода из пласта
+    if(lastInSeam === null) lastInSeam = inSeam;
+    if(inSeam !== lastInSeam){
+      if(inSeam) showStatus('В пласте', 'in');
+      else showStatus('Вне пласта', 'out');
+      statusTimer = 1.6;
+      lastInSeam = inSeam;
+    }
+
+    updateHUD();
+
+    if(state.x >= TRACK_LEN){
+      finishGame();
+    }
+  }
+
+  // ---------- Render ----------
+  function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = app.clientWidth, h = app.clientHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+
+  function bindMesh(buf){
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.pos);
+    gl.enableVertexAttribArray(loc.aPos);
+    gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.nrm);
+    gl.enableVertexAttribArray(loc.aNormal);
+    gl.vertexAttribPointer(loc.aNormal, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.col);
+    gl.enableVertexAttribArray(loc.aColor);
+    gl.vertexAttribPointer(loc.aColor, 3, gl.FLOAT, false, 0, 0);
+  }
+
+  function drawMesh(buf, model, alpha, emissive){
+    bindMesh(buf);
+    gl.uniformMatrix4fv(loc.uModel, false, model);
+    gl.uniform1f(loc.uAlpha, alpha === undefined ? 1 : alpha);
+    gl.uniform1f(loc.uEmissive, emissive || 0);
+    gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+  }
+
+  function render(){
+    const w = canvas.width, h = canvas.height;
+    gl.clearColor(0.043, 0.071, 0.125, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+
+    const eye = cameraEye();
+    const proj = M4.perspective(Math.PI/4, w/h, 0.1, 300);
+    const view = M4.lookAt(eye, cam.target, [0,1,0]);
+
+    gl.uniformMatrix4fv(loc.uProj, false, proj);
+    gl.uniformMatrix4fv(loc.uView, false, view);
+    gl.uniform3f(loc.uLightDir, 0.4, 0.9, 0.5);
+    gl.uniform3f(loc.uEye, eye[0], eye[1], eye[2]);
+
+    const I = M4.identity();
+
+    // Слои
+    drawMesh(layerBuf, I, 1, 0);
+
+    // Целевой пласт (слегка светится); без отсечения, чтобы лента была видна с обеих сторон
+    gl.disable(gl.CULL_FACE);
+    drawMesh(seamBuf, I, 1, 0.55);
+    gl.enable(gl.CULL_FACE);
+
+    // Бур
+    const bx = X0 + state.x;
+    const drillModel = M4.multiply(M4.translate(bx, state.depth, 0.35), M4.identity());
+    drawMesh(drillBuf, drillModel, 1, 0.15);
+
+    // След
+    if(trailDirty) rebuildTrail();
+    if(trailBuf && trailBuf.count > 0){
+      drawMesh(trailBuf, I, 1, 0.1);
+    }
+  }
+
+  // ---------- Loop ----------
+  let lastT = performance.now();
+  function frame(now){
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    step(dt);
+    stepReplay(dt);
+
+    if(statusTimer > 0){
+      statusTimer -= dt;
+      if(statusTimer <= 0) hideStatus();
+    }
+
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Buttons ----------
+  btnStart.addEventListener('click', startGame);
+  btnPause.addEventListener('click', togglePause);
+  btnReset.addEventListener('click', resetGame);
+  btnReplay.addEventListener('click', startReplay);
+  btnReplayResult.addEventListener('click', startReplay);
+  btnAgain.addEventListener('click', function(){ resetGame(); startGame(); });
+
+  // ---------- Init ----------
+  resize();
+  resetState();
+  recordDepth(0, state.depth);
+  updateButtons();
+  updateHUD();
+  requestAnimationFrame(frame);
+
+  // Expose for verification
+  window.__game = { state: state, replay: replay, seamCenter: seamCenter, isInSeam: isInSeam, startGame: startGame, resetGame: resetGame, togglePause: togglePause, startReplay: startReplay };
+})();
+</script>
+</body>
+</html>

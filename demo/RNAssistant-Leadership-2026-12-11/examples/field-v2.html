@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Годовой план работы промысла — 2027</title>
+<style>
+:root{
+  --bg:#0d1420; --panel:#182436; --line:#2b3d55; --text:#e8eef7; --muted:#93a4bb;
+  --ok:#2fd07a; --warn:#f5b02e; --stop:#ff5d5d;
+  --oil:#e0a13a; --water:#3aa0e0; --accent:#5aa9ff; --v3:#b07cff;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:radial-gradient(1200px 700px at 20% -10%,#1a2a40 0%,var(--bg) 60%) fixed;
+  color:var(--text);font-family:"Segoe UI",Roboto,Arial,sans-serif;font-size:14px;min-height:100vh}
+button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.app{max-width:1680px;margin:0 auto;padding:12px 16px 24px}
+header.top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;
+  background:linear-gradient(180deg,#1b2a3f,#16202f);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.brand h1{font-size:19px;margin:0;letter-spacing:.2px}
+.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{background:#22334a;border:1px solid #35506f;border-radius:9px;padding:8px 14px;font-weight:600;transition:.15s}
+.btn:hover{background:#2b405c}
+.btn.primary{background:#1f6feb;border-color:#3b86ff}
+.btn.primary:hover{background:#2a7bf5}
+.btn.danger{background:#4a2230;border-color:#7a3348}
+.btn.danger:hover{background:#5c2a3b}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.small{padding:5px 10px;font-size:12px}
+.monthbox{display:flex;align-items:center;gap:10px;background:#101a28;border:1px solid var(--line);border-radius:10px;padding:6px 12px}
+.monthbox label{color:var(--muted);font-size:12px}
+select,input[type=range]{font-family:inherit}
+select{background:#1b2a3f;color:var(--text);border:1px solid #35506f;border-radius:8px;padding:7px 10px;font-size:14px}
+input[type=range]{width:190px;accent-color:var(--accent)}
+.monthname{font-weight:700;font-size:15px;min-width:120px}
+.days{color:var(--muted);font-size:12px}
+.switch{display:flex;align-items:center;gap:9px;background:#101a28;border:1px solid var(--line);border-radius:10px;padding:6px 12px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;width:1px;height:1px}
+.switch .track{width:44px;height:24px;border-radius:999px;background:#2b3d55;position:relative;transition:.2s;flex:none}
+.switch .track::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#93a4bb;transition:.2s}
+.switch input:checked + .track{background:#1f6feb}
+.switch input:checked + .track::after{left:23px;background:#fff}
+.switch input:focus-visible + .track{outline:3px solid var(--accent);outline-offset:2px}
+.switch .txt{font-size:12.5px;line-height:1.25}
+.switch .txt b{display:block;font-size:13px}
+.switch .txt span{color:var(--muted);font-size:11.5px}
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:14px;margin-top:14px}
+@media (max-width:1180px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel),#15202f);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.9px;color:var(--muted);margin:0 0 10px;font-weight:700}
+#scene{width:100%;height:auto;display:block;border-radius:10px;background:radial-gradient(700px 420px at 55% 45%,#16243a 0%,#0e1725 75%)}
+.scene-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px;color:var(--muted)}
+.scene-legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.stop{background:var(--stop)}
+.well-node{cursor:pointer}
+.well-node:hover .well-body{filter:brightness(1.25)}
+.flow{stroke-linecap:round;fill:none}
+.flow.anim{stroke-dasharray:10 12;animation:dash 1s linear infinite}
+.flow.anim.slow{animation-duration:2.2s}
+.flow.anim.fast{animation-duration:.55s}
+@keyframes dash{to{stroke-dashoffset:-22}}
+@media (prefers-reduced-motion:reduce){.flow.anim{animation:none}}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:13px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.big{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700}
+.badge.ok{background:rgba(47,208,122,.16);color:var(--ok);border:1px solid rgba(47,208,122,.45)}
+.badge.warn{background:rgba(245,176,46,.16);color:var(--warn);border:1px solid rgba(245,176,46,.45)}
+.badge.stop{background:rgba(255,93,93,.16);color:var(--stop);border:1px solid rgba(255,93,93,.45)}
+.badge.idle{background:rgba(147,164,187,.14);color:var(--muted);border:1px solid rgba(147,164,187,.4)}
+.reason{margin-top:8px;font-size:12.5px;line-height:1.45;color:#c8d6e8;background:#101a28;border-left:3px solid var(--warn);border-radius:6px;padding:8px 10px}
+.reason.stop{border-left-color:var(--stop)}
+.reason.ok{border-left-color:var(--ok)}
+.bar{height:12px;border-radius:6px;background:#0e1725;border:1px solid var(--line);overflow:hidden;margin-top:5px}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,#2f7fe0,#5aa9ff);transition:width .35s}
+.bar.water>i{background:linear-gradient(90deg,#1f7fb8,#3aa0e0)}
+.bar.over>i{background:linear-gradient(90deg,#c47a12,#f5b02e)}
+.loadrow{margin-bottom:10px}
+.loadrow .lbl{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
+.loadrow .lbl b{color:var(--text);font-variant-numeric:tabular-nums}
+.charts{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:14px;margin-top:14px}
+@media (max-width:1180px){.charts{grid-template-columns:1fr}}
+#chart{width:100%;height:auto;display:block}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.cal{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px}
+@media (max-width:900px){.cal{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.cell{background:#101a28;border:1px solid var(--line);border-radius:9px;padding:6px;min-height:86px;display:flex;flex-direction:column;gap:4px}
+.cell.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.cell.summer{border-color:#2f6f9e}
+.cell .m{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:.4px}
+.cell .work{background:#22334a;border:1px solid #3a5a80;border-radius:6px;padding:4px 5px;font-size:11px;line-height:1.25}
+.cell .work b{display:block;font-size:12px}
+.cell .work .cost{color:var(--warn)}
+.cell .work button{background:none;border:none;color:var(--stop);font-size:11px;padding:0 2px;float:right}
+.cell .empty{color:#4d6076;font-size:11px;margin-top:auto}
+.cell .shift{display:flex;gap:4px;margin-top:3px}
+.cell .shift button{background:#1b2a3f;border:1px solid #35506f;border-radius:5px;color:#c8d6e8;font-size:10px;padding:1px 5px;float:none}
+.cell .shift button:hover{background:#2b405c}
+.addbtn{background:#1b2a3f;border:1px dashed #3a5a80;border-radius:6px;color:#8fb4dd;font-size:11px;padding:3px 6px;width:100%}
+.addbtn:hover{background:#22334a;color:#cfe2f7}
+.addpanel{background:#101a28;border:1px solid #3a5a80;border-radius:9px;padding:8px 10px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.addpanel .btn{padding:5px 10px;font-size:12px}
+.calbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.budget{font-size:13px;color:var(--muted)}
+.budget b{color:var(--text)}
+.msg{margin-top:8px;font-size:12.5px;border-radius:8px;padding:8px 10px;display:none}
+.msg.show{display:block}
+.msg.err{background:rgba(255,93,93,.12);border:1px solid rgba(255,93,93,.5);color:#ffb3b3}
+.msg.ok{background:rgba(47,208,122,.12);border:1px solid rgba(47,208,122,.5);color:#a8f0c8}
+.worklist{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.wchip{background:#101a28;border:1px solid var(--line);border-radius:9px;padding:6px 10px;font-size:12px;display:flex;gap:8px;align-items:center}
+.wchip .nm{font-weight:700}
+.wchip select{padding:3px 6px;font-size:12px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.totals{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tot{background:#101a28;border:1px solid var(--line);border-radius:10px;padding:10px}
+.tot .t{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+.tot .v{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:3px}
+.tot .d{font-size:12px;color:var(--muted);margin-top:2px}
+.delta-pos{color:var(--ok)} .delta-neg{color:var(--stop)}
+.banner{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;
+  background:linear-gradient(90deg,#2a1f3f,#1b2a3f);border:1px solid #6a4fa0;border-radius:12px;padding:10px 14px;margin-top:14px}
+.banner .bt{font-size:13px;line-height:1.45}
+.banner .bt b{color:var(--v3)}
+.banner .acts{display:flex;gap:8px;flex-wrap:wrap}
+.prop{background:#101a28;border:1px solid #3a5a80;border-radius:10px;padding:10px;font-size:12.5px;line-height:1.5}
+.prop .row{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
+.prop .row span{color:var(--muted)}
+.prop .row b{font-variant-numeric:tabular-nums}
+.loss{width:100%;border-collapse:collapse;font-size:12.5px}
+.loss th{text-align:left;color:var(--muted);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line);font-size:11.5px;text-transform:uppercase;letter-spacing:.5px}
+.loss td{padding:4px 6px;border-bottom:1px solid #1e2c40;font-variant-numeric:tabular-nums}
+.loss td.num{text-align:right}
+.loss tr.total td{font-weight:800;border-top:1px solid var(--line);border-bottom:none}
+.loss .zero{color:#5d7089}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <h1>Годовой план работы промысла — 2027</h1>
+      <p>6 скважин · 3 куста · установка подготовки · товарная нефть и утилизация воды</p>
+    </div>
+    <div class="controls">
+      <div class="monthbox">
+        <label for="monthSel">Месяц</label>
+        <select id="monthSel" aria-label="Выбор месяца"></select>
+        <input type="range" id="monthRange" min="1" max="12" step="1" value="1" aria-label="Месяц года, ползунок">
+        <span class="monthname" id="monthName">Январь</span>
+        <span class="days" id="monthDays">31 дн.</span>
+      </div>
+      <label class="switch" for="summerToggle">
+        <input type="checkbox" id="summerToggle" aria-label="Летнее ограничение утилизации воды: июль–сентябрь 170 м³/сут">
+        <span class="track" aria-hidden="true"></span>
+        <span class="txt"><b>Летний лимит воды</b><span>июль–сентябрь: 170 м³/сут</span></span>
+      </label>
+      <button class="btn primary" id="playBtn" aria-label="Запустить ход года">▶ Запустить год</button>
+      <button class="btn" id="stopBtn" aria-label="Остановить ход года" disabled>■ Стоп</button>
+      <button class="btn" id="overviewBtn" aria-label="Вернуться к общему виду сцены">Общий вид</button>
+    </div>
+  </header>
+
+  <div id="viewBanner"></div>
+
+  <div class="grid">
+    <section class="card" aria-label="Пространственная сцена промысла">
+      <h2>Схема промысла</h2>
+      <svg id="scene" viewBox="0 0 1000 640" role="img" aria-label="Схема: скважины, кусты, установка подготовки, товарная нефть и утилизация воды"></svg>
+      <div class="scene-legend">
+        <span><i class="dot ok"></i>работает, полный отбор</span>
+        <span><i class="dot warn"></i>ограничен отбором</span>
+        <span><i class="dot stop"></i>остановлена (ГТМ)</span>
+        <span>Нажмите на скважину, чтобы увидеть её состояние и путь продукции</span>
+      </div>
+    </section>
+
+    <aside style="display:flex;flex-direction:column;gap:14px">
+      <section class="card" aria-label="Состояние выбранной скважины">
+        <h2>Скважина</h2>
+        <div id="wellPanel"></div>
+      </section>
+      <section class="card" aria-label="Загрузка мощностей">
+        <h2>Загрузка мощностей</h2>
+        <div id="loadPanel"></div>
+      </section>
+      <section class="card" aria-label="Баланс выбранного месяца">
+        <h2>Баланс месяца</h2>
+        <div id="balancePanel"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="charts">
+    <section class="card" aria-label="Сравнение трёх вариантов по месяцам">
+      <h2>Три варианта для вашего календаря, т/мес</h2>
+      <svg id="chart" viewBox="0 0 900 320" role="img" aria-label="График добычи нефти по месяцам: обычные мощности, летнее ограничение и лучший перенос одной работы"></svg>
+      <div class="legend">
+        <span><i style="background:#5aa9ff"></i>1 · обычные мощности</span>
+        <span><i style="background:#f5b02e"></i>2 · летнее ограничение</span>
+        <span><i style="background:#b07cff"></i>3 · перенос одной работы</span>
+        <span><i style="background:#93a4bb"></i>без мероприятий</span>
+      </div>
+    </section>
+    <section class="card" aria-label="Годовая добыча и предложение">
+      <h2>Годовая добыча</h2>
+      <div class="totals" id="totals"></div>
+      <div id="proposalBox" style="margin-top:12px"></div>
+    </section>
+  </div>
+
+  <div class="charts">
+    <section class="card" aria-label="Потери нефти по скважинам">
+      <h2>Потери нефти из-за ограничений мощностей</h2>
+      <div id="lossPanel"></div>
+    </section>
+    <section class="card" aria-label="Потери из-за летнего лимита">
+      <h2>Летнее снижение лимита</h2>
+      <div id="summerLossPanel"></div>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:14px" aria-label="Календарь геолого-технических мероприятий">
+    <h2>Календарь ГТМ</h2>
+    <div class="cal" id="cal"></div>
+    <div class="calbar">
+      <span class="budget" id="budget"></span>
+      <button class="btn" id="clearBtn" aria-label="Очистить календарь ГТМ">Очистить календарь</button>
+      <button class="btn" id="resetBtn" aria-label="Восстановить исходный план ГТМ">Исходный план</button>
+    </div>
+    <div class="worklist" id="worklist"></div>
+    <div id="addBox" style="display:none;margin-top:10px"></div>
+    <div class="msg" id="calMsg" role="status" aria-live="polite"></div>
+  </section>
+
+  <div class="sr-only" id="live" role="status" aria-live="polite"></div>
+</div>
+<script>
+'use strict';
+
+/* ===================== ИСХОДНЫЕ ДАННЫЕ ===================== */
+const MONTH_NAMES = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const MONTH_SHORT = ['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
+const DAYS = [31,28,31,30,31,30,31,31,30,31,30,31]; // 2027 — не високосный
+const OIL_DENSITY = 0.85;
+const LIQ_CAP = 540;        // м3/сут — установка подготовки
+const WATER_CAP = 240;      // м3/сут — утилизация воды (обычный режим)
+const WATER_CAP_SUMMER = 170; // м3/сут — утилизация воды в июле–сентябре
+const SUMMER_MONTHS = [7,8,9];
+const BUDGET = 12;
+const TIE_EPS = 0.000001;
+
+const WELLS = [
+  {id:'101', cluster:'Север',  liq0:120, wf0:0.50},
+  {id:'102', cluster:'Север',  liq0:100, wf0:0.60},
+  {id:'201', cluster:'Центр',  liq0:90,  wf0:0.30},
+  {id:'202', cluster:'Центр',  liq0:80,  wf0:0.50},
+  {id:'301', cluster:'Юг',     liq0:70,  wf0:0.40},
+  {id:'302', cluster:'Юг',     liq0:60,  wf0:0.20}
+];
+const CLUSTERS = ['Север','Центр','Юг'];
+
+const WORKS = [
+  {code:'A', name:'Интенсификация',     well:'101', cost:4, dLiq:38, dWf:0},
+  {code:'B', name:'Водоизоляция',       well:'102', cost:4, dLiq:0,  dWf:-22},
+  {code:'C', name:'Интенсификация',     well:'201', cost:4, dLiq:44, dWf:5},
+  {code:'D', name:'Оптимизация режима', well:'301', cost:5, dLiq:28, dWf:4}
+];
+const WORK_BY_CODE = Object.fromEntries(WORKS.map(w=>[w.code,w]));
+const WELL_BY_ID = Object.fromEntries(WELLS.map(w=>[w.id,w]));
+const DEFAULT_PLAN = {A:2, C:5, B:10};
+
+/* ===================== МОДЕЛЬ ===================== */
+function baseLiquid(well, m){ return well.liq0 * Math.pow(0.99, m-1); }
+
+function waterCapFor(m, summer){
+  return (summer && SUMMER_MONTHS.indexOf(m) >= 0) ? WATER_CAP_SUMMER : WATER_CAP;
+}
+
+function wellState(well, m, plan){
+  const workCode = Object.keys(plan).find(c => WORK_BY_CODE[c].well === well.id && plan[c] === m);
+  if (workCode){
+    return {status:'stop', work:WORK_BY_CODE[workCode], liquid:0, water:0, oil:0, wf:0, base:baseLiquid(well,m), applied:[]};
+  }
+  let dLiq = 0, dWf = 0; const applied = [];
+  for (const c of Object.keys(plan)){
+    const w = WORK_BY_CODE[c];
+    if (w.well === well.id && plan[c] < m){ dLiq += w.dLiq; dWf += w.dWf; applied.push(w); }
+  }
+  const base = baseLiquid(well, m);
+  const liquid = Math.max(0, base + dLiq);
+  let wf = well.wf0 + dWf/100;
+  wf = Math.min(1, Math.max(0, wf));
+  const water = liquid * wf;
+  const oil = (liquid - water) * OIL_DENSITY;
+  return {status:'work', work:null, applied, liquid, water, oil, wf, base, dLiq, dWf};
+}
+
+function monthCalc(m, plan, summer){
+  const states = {};
+  let potLiq = 0, potWater = 0, potOil = 0;
+  for (const w of WELLS){
+    const st = wellState(w, m, plan);
+    states[w.id] = st;
+    if (st.status === 'work'){ potLiq += st.liquid; potWater += st.water; potOil += st.oil; }
+  }
+  const wcap = waterCapFor(m, summer);
+  const ratios = [1];
+  if (potLiq > 0) ratios.push(LIQ_CAP / potLiq);
+  if (potWater > 0) ratios.push(wcap / potWater);
+  const k = Math.min.apply(null, ratios);
+  const limLiq = potLiq > 0 ? LIQ_CAP/potLiq : Infinity;
+  const limWater = potWater > 0 ? wcap/potWater : Infinity;
+  let limiter = 'none';
+  if (k < 1 - 1e-12) limiter = (limLiq <= limWater) ? 'liquid' : 'water';
+
+  let actLiq = 0, actWater = 0, actOil = 0;
+  for (const w of WELLS){
+    const st = states[w.id];
+    if (st.status === 'work'){
+      st.actLiq = st.liquid * k;
+      st.actWater = st.water * k;
+      st.actOil = (st.actLiq - st.actWater) * OIL_DENSITY;
+      st.limited = k < 1 - 1e-12;
+      st.lossOil = st.oil - st.actOil; // т/сут, потери из-за ограничений мощностей
+      actLiq += st.actLiq; actWater += st.actWater; actOil += st.actOil;
+    } else {
+      st.actLiq = 0; st.actWater = 0; st.actOil = 0; st.limited = false; st.lossOil = 0;
+    }
+  }
+  const days = DAYS[m-1];
+  return {
+    m, days, k, limiter, wcap, potLiq, potWater, potOil, actLiq, actWater, actOil,
+    oilTons: actOil * days, waterTons: actWater * days, liqTons: actLiq * days,
+    lossTons: (potOil - actOil) * days,
+    states,
+    loadLiq: actLiq / LIQ_CAP,
+    loadWater: actWater / wcap
+  };
+}
+
+function yearCalc(plan, summer){
+  const months = [];
+  let total = 0, loss = 0;
+  const lossByWell = {};
+  WELLS.forEach(w=>lossByWell[w.id] = 0);
+  for (let m=1;m<=12;m++){
+    const c = monthCalc(m, plan, summer);
+    months.push(c); total += c.oilTons; loss += c.lossTons;
+    for (const w of WELLS) lossByWell[w.id] += c.states[w.id].lossOil * c.days;
+  }
+  return {months, total, loss, lossByWell};
+}
+
+/* ===================== ВАЛИДАЦИЯ ===================== */
+function validatePlan(plan){
+  const usedMonths = {};
+  let cost = 0;
+  for (const c of Object.keys(plan)){
+    const w = WORK_BY_CODE[c];
+    if (!w) return {ok:false, reason:'Неизвестная работа: ' + c};
+    const m = plan[c];
+    if (!Number.isInteger(m) || m < 1 || m > 12) return {ok:false, reason:'Месяц работы ' + c + ' должен быть от 1 до 12.'};
+    if (usedMonths[m]) return {ok:false, reason:'В месяце ' + MONTH_NAMES[m-1] + ' уже запланирована работа ' + usedMonths[m] + '. Бригада одна — максимум одна работа в месяц.'};
+    usedMonths[m] = c;
+    cost += w.cost;
+  }
+  if (cost > BUDGET) return {ok:false, reason:'Превышен годовой бюджет: ' + cost + ' из ' + BUDGET + ' условных единиц.'};
+  return {ok:true, cost};
+}
+
+/* ===================== ПОИСК ЛУЧШЕГО ПЕРЕНОСА ===================== */
+// Перебираем все допустимые переносы ровно одной запланированной работы.
+// Лучший — по годовой добыче при летнем ограничении.
+// При равенстве до 1e-6 т: первый код по алфавиту, затем самый ранний месяц.
+function findBestTransfer(plan){
+  const codes = Object.keys(plan).sort();
+  let best = null;
+  for (const code of codes){
+    const from = plan[code];
+    for (let to=1; to<=12; to++){
+      if (to === from) continue;
+      const np = Object.assign({}, plan);
+      np[code] = to;
+      const v = validatePlan(np);
+      if (!v.ok) continue;
+      const y = yearCalc(np, true);
+      if (!best || y.total > best.total + TIE_EPS){
+        best = {code, from, to, plan:np, total:y.total};
+      }
+      // при равенстве (в пределах 1e-6) оставляем уже найденный — он раньше по коду/месяцу
+    }
+  }
+  return best;
+}
+
+/* ===================== СОСТОЯНИЕ ===================== */
+const state = {
+  plan: Object.assign({}, DEFAULT_PLAN),
+  month: 1,
+  selectedWell: null,
+  playing: false,
+  timer: null,
+  summer: false,
+  viewMode: 'plan',   // 'plan' | 'proposal'
+  year: null,         // активный вариант
+  baseline: null,     // без мероприятий, обычные мощности
+  v1: null, v2: null, v3: null,
+  proposal: null
+};
+
+function activePlan(){ return state.viewMode === 'proposal' && state.proposal ? state.proposal.plan : state.plan; }
+
+function recompute(){
+  state.year = yearCalc(activePlan(), state.summer);
+  state.baseline = yearCalc({}, false);
+  state.v1 = yearCalc(state.plan, false);
+  state.v2 = yearCalc(state.plan, true);
+  state.proposal = findBestTransfer(state.plan);
+  state.v3 = state.proposal ? yearCalc(state.proposal.plan, true) : null;
+}
+
+/* ===================== ФОРМАТИРОВАНИЕ ===================== */
+const nf = (v, d=2) => v.toLocaleString('ru-RU', {minimumFractionDigits:d, maximumFractionDigits:d});
+const nf0 = v => v.toLocaleString('ru-RU', {maximumFractionDigits:0});
+const pct = v => (v*100).toLocaleString('ru-RU', {maximumFractionDigits:1}) + '%';
+const signed = (v, d=2) => (v>=0?'+':'') + nf(v, d);
+
+/* ===================== СЦЕНА ===================== */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const scene = document.getElementById('scene');
+const CLUSTER_POS = { 'Север': {x:150, y:120}, 'Центр': {x:150, y:320}, 'Юг': {x:150, y:520} };
+const FACILITY = {x:640, y:320};
+const OIL_OUT = {x:880, y:200};
+const WATER_OUT = {x:880, y:450};
+
+function wellPos(well){
+  const c = CLUSTER_POS[well.cluster];
+  const idx = WELLS.filter(w=>w.cluster===well.cluster).indexOf(well);
+  return {x: c.x + (idx===0 ? -55 : 55), y: c.y + (idx===0 ? -18 : 18)};
+}
+function el(tag, attrs, parent){
+  const e = document.createElementNS(SVGNS, tag);
+  if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function buildScene(){
+  scene.innerHTML = '';
+  const defs = el('defs', null, scene);
+  const mk = (id, color) => {
+    const m = el('marker', {id, viewBox:'0 0 10 10', refX:'8', refY:'5', markerWidth:'6', markerHeight:'6', orient:'auto-start-reverse'}, defs);
+    el('path', {d:'M 0 0 L 10 5 L 0 10 z', fill:color}, m);
+  };
+  mk('arrOil', '#e0a13a'); mk('arrWater', '#3aa0e0');
+
+  const g = el('g', null, scene);
+  const flowLayer = el('g', {id:'flowLayer'}, g);
+  const nodeLayer = el('g', {id:'nodeLayer'}, g);
+
+  for (const cl of CLUSTERS){
+    const cp = CLUSTER_POS[cl];
+    el('path', {id:'flow-cluster-'+cl, class:'flow',
+      d:`M ${cp.x+70} ${cp.y} C ${cp.x+260} ${cp.y}, ${FACILITY.x-260} ${FACILITY.y}, ${FACILITY.x-70} ${FACILITY.y}`,
+      stroke:'#7f8fa6', 'stroke-width':6, opacity:.35}, flowLayer);
+  }
+  el('path', {id:'flow-oil', class:'flow', d:`M ${FACILITY.x+70} ${FACILITY.y-20} C ${FACILITY.x+180} ${FACILITY.y-20}, ${OIL_OUT.x-120} ${OIL_OUT.y}, ${OIL_OUT.x-60} ${OIL_OUT.y}`, stroke:'#e0a13a','stroke-width':6, opacity:.35, 'marker-end':'url(#arrOil)'}, flowLayer);
+  el('path', {id:'flow-water', class:'flow', d:`M ${FACILITY.x+70} ${FACILITY.y+20} C ${FACILITY.x+180} ${FACILITY.y+20}, ${WATER_OUT.x-120} ${WATER_OUT.y}, ${WATER_OUT.x-60} ${WATER_OUT.y}`, stroke:'#3aa0e0','stroke-width':6, opacity:.35, 'marker-end':'url(#arrWater)'}, flowLayer);
+
+  for (const cl of CLUSTERS){
+    const cp = CLUSTER_POS[cl];
+    const cg = el('g', {id:'cluster-'+cl}, nodeLayer);
+    el('rect', {x:cp.x-70, y:cp.y-52, width:140, height:104, rx:14, fill:'#1b2a3f', stroke:'#35506f', 'stroke-width':1.5}, cg);
+    const t = el('text', {x:cp.x, y:cp.y-30, 'text-anchor':'middle', fill:'#93a4bb', 'font-size':13, 'font-weight':700, 'letter-spacing':1}, cg);
+    t.textContent = 'КУСТ ' + cl.toUpperCase();
+  }
+
+  for (const w of WELLS){
+    const p = wellPos(w);
+    const wg = el('g', {class:'well-node', id:'well-'+w.id, tabindex:'0', role:'button', 'aria-label':'Скважина '+w.id+', куст '+w.cluster}, nodeLayer);
+    el('circle', {class:'well-ring', cx:p.x, cy:p.y, r:26, fill:'none', stroke:'transparent', 'stroke-width':3}, wg);
+    el('circle', {class:'well-body', cx:p.x, cy:p.y, r:20, fill:'#22334a', stroke:'#5aa9ff', 'stroke-width':2.5}, wg);
+    const lbl = el('text', {x:p.x, y:p.y+5, 'text-anchor':'middle', fill:'#e8eef7', 'font-size':13, 'font-weight':800}, wg);
+    lbl.textContent = w.id;
+    const st = el('text', {class:'well-state', x:p.x, y:p.y+40, 'text-anchor':'middle', fill:'#93a4bb', 'font-size':11}, wg);
+    st.textContent = '';
+    el('path', {id:'flow-well-'+w.id, class:'flow', d:`M ${p.x} ${p.y} L ${CLUSTER_POS[w.cluster].x} ${CLUSTER_POS[w.cluster].y}`, stroke:'#7f8fa6','stroke-width':4, opacity:.3}, flowLayer);
+    wg.addEventListener('click', ()=>selectWell(w.id));
+    wg.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault(); selectWell(w.id);} });
+  }
+
+  const fg = el('g', {id:'facility'}, nodeLayer);
+  el('rect', {id:'facRect', x:FACILITY.x-70, y:FACILITY.y-70, width:140, height:140, rx:16, fill:'#1b2a3f', stroke:'#5aa9ff', 'stroke-width':2}, fg);
+  const ft = el('text', {x:FACILITY.x, y:FACILITY.y-30, 'text-anchor':'middle', fill:'#e8eef7', 'font-size':13, 'font-weight':800}, fg);
+  ft.textContent = 'УСТАНОВКА';
+  const ft2 = el('text', {x:FACILITY.x, y:FACILITY.y-12, 'text-anchor':'middle', fill:'#93a4bb', 'font-size':11}, fg);
+  ft2.textContent = 'ПОДГОТОВКИ';
+  const fcap = el('text', {id:'facCap', x:FACILITY.x, y:FACILITY.y+14, 'text-anchor':'middle', fill:'#5aa9ff', 'font-size':12, 'font-weight':700}, fg);
+  fcap.textContent = '540 м³/сут';
+  const fcap2 = el('text', {id:'facCap2', x:FACILITY.x, y:FACILITY.y+34, 'text-anchor':'middle', fill:'#93a4bb', 'font-size':11}, fg);
+  fcap2.textContent = 'жидкость';
+
+  const og = el('g', {id:'oilOut'}, nodeLayer);
+  el('rect', {x:OIL_OUT.x-60, y:OIL_OUT.y-34, width:120, height:68, rx:12, fill:'#2a2416', stroke:'#e0a13a', 'stroke-width':2}, og);
+  const ot = el('text', {x:OIL_OUT.x, y:OIL_OUT.y-8, 'text-anchor':'middle', fill:'#e0a13a', 'font-size':12, 'font-weight':800}, og);
+  ot.textContent = 'ТОВАРНАЯ';
+  const ot2 = el('text', {x:OIL_OUT.x, y:OIL_OUT.y+8, 'text-anchor':'middle', fill:'#e0a13a', 'font-size':12, 'font-weight':800}, og);
+  ot2.textContent = 'НЕФТЬ';
+  const ot3 = el('text', {id:'oilOutVal', x:OIL_OUT.x, y:OIL_OUT.y+26, 'text-anchor':'middle', fill:'#f0d9a8', 'font-size':11}, og);
+  ot3.textContent = '';
+
+  const wg2 = el('g', {id:'waterOut'}, nodeLayer);
+  el('rect', {id:'waterRect', x:WATER_OUT.x-60, y:WATER_OUT.y-34, width:120, height:68, rx:12, fill:'#12242f', stroke:'#3aa0e0', 'stroke-width':2}, wg2);
+  const wt = el('text', {x:WATER_OUT.x, y:WATER_OUT.y-8, 'text-anchor':'middle', fill:'#3aa0e0', 'font-size':12, 'font-weight':800}, wg2);
+  wt.textContent = 'УТИЛИЗАЦИЯ';
+  const wt2 = el('text', {x:WATER_OUT.x, y:WATER_OUT.y+8, 'text-anchor':'middle', fill:'#3aa0e0', 'font-size':12, 'font-weight':800}, wg2);
+  wt2.textContent = 'ВОДЫ';
+  const wt3 = el('text', {id:'waterOutVal', x:WATER_OUT.x, y:WATER_OUT.y+26, 'text-anchor':'middle', fill:'#bfe3f7', 'font-size':11}, wg2);
+  wt3.textContent = '';
+  const wcap = el('text', {id:'waterCapTxt', x:WATER_OUT.x, y:WATER_OUT.y+52, 'text-anchor':'middle', fill:'#93a4bb', 'font-size':11}, wg2);
+  wcap.textContent = 'лимит 240 м³/сут';
+  const wflag = el('text', {id:'waterFlag', x:WATER_OUT.x, y:WATER_OUT.y-46, 'text-anchor':'middle', fill:'#ff5d5d', 'font-size':11, 'font-weight':800}, wg2);
+  wflag.textContent = '';
+}
+
+function renderScene(){
+  const c = state.year.months[state.month-1];
+  const sel = state.selectedWell;
+
+  for (const w of WELLS){
+    const st = c.states[w.id];
+    const g = document.getElementById('well-'+w.id);
+    const body = g.querySelector('.well-body');
+    const stateTxt = g.querySelector('.well-state');
+    let color, label;
+    if (st.status === 'stop'){ color = '#ff5d5d'; label = 'ГТМ'; }
+    else if (st.limited){ color = '#f5b02e'; label = 'огранич.'; }
+    else { color = '#2fd07a'; label = 'работает'; }
+    body.setAttribute('stroke', color);
+    body.setAttribute('fill', st.status==='stop' ? '#3a1f26' : '#22334a');
+    stateTxt.textContent = label;
+    stateTxt.setAttribute('fill', color);
+    g.classList.toggle('sel', sel === w.id);
+    g.querySelector('.well-ring').setAttribute('stroke', sel===w.id ? '#ffffff' : 'transparent');
+    g.setAttribute('aria-label', 'Скважина '+w.id+', куст '+w.cluster+', '+label);
+
+    const line = document.getElementById('flow-well-'+w.id);
+    const active = st.status==='work' && st.actLiq > 0.001;
+    line.setAttribute('opacity', active ? 0.95 : 0.18);
+    line.setAttribute('stroke', st.status==='stop' ? '#ff5d5d' : (st.limited ? '#f5b02e' : '#2fd07a'));
+    line.setAttribute('stroke-width', active ? 5 : 3);
+    line.classList.toggle('anim', active);
+    line.classList.toggle('slow', active && st.actLiq < 40);
+    line.classList.toggle('fast', active && st.actLiq > 90);
+  }
+
+  for (const cl of CLUSTERS){
+    const wells = WELLS.filter(w=>w.cluster===cl);
+    let sum = 0, anyLim = false;
+    for (const w of wells){ const st=c.states[w.id]; sum += st.actLiq; if(st.limited) anyLim=true; }
+    const line = document.getElementById('flow-cluster-'+cl);
+    const active = sum > 0.001;
+    line.setAttribute('opacity', active ? 0.95 : 0.18);
+    line.setAttribute('stroke', anyLim ? '#f5b02e' : (active ? '#2fd07a' : '#7f8fa6'));
+    line.setAttribute('stroke-width', active ? 7 : 4);
+    line.classList.toggle('anim', active);
+    line.classList.toggle('slow', active && sum < 80);
+    line.classList.toggle('fast', active && sum > 180);
+  }
+
+  const oilLine = document.getElementById('flow-oil');
+  const waterLine = document.getElementById('flow-water');
+  const oilActive = c.actOil > 0.001, waterActive = c.actWater > 0.001;
+  oilLine.setAttribute('opacity', oilActive ? 0.95 : 0.18);
+  oilLine.classList.toggle('anim', oilActive);
+  waterLine.setAttribute('opacity', waterActive ? 0.95 : 0.18);
+  waterLine.classList.toggle('anim', waterActive);
+  waterLine.classList.toggle('slow', waterActive && c.actWater < 100);
+  waterLine.classList.toggle('fast', waterActive && c.actWater > 200);
+
+  document.getElementById('oilOutVal').textContent = nf(c.actOil,1) + ' т/сут';
+  document.getElementById('waterOutVal').textContent = nf(c.actWater,1) + ' м³/сут';
+  document.getElementById('facCap').textContent = nf(c.actLiq,1) + ' / 540 м³/сут';
+  document.getElementById('facCap').setAttribute('fill', c.limiter==='liquid' ? '#f5b02e' : '#5aa9ff');
+  document.getElementById('facRect').setAttribute('stroke', c.limiter==='liquid' ? '#f5b02e' : '#5aa9ff');
+  document.getElementById('facRect').setAttribute('stroke-width', c.limiter==='liquid' ? 4 : 2);
+
+  // узел утилизации: показываем действующий лимит и нехватку мощности
+  const summerActive = state.summer && SUMMER_MONTHS.indexOf(state.month) >= 0;
+  document.getElementById('waterCapTxt').textContent = 'лимит ' + c.wcap + ' м³/сут' + (summerActive ? ' (лето)' : '');
+  document.getElementById('waterCapTxt').setAttribute('fill', summerActive ? '#f5b02e' : '#93a4bb');
+  const waterShort = c.limiter === 'water';
+  document.getElementById('waterRect').setAttribute('stroke', waterShort ? '#ff5d5d' : '#3aa0e0');
+  document.getElementById('waterRect').setAttribute('stroke-width', waterShort ? 4 : 2);
+  document.getElementById('waterFlag').textContent = waterShort ? 'НЕ ХВАТАЕТ МОЩНОСТИ' : '';
+
+  if (sel){
+    const w = WELL_BY_ID[sel];
+    const line = document.getElementById('flow-well-'+sel);
+    line.setAttribute('stroke-width', 7);
+    line.setAttribute('opacity', 1);
+    const cl = document.getElementById('flow-cluster-'+w.cluster);
+    cl.setAttribute('stroke-width', 9);
+    cl.setAttribute('opacity', 1);
+  }
+}
+
+/* ===================== ПАНЕЛИ ===================== */
+function renderWellPanel(){
+  const box = document.getElementById('wellPanel');
+  const c = state.year.months[state.month-1];
+  if (!state.selectedWell){
+    box.innerHTML = '<p style="color:var(--muted);margin:0;font-size:13px;line-height:1.5">Выберите скважину на сцене или в списке ниже. Показаны состояние, причина простоя или ограничения и путь продукции до установки.</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">' +
+      WELLS.map(w=>{const st=c.states[w.id]; const cls = st.status==='stop'?'stop':(st.limited?'warn':'ok');
+        return '<button class="btn small" data-well="'+w.id+'" aria-label="Открыть скважину '+w.id+'"><span class="dot '+cls+'" style="margin-right:6px"></span>'+w.id+'</button>';}).join('') + '</div>';
+    box.querySelectorAll('button[data-well]').forEach(b=>b.addEventListener('click',()=>selectWell(b.dataset.well)));
+    return;
+  }
+  const w = WELL_BY_ID[state.selectedWell];
+  const st = c.states[w.id];
+  let badge, reason;
+  if (st.status === 'stop'){
+    badge = '<span class="badge stop">Остановлена — ГТМ</span>';
+    reason = '<div class="reason stop"><b>Причина простоя:</b> в месяце запланирована работа ' + st.work.code + ' «' + st.work.name + '». Скважина полностью остановлена на месяц; с начала следующего месяца к базе добавляется прирост жидкости ' + signed(st.work.dLiq,0) + ' м³/сут и изменение доли воды ' + signed(st.work.dWf,0) + ' п.п.</div>';
+  } else if (st.limited){
+    badge = '<span class="badge warn">Ограничена отбором</span>';
+    reason = '<div class="reason"><b>Причина ограничения:</b> ' + (c.limiter==='liquid' ? 'установка подготовки принимает 540 м³/сут жидкости' : 'утилизация принимает ' + c.wcap + ' м³/сут воды' + (state.summer && SUMMER_MONTHS.indexOf(state.month)>=0 ? ' (летний лимит)' : '')) + ' — общий коэффициент отбора ' + nf(c.k,4) + '. Поток скважины умножен на этот коэффициент.</div>';
+  } else {
+    badge = '<span class="badge ok">Работает, полный отбор</span>';
+    reason = '<div class="reason ok"><b>Ограничений нет:</b> суммарные потоки ниже лимитов установки и утилизации, коэффициент отбора 1,000.</div>';
+  }
+  const appliedTxt = (st.applied && st.applied.length) ? st.applied.map(a=>a.code+' «'+a.name+'»').join(', ') : 'нет';
+  box.innerHTML =
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+      '<div><div class="big">Скв. ' + w.id + '</div><div style="color:var(--muted);font-size:12px">Куст ' + w.cluster + '</div></div>' + badge +
+    '</div>' +
+    '<dl class="kv">' +
+      '<dt>Базовая жидкость</dt><dd>' + nf(st.base,2) + ' м³/сут</dd>' +
+      '<dt>Потенциал жидкости</dt><dd>' + nf(st.liquid,2) + ' м³/сут</dd>' +
+      '<dt>Фактическая жидкость</dt><dd>' + nf(st.actLiq,2) + ' м³/сут</dd>' +
+      '<dt>Доля воды</dt><dd>' + pct(st.wf) + '</dd>' +
+      '<dt>Фактическая вода</dt><dd>' + nf(st.actWater,2) + ' м³/сут</dd>' +
+      '<dt>Нефть</dt><dd>' + nf(st.actOil,2) + ' т/сут</dd>' +
+      '<dt>Нефть за месяц</dt><dd>' + nf(st.actOil*c.days,2) + ' т</dd>' +
+      '<dt>Потери за месяц</dt><dd style="color:' + (st.lossOil>0?'var(--warn)':'var(--muted)') + '">' + nf(st.lossOil*c.days,2) + ' т</dd>' +
+      '<dt>Применённые ГТМ</dt><dd style="font-weight:500">' + appliedTxt + '</dd>' +
+    '</dl>' + reason +
+    '<div style="margin-top:10px;font-size:12px;color:var(--muted)">Путь продукции: скв. ' + w.id + ' → куст ' + w.cluster + ' → установка подготовки → ' + (st.actOil>0?'товарная нефть':'—') + (st.actWater>0?' + утилизация воды':'') + '</div>' +
+    '<div style="margin-top:10px"><button class="btn small" id="clearSel" aria-label="Снять выбор скважины">Снять выбор</button></div>';
+  document.getElementById('clearSel').addEventListener('click', ()=>{ state.selectedWell=null; renderAll(); });
+}
+
+function renderLoadPanel(){
+  const c = state.year.months[state.month-1];
+  const box = document.getElementById('loadPanel');
+  const liqPct = Math.min(100, c.loadLiq*100);
+  const watPct = Math.min(100, c.loadWater*100);
+  const limTxt = c.limiter==='liquid' ? 'Ограничивает установка подготовки (жидкость)' : (c.limiter==='water' ? 'Ограничивает утилизация воды' : 'Ограничений нет — коэффициент 1,000');
+  const summerActive = state.summer && SUMMER_MONTHS.indexOf(state.month) >= 0;
+  box.innerHTML =
+    '<div class="loadrow">' +
+      '<div class="lbl"><span>Установка подготовки, жидкость</span><b>' + nf(c.actLiq,1) + ' / 540 м³/сут</b></div>' +
+      '<div class="bar ' + (c.limiter==='liquid'?'over':'') + '" role="img" aria-label="Загрузка установки подготовки ' + pct(c.loadLiq) + '"><i style="width:' + liqPct + '%"></i></div>' +
+      '<div class="lbl" style="margin-top:3px"><span>загрузка</span><b>' + pct(c.loadLiq) + '</b></div>' +
+    '</div>' +
+    '<div class="loadrow">' +
+      '<div class="lbl"><span>Утилизация воды' + (summerActive?' (летний лимит)':'') + '</span><b>' + nf(c.actWater,1) + ' / ' + c.wcap + ' м³/сут</b></div>' +
+      '<div class="bar water ' + (c.limiter==='water'?'over':'') + '" role="img" aria-label="Загрузка утилизации воды ' + pct(c.loadWater) + '"><i style="width:' + watPct + '%"></i></div>' +
+      '<div class="lbl" style="margin-top:3px"><span>загрузка</span><b>' + pct(c.loadWater) + '</b></div>' +
+    '</div>' +
+    '<div class="reason ' + (c.limiter==='none'?'ok':'') + '"><b>Ограничивает отбор:</b> ' + limTxt + '. Коэффициент отбора k = ' + nf(c.k,4) + '.</div>';
+}
+
+function renderBalancePanel(){
+  const c = state.year.months[state.month-1];
+  const box = document.getElementById('balancePanel');
+  const working = WELLS.filter(w=>c.states[w.id].status==='work').length;
+  box.innerHTML =
+    '<dl class="kv">' +
+      '<dt>Дней в месяце</dt><dd>' + c.days + '</dd>' +
+      '<dt>Работающих скважин</dt><dd>' + working + ' из 6</dd>' +
+      '<dt>Остановлено (ГТМ)</dt><dd>' + (6-working) + '</dd>' +
+      '<dt>Потенциал жидкости</dt><dd>' + nf(c.potLiq,2) + ' м³/сут</dd>' +
+      '<dt>Потенциал воды</dt><dd>' + nf(c.potWater,2) + ' м³/сут</dd>' +
+      '<dt>Фактическая жидкость</dt><dd>' + nf(c.actLiq,2) + ' м³/сут</dd>' +
+      '<dt>Фактическая вода</dt><dd>' + nf(c.actWater,2) + ' м³/сут</dd>' +
+      '<dt>Нефть</dt><dd>' + nf(c.actOil,2) + ' т/сут</dd>' +
+      '<dt>Нефть за месяц</dt><dd style="color:var(--oil)">' + nf(c.oilTons,2) + ' т</dd>' +
+      '<dt>Потери за месяц</dt><dd style="color:' + (c.lossTons>0?'var(--warn)':'var(--muted)') + '">' + nf(c.lossTons,2) + ' т</dd>' +
+      '<dt>Вода за месяц</dt><dd>' + nf(c.waterTons,2) + ' м³</dd>' +
+    '</dl>';
+}
+
+/* ===================== ГРАФИК: ТРИ ВАРИАНТА ===================== */
+function renderChart(){
+  const svg = document.getElementById('chart');
+  svg.innerHTML = '';
+  const W = 900, H = 320, L = 64, R = 20, T = 20, B = 44;
+  const iw = W-L-R, ih = H-T-B;
+  const s1 = state.v1.months.map(m=>m.oilTons);
+  const s2 = state.v2.months.map(m=>m.oilTons);
+  const s3 = state.v3 ? state.v3.months.map(m=>m.oilTons) : null;
+  const base = state.baseline.months.map(m=>m.oilTons);
+  const all = s1.concat(s2, base, s3 || []);
+  const maxV = Math.max.apply(null, all) * 1.1 || 1;
+  const x = i => L + (iw/12)*(i+0.5);
+  const y = v => T + ih - (v/maxV)*ih;
+
+  for (let i=0;i<=4;i++){
+    const v = maxV*i/4;
+    el('line', {x1:L, y1:y(v), x2:W-R, y2:y(v), stroke:'#2b3d55', 'stroke-width':1}, svg);
+    const t = el('text', {x:L-8, y:y(v)+4, 'text-anchor':'end', fill:'#93a4bb', 'font-size':11}, svg);
+    t.textContent = nf0(v);
+  }
+  for (let i=0;i<12;i++){
+    const t = el('text', {x:x(i), y:H-16, 'text-anchor':'middle', fill: i===state.month-1 ? '#f5b02e' : '#93a4bb', 'font-size':11, 'font-weight': i===state.month-1?800:400}, svg);
+    t.textContent = MONTH_SHORT[i];
+  }
+  const bw = iw/12;
+  el('rect', {x:L+bw*(state.month-1), y:T, width:bw, height:ih, fill:'#f5b02e', opacity:.08}, svg);
+  // летняя зона
+  el('rect', {x:L+bw*6, y:T, width:bw*3, height:ih, fill:'#3aa0e0', opacity:.05}, svg);
+  const st = el('text', {x:L+bw*7.5, y:T+12, 'text-anchor':'middle', fill:'#3aa0e0', 'font-size':10, opacity:.8}, svg);
+  st.textContent = 'лето';
+
+  const line = (arr, color, dash, width) => {
+    let d = '';
+    arr.forEach((v,i)=>{ d += (i?' L ':'M ') + x(i) + ' ' + y(v); });
+    el('path', {d, fill:'none', stroke:color, 'stroke-width':width, 'stroke-dasharray':dash||'none'}, svg);
+  };
+  line(base, '#93a4bb', '5 5', 1.5);
+  line(s1, '#5aa9ff', null, 2.5);
+  line(s2, '#f5b02e', null, 2.5);
+  if (s3) line(s3, '#b07cff', '7 4', 2.5);
+
+  // точки на выбранном месяце
+  const dot = (arr, color) => {
+    if (!arr) return;
+    el('circle', {cx:x(state.month-1), cy:y(arr[state.month-1]), r:4, fill:color, stroke:'#0d1420', 'stroke-width':1.5}, svg);
+  };
+  dot(s1, '#5aa9ff'); dot(s2, '#f5b02e'); dot(s3, '#b07cff');
+
+  const t = el('text', {x:x(state.month-1), y:y(Math.max(s1[state.month-1], s2[state.month-1], s3?s3[state.month-1]:0))-10, 'text-anchor':'middle', fill:'#e8eef7', 'font-size':11, 'font-weight':800}, svg);
+  t.textContent = nf0(s2[state.month-1]) + ' т';
+}
+
+/* ===================== ИТОГИ И ПРЕДЛОЖЕНИЕ ===================== */
+function renderTotals(){
+  const box = document.getElementById('totals');
+  const t1 = state.v1.total, t2 = state.v2.total, t3 = state.v3 ? state.v3.total : null;
+  box.innerHTML =
+    '<div class="tot"><div class="t">1 · обычные мощности</div><div class="v" style="color:#5aa9ff">' + nf(t1,2) + ' т</div><div class="d">ваш календарь</div></div>' +
+    '<div class="tot"><div class="t">2 · летнее ограничение</div><div class="v" style="color:#f5b02e">' + nf(t2,2) + ' т</div><div class="d">' + signed(t2-t1,2) + ' т к варианту 1</div></div>' +
+    '<div class="tot" style="grid-column:1/-1"><div class="t">3 · перенос одной работы</div><div class="v" style="color:#b07cff">' + (t3===null ? '—' : nf(t3,2) + ' т') + '</div><div class="d">' + (t3===null ? 'нет допустимого переноса' : signed(t3-t2,2) + ' т к варианту 2 · ' + signed(t3-t1,2) + ' т к варианту 1') + '</div></div>';
+}
+
+function renderProposal(){
+  const box = document.getElementById('proposalBox');
+  const p = state.proposal;
+  if (!p){
+    box.innerHTML = '<div class="prop"><b>Перенос не найден.</b> В календаре нет запланированных работ или нет свободного месяца для переноса — предложение отсутствует.</div>';
+    return;
+  }
+  const gain = p.total - state.v2.total;
+  const vs1 = p.total - state.v1.total;
+  const w = WORK_BY_CODE[p.code];
+  let verdict;
+  if (gain > TIE_EPS) verdict = '<span style="color:var(--ok)">перенос улучшает результат</span>';
+  else if (gain < -TIE_EPS) verdict = '<span style="color:var(--stop)">перенос ухудшает результат — не рекомендуется</span>';
+  else verdict = '<span style="color:var(--muted)">перенос не меняет результат (в пределах 0,000001 т)</span>';
+  box.innerHTML =
+    '<div class="prop">' +
+      '<div style="font-weight:800;margin-bottom:6px;color:var(--v3)">Лучший перенос при летнем ограничении</div>' +
+      '<div class="row"><span>Работа</span><b>' + p.code + ' · ' + w.name + ' · скв. ' + w.well + '</b></div>' +
+      '<div class="row"><span>Старый месяц</span><b>' + MONTH_NAMES[p.from-1] + '</b></div>' +
+      '<div class="row"><span>Новый месяц</span><b>' + MONTH_NAMES[p.to-1] + '</b></div>' +
+      '<div class="row"><span>Выигрыш к варианту 2</span><b style="color:' + (gain>0?'var(--ok)':(gain<0?'var(--stop)':'var(--muted)')) + '">' + signed(gain,2) + ' т</b></div>' +
+      '<div class="row"><span>Разница с вариантом 1</span><b>' + signed(vs1,2) + ' т</b></div>' +
+      '<div class="row"><span>Оценка</span><b>' + verdict + '</b></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="btn small" id="showProp" aria-label="Показать предложение на схеме">Показать на схеме</button>' +
+        '<button class="btn small primary" id="applyProp" aria-label="Применить предложенный перенос к календарю">Применить</button>' +
+      '</div>' +
+    '</div>';
+  document.getElementById('showProp').addEventListener('click', ()=>{
+    state.viewMode = 'proposal'; recompute(); renderAll();
+    document.getElementById('live').textContent = 'Показано предложение: работа ' + p.code + ' перенесена с ' + MONTH_NAMES[p.from-1] + ' на ' + MONTH_NAMES[p.to-1] + '.';
+  });
+  document.getElementById('applyProp').addEventListener('click', ()=>{
+    const np = Object.assign({}, p.plan);
+    state.viewMode = 'plan';
+    applyPlan(np, 'Перенос ' + p.code + ' на ' + MONTH_NAMES[p.to-1] + ' применён.');
+  });
+}
+
+function renderBanner(){
+  const box = document.getElementById('viewBanner');
+  if (state.viewMode !== 'proposal' || !state.proposal){
+    box.innerHTML = '';
+    return;
+  }
+  const p = state.proposal;
+  box.innerHTML = '<div class="banner"><div class="bt">Просмотр предложения: работа <b>' + p.code + ' · ' + WORK_BY_CODE[p.code].name + '</b> перенесена с <b>' + MONTH_NAMES[p.from-1] + '</b> на <b>' + MONTH_NAMES[p.to-1] + '</b>. Сравнение трёх вариантов сохранено.</div>' +
+    '<div class="acts"><button class="btn small primary" id="bannerApply" aria-label="Применить предложенный перенос">Применить</button>' +
+    '<button class="btn small" id="bannerBack" aria-label="Вернуться к моему календарю">Вернуться к моему календарю</button></div></div>';
+  document.getElementById('bannerApply').addEventListener('click', ()=>{
+    const np = Object.assign({}, p.plan); state.viewMode='plan';
+    applyPlan(np, 'Перенос ' + p.code + ' на ' + MONTH_NAMES[p.to-1] + ' применён.');
+  });
+  document.getElementById('bannerBack').addEventListener('click', ()=>{ state.viewMode='plan'; recompute(); renderAll(); });
+}
+
+/* ===================== ПОТЕРИ ===================== */
+function renderLossPanel(){
+  const box = document.getElementById('lossPanel');
+  const y = state.year;
+  const c = y.months[state.month-1];
+  const variantName = state.viewMode==='proposal' ? 'предложение' : 'мой календарь';
+  let rows = '';
+  let totalM = 0, totalY = 0;
+  for (const w of WELLS){
+    const m = c.states[w.id].lossOil * c.days;
+    const yr = y.lossByWell[w.id];
+    totalM += m; totalY += yr;
+    rows += '<tr><td>' + w.id + ' · ' + w.cluster + '</td><td class="num' + (m>0?'':' zero') + '">' + nf(m,2) + '</td><td class="num' + (yr>0?'':' zero') + '">' + nf(yr,2) + '</td></tr>';
+  }
+  rows += '<tr class="total"><td>Итого</td><td class="num">' + nf(totalM,2) + '</td><td class="num">' + nf(totalY,2) + '</td></tr>';
+  box.innerHTML =
+    '<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Активный вариант: <b style="color:var(--text)">' + variantName + '</b>' + (state.summer?' · летний лимит включён':' · обычные мощности') + '. Время ремонта уже учтено в потенциале.</div>' +
+    '<table class="loss" aria-label="Потери нефти по скважинам за ' + MONTH_NAMES[state.month-1] + ' и за год">' +
+      '<thead><tr><th>Скважина</th><th style="text-align:right">' + MONTH_SHORT[state.month-1] + ', т</th><th style="text-align:right">Год, т</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table>';
+}
+
+function renderSummerLossPanel(){
+  const box = document.getElementById('summerLossPanel');
+  const plan = activePlan();
+  const withSummer = yearCalc(plan, true);
+  const withoutSummer = yearCalc(plan, false);
+  const diff = withoutSummer.total - withSummer.total;
+  const byWell = {};
+  let sum = 0;
+  for (const w of WELLS){
+    const d = withoutSummer.lossByWell[w.id] - withSummer.lossByWell[w.id];
+    byWell[w.id] = d; sum += d;
+  }
+  let rows = '';
+  for (const w of WELLS){
+    rows += '<tr><td>' + w.id + ' · ' + w.cluster + '</td><td class="num' + (byWell[w.id]>0?'':' zero') + '">' + nf(byWell[w.id],2) + '</td></tr>';
+  }
+  rows += '<tr class="total"><td>Итого</td><td class="num">' + nf(sum,2) + '</td></tr>';
+  box.innerHTML =
+    '<div style="font-size:12.5px;line-height:1.5;margin-bottom:8px">На том же календаре летнее снижение лимита (170 вместо 240 м³/сут в июле–сентябре) отнимает за год <b style="color:var(--warn)">' + nf(diff,2) + ' т</b> нефти.</div>' +
+    '<table class="loss" aria-label="Потери из-за летнего снижения лимита по скважинам">' +
+      '<thead><tr><th>Скважина</th><th style="text-align:right">Потеря за год, т</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table>';
+}
+
+/* ===================== КАЛЕНДАРЬ ===================== */
+function renderCalendar(){
+  const cal = document.getElementById('cal');
+  cal.innerHTML = '';
+  const shownPlan = activePlan();
+  for (let m=1;m<=12;m++){
+    const cell = document.createElement('div');
+    cell.className = 'cell' + (m===state.month?' cur':'') + (state.summer && SUMMER_MONTHS.indexOf(m)>=0 ? ' summer':'');
+    cell.setAttribute('aria-label', MONTH_NAMES[m-1] + ', ' + DAYS[m-1] + ' дней' + (state.summer && SUMMER_MONTHS.indexOf(m)>=0 ? ', летний лимит воды 170 м³/сут' : ''));
+    const code = Object.keys(shownPlan).find(c=>shownPlan[c]===m);
+    let inner = '<div class="m">' + MONTH_SHORT[m-1].toUpperCase() + ' · ' + DAYS[m-1] + ' дн.</div>';
+    if (code){
+      const w = WORK_BY_CODE[code];
+      inner += '<div class="work"><button data-del="'+code+'" aria-label="Удалить работу '+code+' из '+MONTH_NAMES[m-1]+'">✕</button><b>' + code + ' · скв. ' + w.well + '</b>' + w.name + '<div class="cost">' + w.cost + ' у.е.</div>' +
+        '<div class="shift"><button data-shift="'+code+'" data-dir="-1" aria-label="Перенести работу '+code+' на месяц раньше">◀</button><button data-shift="'+code+'" data-dir="1" aria-label="Перенести работу '+code+' на месяц позже">▶</button></div></div>';
+    } else {
+      const free = WORKS.filter(w=>shownPlan[w.code]===undefined);
+      if (free.length){
+        inner += '<div class="empty"><button class="addbtn" data-add="'+m+'" aria-label="Добавить работу в '+MONTH_NAMES[m-1]+'">+ работа</button></div>';
+      } else {
+        inner += '<div class="empty">свободно</div>';
+      }
+    }
+    cell.innerHTML = inner;
+    cal.appendChild(cell);
+  }
+  cal.querySelectorAll('button[data-del]').forEach(b=>b.addEventListener('click',()=>deleteWork(b.dataset.del)));
+  cal.querySelectorAll('button[data-shift]').forEach(b=>b.addEventListener('click',()=>shiftWork(b.dataset.shift, parseInt(b.dataset.dir,10))));
+  cal.querySelectorAll('button[data-add]').forEach(b=>b.addEventListener('click',()=>openAdd(parseInt(b.dataset.add,10))));
+
+  const cost = Object.keys(state.plan).reduce((s,c)=>s+WORK_BY_CODE[c].cost,0);
+  document.getElementById('budget').innerHTML = 'Бюджет: <b>' + cost + ' / ' + BUDGET + '</b> у.е. · работ: <b>' + Object.keys(state.plan).length + ' / 4</b>';
+
+  const wl = document.getElementById('worklist');
+  wl.innerHTML = '';
+  for (const w of WORKS){
+    const chip = document.createElement('div');
+    chip.className = 'wchip';
+    let opts = '<option value="0">— не в плане —</option>';
+    for (let m=1;m<=12;m++) opts += '<option value="'+m+'"'+(state.plan[w.code]===m?' selected':'')+'>'+MONTH_NAMES[m-1]+'</option>';
+    chip.innerHTML = '<span class="nm">' + w.code + '</span><span>' + w.name + ' · скв. ' + w.well + ' · ' + w.cost + ' у.е.</span>' +
+      '<select data-code="'+w.code+'" aria-label="Месяц работы '+w.code+' — '+w.name+' по скважине '+w.well+'">' + opts + '</select>';
+    wl.appendChild(chip);
+  }
+  wl.querySelectorAll('select[data-code]').forEach(s=>s.addEventListener('change',()=>setWorkMonth(s.dataset.code, parseInt(s.value,10))));
+}
+
+function showMsg(text, ok){
+  const m = document.getElementById('calMsg');
+  m.textContent = text;
+  m.className = 'msg show ' + (ok?'ok':'err');
+  document.getElementById('live').textContent = text;
+}
+
+function applyPlan(newPlan, okText){
+  const v = validatePlan(newPlan);
+  if (!v.ok){ renderCalendar(); showMsg('План не принят: ' + v.reason + ' Последний допустимый план сохранён.', false); return false; }
+  state.plan = newPlan;
+  state.viewMode = 'plan';
+  recompute();
+  renderAll();
+  showMsg(okText || ('План обновлён. Стоимость ' + v.cost + ' из ' + BUDGET + ' у.е.'), true);
+  return true;
+}
+
+function setWorkMonth(code, month){
+  const np = Object.assign({}, state.plan);
+  if (month === 0) delete np[code]; else np[code] = month;
+  applyPlan(np);
+}
+function deleteWork(code){
+  const np = Object.assign({}, state.plan); delete np[code]; applyPlan(np);
+}
+function shiftWork(code, dir){
+  const cur = state.plan[code];
+  if (cur === undefined) return;
+  const target = cur + dir;
+  if (target < 1 || target > 12){ showMsg('Работа ' + code + ' уже на границе года — перенос невозможен.', false); return; }
+  const np = Object.assign({}, state.plan); np[code] = target; applyPlan(np);
+}
+
+let addMonth = null;
+function openAdd(m){
+  addMonth = m;
+  const free = WORKS.filter(w=>state.plan[w.code]===undefined);
+  const box = document.getElementById('addBox');
+  box.innerHTML = '<div class="addpanel" role="group" aria-label="Добавить работу в '+MONTH_NAMES[m-1]+'">' +
+    '<b>Добавить в ' + MONTH_NAMES[m-1] + ':</b> ' +
+    free.map(w=>'<button class="btn small" data-pick="'+w.code+'" aria-label="Добавить работу '+w.code+' — '+w.name+' по скважине '+w.well+' в '+MONTH_NAMES[m-1]+'">'+w.code+' · скв. '+w.well+' · '+w.cost+' у.е.</button>').join(' ') +
+    ' <button class="btn small" data-cancel="1" aria-label="Отменить добавление работы">Отмена</button></div>';
+  box.style.display = 'block';
+  box.querySelectorAll('button[data-pick]').forEach(b=>b.addEventListener('click',()=>{
+    const np = Object.assign({}, state.plan); np[b.dataset.pick] = addMonth; closeAdd(); applyPlan(np);
+  }));
+  box.querySelector('button[data-cancel]').addEventListener('click', closeAdd);
+}
+function closeAdd(){ const box = document.getElementById('addBox'); box.style.display='none'; box.innerHTML=''; addMonth = null; }
+
+/* ===================== МЕСЯЦ И АНИМАЦИЯ ===================== */
+function setMonth(m){
+  state.month = Math.min(12, Math.max(1, m));
+  document.getElementById('monthSel').value = String(state.month);
+  document.getElementById('monthRange').value = String(state.month);
+  document.getElementById('monthName').textContent = MONTH_NAMES[state.month-1];
+  document.getElementById('monthDays').textContent = DAYS[state.month-1] + ' дн.';
+  renderAll();
+}
+
+function renderAll(){
+  renderBanner();
+  renderScene();
+  renderWellPanel();
+  renderLoadPanel();
+  renderBalancePanel();
+  renderChart();
+  renderTotals();
+  renderProposal();
+  renderLossPanel();
+  renderSummerLossPanel();
+  renderCalendar();
+}
+
+function selectWell(id){
+  state.selectedWell = id;
+  renderAll();
+  const c = state.year.months[state.month-1];
+  const st = c.states[id];
+  document.getElementById('live').textContent = 'Скважина ' + id + ': ' + (st.status==='stop'?'остановлена, ГТМ':(st.limited?'ограничена отбором':'работает, полный отбор')) + '. Нефть ' + nf(st.actOil,2) + ' т/сут.';
+}
+
+function play(){
+  if (state.playing) return;
+  state.playing = true;
+  document.getElementById('playBtn').disabled = true;
+  document.getElementById('stopBtn').disabled = false;
+  if (state.month === 12) setMonth(1);
+  state.timer = setInterval(()=>{
+    if (state.month >= 12){ stopPlay(); return; }
+    setMonth(state.month + 1);
+  }, 1400);
+}
+function stopPlay(){
+  state.playing = false;
+  clearInterval(state.timer);
+  state.timer = null;
+  document.getElementById('playBtn').disabled = false;
+  document.getElementById('stopBtn').disabled = true;
+}
+
+/* ===================== ИНИЦИАЛИЗАЦИЯ ===================== */
+function init(){
+  const sel = document.getElementById('monthSel');
+  for (let m=1;m<=12;m++){
+    const o = document.createElement('option');
+    o.value = String(m); o.textContent = MONTH_NAMES[m-1];
+    sel.appendChild(o);
+  }
+  sel.addEventListener('change', ()=>{ stopPlay(); setMonth(parseInt(sel.value,10)); });
+  document.getElementById('monthRange').addEventListener('input', e=>{ stopPlay(); setMonth(parseInt(e.target.value,10)); });
+  document.getElementById('playBtn').addEventListener('click', play);
+  document.getElementById('stopBtn').addEventListener('click', stopPlay);
+  document.getElementById('overviewBtn').addEventListener('click', ()=>{ state.selectedWell = null; renderAll(); });
+  document.getElementById('clearBtn').addEventListener('click', ()=>applyPlan({}));
+  document.getElementById('resetBtn').addEventListener('click', ()=>applyPlan(Object.assign({}, DEFAULT_PLAN)));
+  document.getElementById('summerToggle').addEventListener('change', e=>{
+    state.summer = e.target.checked;
+    recompute();
+    renderAll();
+    document.getElementById('live').textContent = state.summer ? 'Летний лимит воды включён: июль–сентябрь 170 м³/сут.' : 'Летний лимит воды выключен: 240 м³/сут весь год.';
+  });
+
+  buildScene();
+  recompute();
+  setMonth(1);
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "base": "20a444340db20515cb18245010019931de5a5bdf",
+  "extra": {
+    "src/RNAssistant.Office/WebView/LocalBrowserAutomation.js": "04ef06146c93028df46f28553949faa2557fcf1a84f98e32905280cab7f549c3",
+    "tests/web/chromium-renderer.js": "f38a17b4188e64ddbad6057cfba900250c3aebc44feadbb4df10a7393bb9a87e",
+    "docs/testing/FIELD_SIMULATOR.md": "1b726ebc469679d624faa1085f19a55a7e7cb48409a2554bb2a201be1f97064c",
+    "evaluator/reference.json": "8dad4e472d2d16fc847de267621a4597e6e14ff52016f0f2ef69bcb17504b336"
+  },
+  "runtime": [
+    "RNAssistant.MockDemo/17.12.85-dev"
+  ],
+  "profile": {
+    "case": "field-year",
+    "model": "deepseek-v4.1-flash:cloud",
+    "context": 262144,
+    "maxOutputTokens": 32768,
+    "digest": "4ac3801a8d7e4cfdbc899090a136adf81dff821ccc600e0c9653e275000127ae",
+    "runtime": "8e71e113f184506e7464ead779a39b41392f1eada916d19223558a93e50ac11d",
+    "web": "4edb409c5ace6574c7864a7fe52aca610a07714111cbc34e4cbf7d0da545425e",
+    "driver": "0414d762e6f2dc7a3261242515c809bdd8a32d480e31a565963482abf4b20f6a",
+    "binary": "b63da3f6cbe2ea62359d066430507a86627a4b8d93230ffe05c9caceda626b57",
+    "total": 1000,
+    "participants": {
+      "plain": 1,
+      "solo": 1,
+      "team": 4
+    },
+    "secondsPerTurn": 3600,
+    "temperature": 0,
+    "topP": 1,
+    "directed": false
+  },
+  "publicPromptSHA256": [
+    "54fe9b68da2fbd4b36f12f040528531c06e542e8489dc8ae9f0809116c794460",
+    "7f47e35e9d14f3ed427e37b4d09a5b1f805c67274b7af235207c14670399565d"
+  ],
+  "ledger": {
+    "before": 454,
+    "after": 561,
+    "limit": 1000
+  }
+}
