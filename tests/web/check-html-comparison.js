@@ -51,8 +51,15 @@ async function check(browser, dir) {
     page.on('pageerror', error => report.errors.push(error.message));
     await page.goto(origin);
     const visible = () => page.locator('body').innerText();
-    const click = label => page.locator('button:visible, [role=button]:visible')
-      .filter({ hasText: new RegExp(label, 'i') }).click();
+    async function click(label) {
+      // A clickable well on the diagram may repeat the label of its control.
+      const exact = page.getByRole('button', { name: label, exact: true });
+      if (await exact.count() === 1) return exact.click();
+      const text = new RegExp(label, 'i');
+      const buttons = page.locator('button:visible').filter({ hasText: text });
+      if (await buttons.count()) return buttons.click();
+      return page.locator('[role=button]:visible').filter({ hasText: text }).click();
+    }
     async function inspect(action, mask, limit) {
       const wanted = expected(mask, limit).map(n => Number(n.toFixed(1)));
       const shown = totals(await visible());
