@@ -153,6 +153,7 @@ namespace RNAssistant.Harness
                 }
                 var reply = JObject.Parse(line);
                 if (reply["pageError"] != null) _reportPageError((string)reply["pageError"]);
+                if (reply["refusal"] != null) throw ExternalBrowserResourceProvider.Error((string)reply["error"], (string)reply["refusal"]);
                 if (reply["error"] != null) throw new InvalidOperationException((string)reply["error"]);
                 return reply["value"];
             }
@@ -161,8 +162,9 @@ namespace RNAssistant.Harness
 
             internal void RequireControl()
             {
-                if (Blocked || Manual || !Visible)
-                    throw new InvalidOperationException("Browser input requires a visible, unblocked page under agent control.");
+                if (Blocked) throw ExternalBrowserResourceProvider.Error("The previous Browser effect is unknown.", "browser_effect_unknown");
+                if (Manual) throw ExternalBrowserResourceProvider.Error("The user controls this page.", "browser_user_control");
+                if (!Visible) throw ExternalBrowserResourceProvider.Error("The Browser page is hidden or covered.", "browser_page_unavailable");
             }
 
             internal void RequirePreparation(string id, bool navigation)
@@ -348,12 +350,13 @@ namespace RNAssistant.Harness
             page.Invalidate();
             var read = await page.Send(new { method = "read", id = Guid.NewGuid().ToString("N"), region }, token);
             page.Read = read.ToObject<BrowserObservation>();
+            page.Read.Region = region;
             page.Read.CapturedUtc = DateTime.UtcNow;
             page.Read.SourceUrl = ExternalBrowserResourceProvider.SourceAddress(page.Content.Target.DisplayLocator);
             return new BrowserInspection {
                 Observation = page.Read,
                 Info = new BrowserReadInfo {
-                    Region = region ?? "Viewport", PageState = "ready", SemanticInputAvailable = page.Visible && !page.Manual && !page.Blocked,
+                    Region = region ?? "Viewport", PageState = page.Manual ? "manual" : "ready", SemanticInputAvailable = page.Visible && !page.Manual && !page.Blocked,
                     ImageUnavailable = "The test host supports semantic inspection, named clicks, key presses, reload and close."
                 }
             };

@@ -124,10 +124,50 @@ const { chromium } = require('playwright');
     const prepared = await invoke('prepare', 'stale', 'stale', { action: 'click', name: 'Загрузить' });
     assert.ok(Number.isFinite(prepared.value?.x), 'the exact observed button produces a native input point');
     await page.evaluate(() => document.getElementById('button').textContent = 'Changed');
-    assert.deepEqual(await invoke('admit', 'stale'), { refusal: 'browser_layout_changed' });
+    assert.deepEqual(await invoke('admit', 'stale'), { refusal: 'browser_element_stale' });
     const masked = await evaluate('__rnaLocalBrowser.privacy()');
     assert.equal(masked.safe, true);
     assert.equal(masked.masks.length, 3, 'editable controls and the password field are masked');
+    await page.evaluate(() => {
+      document.body.innerHTML = '<form><button type="submit">Применить</button></form>';
+    });
+    const apply = { action: 'click', name: 'Применить' };
+    await invoke('read', 'form');
+    // Insert additional semantic nodes *before* the button at every stage.
+    const insertCounter = () => page.evaluate(() => {
+      const counter = document.createElement('span');
+      counter.textContent = 'Счётчик';
+      document.body.prepend(counter);
+    });
+    await insertCounter();
+    assert.ok((await invoke('prepare', 'form', 'apply', apply)).value);
+    await insertCounter();
+    assert.ok((await invoke('admit', 'apply')).value);
+    await insertCounter();
+    await page.evaluate(() => { document.querySelector('button').style.transform = 'translateX(3px)'; });
+    assert.ok((await invoke('dispatch', 'apply')).value);
+    await page.evaluate(() => document.querySelector('button').setAttribute('formaction', '/other'));
+    assert.equal((await invoke('admit', 'apply')).refusal, 'browser_element_stale', 'same button now submits elsewhere');
+    await invoke('read', 'one');
+    await page.evaluate(() => document.querySelector('form').append(document.querySelector('button').cloneNode(true)));
+    assert.equal((await invoke('prepare', 'one', 'duplicate', apply)).refusal, 'browser_target_ambiguous');
+    await invoke('read', 'two');
+    await page.evaluate(() => document.querySelector('button:last-child').remove());
+    assert.equal((await invoke('prepare', 'two', 'remaining', apply)).refusal, 'browser_target_ambiguous',
+      'a formerly ambiguous observation cannot authorize the remaining button');
+    await page.evaluate(() => {
+      document.body.innerHTML = '<span>Показатель</span>'.repeat(165) + '<section aria-label="Стол"><button>Применить</button></section>';
+    });
+    assert.ok((await invoke('read', 'partial')).value.truncated);
+    assert.equal((await invoke('prepare', 'partial', 'apply', apply)).refusal, 'browser_observation_incomplete');
+    assert.equal((await invoke('read', 'scoped', 'Стол')).value.truncated, false);
+    assert.ok((await invoke('prepare', 'scoped', 'scoped-click', apply)).value);
+    await page.evaluate(() => {
+      const region = document.querySelector('section'), replacement = region.cloneNode(false);
+      replacement.append(region.firstElementChild);
+      region.replaceWith(replacement);
+    });
+    assert.equal((await invoke('admit', 'scoped-click')).refusal, 'browser_region_stale', 'same button moved to a replacement region');
     // The actual screenshot and native adapter share one CSS viewport revision.
     await page.evaluate(() => { document.body.innerHTML = '<button id="coordinate">По точке</button><p id="effect">До</p>'; document.getElementById('coordinate').onclick = () => document.getElementById('effect').textContent = 'После'; });
     await evaluate('new Promise(resolve=>requestAnimationFrame(resolve))');

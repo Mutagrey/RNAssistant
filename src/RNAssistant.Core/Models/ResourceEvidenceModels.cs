@@ -49,6 +49,18 @@ namespace RNAssistant.Core.Models
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public WorkspacePageSource WorkingPage { get; private set; }
 
+        // A live Browser read delivers an immutable snapshot. Only its exact
+        // text dependency can satisfy a request to inspect the same page again.
+        internal ResourceRef ExplicitBrowserReadSource()
+        {
+            if (BrowserOrigin != BrowserObservationOrigin.ExplicitRead || View != "text" || Dependencies.Count != 1 ||
+                ReadMetadata?.RequestedCoverage?.Kind != ResourceCoverageKinds.Whole || ReadMetadata.RepresentationComplete != true)
+                return null;
+            var source = Dependencies[0];
+            return source?.Kind == "immutable-snapshot" && source.View == View && source.Coverage.Kind == ResourceCoverageKinds.Whole
+                ? source.Resource : null;
+        }
+
         [JsonConstructor]
         public ResourceEvidence(string evidenceId, ResourceAuthorityScopeId scopeId,
             ResourceRef resource, string view, ResourceCoverage coverage, bool complete,

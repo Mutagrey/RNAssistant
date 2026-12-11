@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using RNAssistant.Core.Agent;
 using RNAssistant.Core.Models;
+using RNAssistant.Core.Services;
 using RNAssistant.Core.Storage;
 using RNAssistant.Core.Tools;
 using RNAssistant.Office.Contracts;
@@ -109,6 +110,13 @@ namespace RNAssistant.Harness
                 var snapshotTarget = (string)Newtonsoft.Json.Linq.JObject.Parse(read.Result.DataJson)["snapshotTarget"];
                 var historical = execute(ResourceToolCatalog.ReadToolId, new { target = snapshotTarget }, null);
                 AssertEqual(ToolExecutionOutcome.Ok, historical.Outcome, "captured facts can be reread");
+                var refresh = new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
+                    new ResourceIdentity(ResourceUri.Create("browser", session.Id, "page")), "text", args.target);
+                AssertTrue(refresh.IsSatisfiedBy(read.ResourceEvidence, null), "explicit inspection refreshes the exact live page");
+                AssertTrue(!refresh.IsSatisfiedBy(historical.ResourceEvidence, null), "retained snapshot cannot refresh ambiguous input");
+                var otherPage = new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
+                    new ResourceIdentity(ResourceUri.Create("browser", session.Id, "another-page")), "text", args.target);
+                AssertTrue(!otherPage.IsSatisfiedBy(read.ResourceEvidence, null), "the same label on another page cannot satisfy recovery");
                 AssertEqual(ToolExecutionOutcome.Error, execute(ExternalBrowserToolHandler.Fill, args, historical.ResourceEvidence).Outcome,
                     "historical reads cannot authorize live actions, even while that observation is still the latest");
                 AssertEqual(0, source.Preparations, "a historical read cannot reach native preparation");

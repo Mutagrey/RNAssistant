@@ -38,7 +38,7 @@ async function run() {
     async function invoke(method, ...args) {
       const response = await evaluate('globalThis.__rnaLocalBrowser.invoke(' +
         JSON.stringify(method) + ',' + JSON.stringify(args) + ')');
-      if (response.refusal) throw new Error(response.refusal);
+      if (response.refusal) throw Object.assign(new Error(response.refusal), { refusal: response.refusal });
       return response.value;
     }
     async function command(input) {
@@ -77,7 +77,10 @@ async function run() {
             if (!await invoke('focus', input.id)) throw Error('The prepared Browser element did not receive focus.');
             for (let index = 0; index < prepared.count; index++) await page.keyboard.press(prepared.key);
           } else if (prepared.action === 'click') {
-            await page.mouse.click(point.x, point.y);
+            await page.mouse.move(point.x, point.y);
+            await invoke('admit', input.id);
+            await page.mouse.down();
+            await page.mouse.up();
           } else throw Error('Unsupported prepared action');
           const until = performance.now() + (prepared.expect?.timeoutMs ?? 1000);
           for (;;) {
@@ -96,7 +99,7 @@ async function run() {
         if (resourceError) throw new Error(resourceError);
         process.stdout.write(JSON.stringify({ value, pageError }) + '\n');
       } catch (error) {
-        process.stdout.write(JSON.stringify({ error: error.message, pageError }) + '\n');
+        process.stdout.write(JSON.stringify({ error: error.message, refusal: error.refusal, pageError }) + '\n');
       } finally {
         pageError = undefined;
       }

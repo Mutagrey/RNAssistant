@@ -27,6 +27,15 @@
 `model-settings`, `model-navigation`, `chat-visuals`, `ui-lazy-runtime`,
 `chat-inspector` и `diagnostics-navigation`. Ниже сохранены датированные проверки.
 
+<a id="browser-dynamic-input"></a>
+
+## Ввод агента на динамическом дашборде — клик проверен в MockDemo, 2026-12-11
+
+В 17.12.86-dev общий Browser допускает клик по прежней однозначной цели при
+обновлении соседнего показателя. Открыты проверка в Windows/WebView2 и решение
+по предложенному удержанию стрелки.
+[Результаты](../browser/05_TEST_MATRIX.md#dynamic-dashboard) · [Контракт и предложение](../browser/03_CONTRACTS.md#agent-input-limits).
+
 ## Загрузка навыка после ручного подтверждения — 2026-12-11
 
 В ручной пробе P1 в Workspace вызов `core.skills.load` после подтверждения

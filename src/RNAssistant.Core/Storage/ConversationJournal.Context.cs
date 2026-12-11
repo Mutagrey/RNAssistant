@@ -336,17 +336,22 @@ namespace RNAssistant.Core.Storage
         private void ResolveContextRecovery(SqliteConnection db, SqliteTransaction tx, string chat, ChatMessage result, string operation)
         {
             ResolveNativeOperation(db, tx, chat, result, operation);
-            foreach (var evidence in result.ResourceEvidence ?? new List<ResourceEvidence>())
+            void Refreshed(string uri, string view, bool whole)
             {
-                var whole = evidence.Complete && evidence.Coverage.Kind == ResourceCoverageKinds.Whole;
-                var lines = evidence.Coverage.Kind == ResourceCoverageKinds.CharacterRange;
-                if (!whole && !lines) continue;
                 ClearContextRecovery(db, tx, chat, "retry=$refresh AND uri=$uri AND view=$view" +
                     (whole ? "" : " AND read_scope=$lines"), command => {
                         command.Parameters.AddWithValue("$refresh", (int)ToolRetryPolicy.RefreshRequired);
-                        command.Parameters.AddWithValue("$uri", evidence.Resource.Uri); command.Parameters.AddWithValue("$view", evidence.View);
+                        command.Parameters.AddWithValue("$uri", uri); command.Parameters.AddWithValue("$view", view);
                         if (!whole) command.Parameters.AddWithValue("$lines", (int)ToolRecoveryReadScope.RelevantLines);
                     });
+            }
+            foreach (var evidence in result.ResourceEvidence ?? new List<ResourceEvidence>())
+            {
+                var whole = evidence.Complete && evidence.Coverage.Kind == ResourceCoverageKinds.Whole;
+                if (whole || evidence.Coverage.Kind == ResourceCoverageKinds.CharacterRange)
+                    Refreshed(evidence.Resource.Uri, evidence.View, whole);
+                var live = evidence.ExplicitBrowserReadSource();
+                if (live != null) Refreshed(live.Uri, evidence.View, true);
             }
             var effect = result.ResourceEffect;
             if (effect == null) return;

@@ -127,7 +127,7 @@ namespace RNAssistant.Office.WebView
         private void Place(LocalBrowserPage page, BrowserBoundsDto bounds)
         {
             if (page.Bounds?.Matches(bounds) == true && page.Control.Visible == bounds.Visible) return;
-            page.Bounds = bounds; page.State.ViewportRevision++;
+            page.Bounds = bounds; page.PlacementChanged();
             page.HideAction();
             if (!bounds.Visible || !_parent.Visible || !_shell.Visible || bounds.ViewportWidth <= 0 || bounds.ViewportHeight <= 0) {
                 page.Control.Visible = false; return;
@@ -160,7 +160,7 @@ namespace RNAssistant.Office.WebView
         private void InvalidatePlacement(object sender, EventArgs args)
         {
             foreach (var page in _pages.Values) {
-                page.Control.Visible = false; page.State.ViewportRevision++; page.State.LayoutRevision++;
+                page.Control.Visible = false; page.PlacementChanged(); page.State.LayoutRevision++;
                 Publish(page.State);
             }
         }

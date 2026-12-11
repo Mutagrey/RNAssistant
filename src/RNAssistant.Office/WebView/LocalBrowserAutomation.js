@@ -3,9 +3,10 @@
   if (globalThis.__rnaLocalBrowser) return true;
   var observation, mediaObservation, preparation, search, epoch = 0, geometryEpoch = 0;
   const privateSelector = 'script,style,template,noscript,iframe,object,embed,[hidden],[aria-hidden="true"],[inert],[data-private],[data-sensitive],input[type="hidden"],input[type="password"]';
-  function capture(scope) {
+  const regionRoles = ['region', 'canvas', 'svg', 'textbox'];
+  function capture(scope, regionsOnly) {
   // Field values, link destinations, HTML and page script state stay in the renderer.
-  var nodes = [], elements = [], locations = [], destinations = [], visited = 0, characters = 0, truncated = false, deadline = performance.now() + 100;
+  var nodes = [], elements = [], locations = [], visited = 0, characters = 0, truncated = false, deadline = performance.now() + 100;
   const options = new Map();
   var stop = {};
   function budget() { if (visited >= 3000 || performance.now() > deadline) { truncated = true; throw stop; } visited++; }
@@ -73,9 +74,6 @@
       else if (typeof element.checked === "boolean") entry.checked = element.checked;
     }
     nodes.push(entry); elements.push(element); locations.push(location || element);
-    var rawHref = role === 'link' && element.tagName === 'A' ? element.getAttribute('href') : null;
-    var href = rawHref != null && rawHref.length <= 8192 ? element.href : null;
-    destinations.push(href && href.length <= 8192 ? href : null);
     characters += value.length;
   }
   function role(element) {
@@ -87,6 +85,7 @@
     var explicit = element.getAttribute("role");
     if (/^(button|link|heading|textbox|checkbox|radio|combobox|region)$/.test(explicit)) return explicit;
     var tag = element.tagName;
+    if (tag === 'SECTION' && element.getAttribute('aria-label')?.trim()) return 'region';
     if (tag === "BUTTON" || tag === "INPUT" && /^(button|submit|reset)$/.test(element.type)) return "button";
     if (tag === "A" && element.hasAttribute("href")) return "link";
     if (/^H[1-6]$/.test(tag)) return "heading";
@@ -98,7 +97,7 @@
   }
   try {
     var root = scope || document.body;
-    if (!root || !root.isConnected || hidden(root) || privateAncestor(root, privateSelector)) return { nodes, elements, locations, destinations, options, visited, truncated: false };
+    if (!root || !root.isConnected || hidden(root) || privateAncestor(root, privateSelector)) return { nodes, elements, locations, options, visited, truncated: false };
     if (!scope) add('region', 'Viewport', document.scrollingElement);
     var represented = new WeakSet();
     const filter = {
@@ -115,16 +114,19 @@
       const walker = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, filter);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (node.nodeType === 3) { add("text", node.nodeValue, null, node.parentElement); continue; }
+        if (node.nodeType === 3) { if (!regionsOnly) add("text", node.nodeValue, null, node.parentElement); continue; }
         const kind = role(node);
-        if (kind) { add(kind, name(node, kind), node); if (kind !== 'region') represented.add(node); }
+        if (kind) {
+          if (!regionsOnly || regionRoles.includes(kind)) add(kind, name(node, kind), node);
+          if (kind !== 'region') represented.add(node);
+        }
         if (!represented.has(node) && node.shadowRoot && depth < 4) walk(node.shadowRoot, depth + 1);
       }
     }
     walk(root, 0);
     if (scope?.shadowRoot && !represented.has(scope)) walk(scope.shadowRoot, 1);
   } catch (error) { if (error !== stop) throw error; }
-  return { nodes, elements, locations, destinations, options, visited, truncated };
+  return { nodes, elements, locations, options, visited, truncated };
   }
 
   class BrowserRefusal extends Error {
@@ -224,15 +226,52 @@
     if (top !== element && !inside(element, top)) fail('browser_target_occluded');
     return { x: x, y: y };
   }
+  function findIndex(view, name, roles, missing) {
+    let match = -1;
+    for (let i = 0; i < view.nodes.length; i++) {
+      const node = view.nodes[i];
+      if (node.name !== name || !view.elements[i] || roles && !roles.includes(node.role)) continue;
+      if (match >= 0) fail('browser_target_ambiguous');
+      match = i;
+    }
+    if (match < 0) fail(missing || 'browser_target_not_observed');
+    return match;
+  }
   function find(view, name, roles) {
-    var matches = view.nodes.map(function (node, i) { return { node: node, element: view.elements[i] }; })
-      .filter(function (item) { return item.node.name === name && item.element && (!roles || roles.indexOf(item.node.role) >= 0); });
-    if (matches.length === 0) fail('browser_target_not_observed');
-    if (matches.length > 1) fail('browser_target_ambiguous');
-    return matches[0].element;
+    return view.elements[findIndex(view, name, roles)];
   }
   function regionRoot(region) {
-    return !region || region === 'Viewport' ? null : find(capture(), region, ['region', 'canvas', 'svg', 'textbox']);
+    if (!region || region === 'Viewport') return null;
+    const regions = capture(null, true);
+    if (regions.truncated) fail('browser_observation_incomplete');
+    return find(regions, region, regionRoles);
+  }
+  // Keep native activation semantics in the isolated world. An identical label
+  // can submit another form, follow a different link or toggle a different state.
+  function clickMeaning(element, node) {
+    const link = element.closest('a[href]');
+    if (link && link.getAttribute('href').length > 8192) return null;
+    const submits = element.type === 'submit' || element.type === 'image';
+    const form = submits || element.type === 'reset' ? element.form : null;
+    const fields = [node.role, node.disabled, node.checked, node.editable, element.type, privateAncestor(element, '[aria-disabled="true"]'),
+      element.getAttribute('aria-pressed'), element.getAttribute('aria-expanded'), element.getAttribute('aria-controls'),
+      link, link?.href, link?.target, link?.getAttribute('download'), element.closest('label')?.control,
+      form, submits && element.name, submits && element.value,
+      submits && (element.hasAttribute('formaction') ? element.formAction : form?.action),
+      submits && (element.hasAttribute('formmethod') ? element.formMethod : form?.method),
+      submits && (element.hasAttribute('formtarget') ? element.formTarget : form?.target),
+      element.popoverTargetElement, element.popoverTargetAction];
+    if (fields.some(field => typeof field === 'string' && field.length > 8192)) return null;
+    if (node.options) fields.push(JSON.stringify(node.options));
+    return fields;
+  }
+  function checkClick(view, binding) {
+    if (view.truncated || !binding.meaning) fail('browser_observation_incomplete');
+    if (binding.root && regionRoot(binding.region) !== binding.root) fail('browser_region_stale');
+    const index = findIndex(view, binding.name, null, 'browser_element_stale'), element = view.elements[index];
+    if (element !== binding.element) fail('browser_element_stale');
+    const meaning = clickMeaning(element, view.nodes[index]);
+    if (!meaning || meaning.some((field, i) => field !== binding.meaning[i])) fail('browser_element_stale');
   }
   function boxOf(element) {
     const box = element.getBoundingClientRect();
@@ -313,7 +352,11 @@
     },
     read: function (id, region) {
       var root = regionRoot(region);
-      var view = capture(root); observation = { id: id, fingerprint: fingerprint(view), elements: view.elements, options: view.options, root: root, epoch: epoch }; preparation = null;
+      var view = capture(root);
+      observation = { id, nodes: view.nodes, elements: view.elements, options: view.options, truncated: view.truncated,
+        meanings: view.elements.map((element, i) => element && clickMeaning(element, view.nodes[i])),
+        fingerprint: fingerprint(view), root, region, epoch };
+      preparation = null;
       return { observationId: id, title: document.title.slice(0, 160), nodes: view.nodes, visited: view.visited, truncated: view.truncated };
     },
     observationCurrent: function (id) { return observation?.id === id && observation.epoch === epoch && fingerprint(capture(observation.root)) === observation.fingerprint; },
@@ -324,14 +367,21 @@
       if (!observation || observation.id !== observationId || observation.epoch !== epoch) fail('browser_observation_stale');
       var view = capture(observation.root);
       if (!observation.root && !request.strokes && view.truncated) fail('browser_observation_incomplete');
-      if (fingerprint(view) !== observation.fingerprint) fail('browser_document_changed');
+      let click;
+      if (request.action === 'click' && !request.point) {
+        if (observation.truncated) fail('browser_observation_incomplete');
+        const index = findIndex(observation, request.name);
+        click = { name: request.name, element: observation.elements[index], meaning: observation.meanings[index],
+          root: observation.root, region: observation.region };
+        checkClick(view, click);
+      } else if (fingerprint(view) !== observation.fingerprint) fail('browser_document_changed');
       const editor = ['fill', 'type', 'select_text'].includes(request.action);
       var roles = editor ? ['textbox'] : request.action === 'select' ? ['combobox'] : request.action === 'check' ? ['checkbox', 'radio'] :
         request.action === 'navigate' ? ['link'] : request.action === 'upload' ? ['file'] : null;
       var viewport = request.action === 'scroll' && request.name === 'Viewport';
       const surface = request.strokes ? find(view, request.surface, ['canvas']) : null;
       const currentFocus = request.action === 'press_key' && !request.name;
-      var element = surface || (request.point ? hit(request.point) : currentFocus ? focusedElement() : find(view, request.name, roles));
+      var element = click?.element || surface || (request.point ? hit(request.point) : currentFocus ? focusedElement() : find(view, request.name, roles));
       if (currentFocus && !view.nodes.some((node, index) => node.focused && view.elements[index] === element)) fail('browser_focus_stale');
       var position = surface ? { x: request.strokes[0][0][0], y: request.strokes[0][0][1] } : request.point || (viewport ? { x: innerWidth / 2, y: innerHeight / 2 } : point(element, request.action === 'upload')),
         destination = request.toPoint ? (hit(request.toPoint), request.toPoint) : request.toName ? point(find(view, request.toName)) : null;
@@ -339,10 +389,10 @@
           destination && !inside(observation.root, hitElement(destination.x, destination.y)))) fail('browser_region_stale');
       if (surface) for (const stroke of request.strokes) for (const [x, y] of stroke) clipPoint(surface, { x, y });
       if (editor && (typeof editorText(element) !== 'string' || element.readOnly && request.action !== 'select_text')) fail('browser_read_only');
-      if (!request.point && observation.elements && observation.elements[view.elements.indexOf(element)] !== element) fail('browser_element_stale');
+      if (!click && !request.point && observation.elements && observation.elements[view.elements.indexOf(element)] !== element) fail('browser_element_stale');
       const choice = request.action === 'select' ? selectOption(element, view.options, request.value) : null;
       if (choice && !observation.options.get(element)?.includes(choice.option)) fail('browser_element_stale');
-      preparation = { id: id, request: request, element: element, position: position, destination: destination, viewport: viewport, epoch: epoch,
+      preparation = { id: id, request: request, element: element, click: click, position: position, destination: destination, viewport: viewport, epoch: epoch,
         root: observation.root, surface: surface, surfaceBox: surface ? JSON.stringify(boxOf(surface)) : null,
         fingerprint: observation.fingerprint, beforeValue: element.value, checked: element.checked, scrollX: scrollX, scrollY: scrollY,
         elementScrollX: element.scrollLeft, elementScrollY: element.scrollTop, choice: choice, selectedOption: element.options?.[element.selectedIndex],
@@ -357,9 +407,13 @@
     admit: function (id) {
       var value = preparation; if (!value || value.id !== id || value.epoch !== epoch) fail('browser_preparation_stale');
       if (value.media && (value.media.geometry !== geometryEpoch || value.media.layout !== layout() || hit(value.position) !== value.element)) fail('browser_viewport_stale');
-      var position = value.media || value.viewport ? value.position : point(value.element, value.request.action === 'upload');
       const view = capture(value.root);
-      if (Math.abs(position.x - value.position.x) > 1 || Math.abs(position.y - value.position.y) > 1 || fingerprint(view) !== value.fingerprint) fail('browser_layout_changed');
+      if (value.click) {
+        checkClick(view, value.click);
+        if (!inside(value.element, hitElement(value.position.x, value.position.y))) fail('browser_target_occluded');
+      } else if (fingerprint(view) !== value.fingerprint) fail('browser_layout_changed');
+      var position = value.media || value.viewport ? value.position : point(value.element, value.request.action === 'upload');
+      if (!value.click && (Math.abs(position.x - value.position.x) > 1 || Math.abs(position.y - value.position.y) > 1)) fail('browser_layout_changed');
       if (value.choice) {
         const choice = selectOption(value.element, view.options, value.request.value);
         if (choice.option !== value.choice.option || choice.steps !== value.choice.steps) fail('browser_element_stale');

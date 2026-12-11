@@ -23,7 +23,7 @@ namespace RNAssistant.Office.WebView
         private BrowserActionRequest _request;
         private NativePoint _point;
         private DateTime _preparedAt;
-        private long _preparedViewport, _preparedControl;
+        private long _preparedViewport, _preparedControl, _placementRevision;
         private string _observationRegion;
         private BrowserMediaCapture _preparedImage;
         private BrowserInputPoint[] _visualTargets;
@@ -118,6 +118,15 @@ namespace RNAssistant.Office.WebView
             await InitializeVisualAsync();
         }
         private BrowserMediaCapture _mediaCapture;
+        internal void PlacementChanged()
+        {
+            _placementRevision++;
+            State.ViewportRevision++;
+        }
+        // DOM geometry notifications invalidate pixels. A named click pins the
+        // native placement and checks the actual DOM target at its input point.
+        private long InputViewportRevision(BrowserActionRequest request) =>
+            request.Action == "click" && request.Point == null ? _placementRevision : State.ViewportRevision;
         private void InvalidateAutomation()
         { _observationRevision = _observationId = _preparationId = null; _mediaCapture = null; _input?.Cancel(); }
         internal void BlockActions() { _actionsBlocked = true; InvalidateAutomation(); }
@@ -227,11 +236,16 @@ namespace RNAssistant.Office.WebView
                     if (request.ToPoint != null) request.ToPoint = MapImagePoint(_preparedImage, request.ToPoint);
                 }
             }
+            var handle = Handle;
+            var control = State.ControlRevision;
+            var viewport = InputViewportRevision(request);
             var point = await InvokeAutomation<NativePoint>(coordinate ? "prepareMedia" : "prepare",
                 coordinate ? revision : _observationId, id, request);
             token.ThrowIfCancellationRequested(); RequireAction();
+            if (!Handle.Matches(handle) || control != State.ControlRevision || viewport != InputViewportRevision(request))
+                throw ExternalBrowserResourceProvider.Error("The Browser binding changed during preparation.", "browser_preparation_stale");
             _point = point; _request = request; _preparationId = id; _preparedAt = DateTime.UtcNow;
-            _preparedViewport = State.ViewportRevision; _preparedControl = State.ControlRevision;
+            _preparedViewport = viewport; _preparedControl = control;
         }
 
         private static BrowserInputPoint MapImagePoint(BrowserMediaCapture image, BrowserInputPoint point)
@@ -296,12 +310,12 @@ namespace RNAssistant.Office.WebView
         {
             RequireAction(); token.ThrowIfCancellationRequested();
             if (id != _preparationId || DateTime.UtcNow - _preparedAt > TimeSpan.FromSeconds(10) ||
-                _preparedViewport != State.ViewportRevision || _preparedControl != State.ControlRevision) throw new InvalidOperationException("The native preparation or viewport expired.");
+                _preparedViewport != InputViewportRevision(_request) || _preparedControl != State.ControlRevision) throw new InvalidOperationException("The native preparation or viewport expired.");
             await AcquireAgentInputAsync();
             if (_visualTargets != null) await VerifyVisualTargetsAsync(_preparedImage, _visualTargets, token);
             await InvokeAutomation<bool>("admit", id);
             token.ThrowIfCancellationRequested(); RequireAction();
-            if (id != _preparationId || _preparedViewport != State.ViewportRevision || _preparedControl != State.ControlRevision)
+            if (id != _preparationId || _preparedViewport != InputViewportRevision(_request) || _preparedControl != State.ControlRevision)
                 throw new InvalidOperationException("The native preparation or viewport changed before input.");
             var request = _request; var point = _point; _preparationId = null;
             var region = request.Surface ?? _preparedImage?.Region ?? _observationRegion;
@@ -340,9 +354,16 @@ namespace RNAssistant.Office.WebView
                     if (click || request.Action == "hover" || request.Action == "scroll")
                         await Mouse("mouseMoved", point.x, point.y, modifiers: modifiers);
                     if (click) {
-                        if (request.Point != null) await InvokeAutomation<bool>("admit", id);
                         var button = request.Button ?? "left"; var mask = button == "right" ? 2 : button == "middle" ? 4 : 1;
                         for (var repeat = 0; repeat < (request.Action == "click" ? request.Count : 1); repeat++) {
+                            if (request.Action == "click")
+                            {
+                                // Hover handlers can change the target after mouseMoved.
+                                await InvokeAutomation<bool>("admit", id);
+                                RequireAction();
+                                if (!Handle.Matches(handle) || control != State.ControlRevision || _preparedViewport != InputViewportRevision(request))
+                                    throw ExternalBrowserResourceProvider.Error("The Browser binding changed before pressing.", "browser_preparation_stale");
+                            }
                             input.ThrowIfCancellationRequested();
                             if (download != null && repeat == 0)
                             {

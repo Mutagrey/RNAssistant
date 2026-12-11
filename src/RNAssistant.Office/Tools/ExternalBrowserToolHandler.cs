@@ -118,6 +118,7 @@ namespace RNAssistant.Office.Tools
         {
             return Task.Run(() =>
             {
+                ExternalBrowserPrepared prepared = null;
                 try
                 {
                     token.ThrowIfCancellationRequested();
@@ -151,7 +152,7 @@ namespace RNAssistant.Office.Tools
                     if (observation == null) throw Error(coordinate ? "Read the current viewport as media in this run before coordinate input; retained or omitted pixels do not authorize it." :
                         "Read the current browser page in this conversation before acting; an omitted read does not authorize an action.", "browser_observation_required");
                     using (DocumentAccessGate.BeginOperation()) using (_documentAccess?.Invoke(_session)) { }
-                    var prepared = new ExternalBrowserPrepared { Target = target, Observation = observation, Visual = coordinate,
+                    prepared = new ExternalBrowserPrepared { Target = target, Observation = observation, Visual = coordinate,
                         PreparationId = Guid.NewGuid().ToString("N") };
                     var navigate = context.Execution.Call.Name == Navigate;
                     var url = ToolArgumentReader.String(context.Arguments, "locator", null);
@@ -188,11 +189,18 @@ namespace RNAssistant.Office.Tools
                 }
                 catch (ResourceRequestException error)
                 {
-                    return new ToolPreparationResult(RuntimeResult.Error(error.Message, Code(error.ErrorCode)), recovery:
-                        new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect,
-                            error.ErrorCode == "browser_effect_unknown" ? ToolRetryPolicy.None : ToolRetryPolicy.Replan));
+                    return new ToolPreparationResult(RuntimeResult.Error(error.Message, Code(error.ErrorCode)), recovery: RefusalRecovery(error, prepared));
                 }
             }, token);
+        }
+
+        private static ToolRecoveryContract RefusalRecovery(ResourceRequestException error, ExternalBrowserPrepared prepared)
+        {
+            if (error.ErrorCode == "browser_target_ambiguous" && prepared?.Observation != null && !prepared.Visual)
+                return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
+                    prepared.Observation.Identity, "text", prepared.Target.Target);
+            return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect,
+                error.ErrorCode == "browser_effect_unknown" ? ToolRetryPolicy.None : ToolRetryPolicy.Replan);
         }
 
         public Task<ToolHandlerResult> ExecuteAsync(ToolHandlerContext context, CancellationToken token)
@@ -238,7 +246,7 @@ namespace RNAssistant.Office.Tools
                     {
                         if (!context.MayHaveDispatched && error is ResourceRequestException refusal)
                             return context.Complete(new ToolHandlerResult(RuntimeResult.Error(refusal.Message, Code(refusal.ErrorCode)),
-                                ToolEffectEvidence.None));
+                                ToolEffectEvidence.None, recovery: RefusalRecovery(refusal, prepared)));
                         context.CompleteFailure(error);
                     }
                     finally { source?.PresentResult(prepared?.Target, prepared?.PreparationId,

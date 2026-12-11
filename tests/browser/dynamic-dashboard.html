@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru" data-scenario="counter">
+<meta charset="utf-8">
+<title>Дашборд</title>
+<p id="tick">Tick 0</p>
+<button id="pause">Пауза</button>
+<section role="region" aria-label="Запад"><button id="west">Заново</button></section>
+<section aria-label="Восток">
+  <button id="east">Заново</button>
+  <p>Клики по порядку — Пауза, Запад, Восток, перекрытие</p>
+  <p id="counts"></p>
+</section>
+<p id="phase">Initial</p>
+<p id="keys"></p>
+<script>
+const scenario = document.documentElement.dataset.scenario;
+const counts = { pause: 0, west: 0, east: 0, cover: 0 };
+let tick = 0, clickedAt = 0;
+function report() {
+  document.querySelector('#counts').textContent = 'Clicks ' + Object.values(counts).join('/') + ' at tick ' + clickedAt;
+}
+function listen(button) {
+  button.onclick = () => { counts[button.id]++; clickedAt = tick; report(); };
+}
+document.querySelectorAll('button').forEach(listen);
+report();
+const pause = document.querySelector('#pause');
+function cover() {
+  const box = pause.getBoundingClientRect();
+  const overlay = document.createElement('div');
+  overlay.id = 'cover';
+  Object.assign(overlay.style, { position: 'fixed', left: box.x + 'px', top: box.y + 'px',
+    width: box.width + 'px', height: box.height + 'px', background: 'gray' });
+  document.body.append(overlay);
+  listen(overlay);
+  document.querySelector('#phase').textContent = 'Covered';
+}
+if (scenario === 'counter') setInterval(() => document.querySelector('#tick').textContent = 'Tick ' + ++tick, 50);
+if (scenario === 'replacement') setTimeout(() => {
+  const other = pause.cloneNode(true);
+  listen(other);
+  pause.replaceWith(other);
+  document.querySelector('#phase').textContent = 'Replaced';
+}, 1500);
+if (scenario === 'overlay') setTimeout(cover, 1500);
+if (scenario === 'hover') pause.addEventListener('mouseenter', cover, { once: true });
+const keys = document.querySelector('#keys');
+for (const type of ['keydown', 'keyup']) pause.addEventListener(type, event => {
+  keys.textContent += [type, event.key, event.isTrusted, event.timeStamp].join(' ') + ' ';
+});
+</script>
+</html>
