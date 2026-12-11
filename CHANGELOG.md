@@ -11,6 +11,12 @@ Historical baseline: `v16.0.4`. This file does not reconstruct historical releas
 
 ## [Unreleased]
 
+### 17.12.87-dev
+
+- После точного поиска источника в текущем запуске агент может снова предложить
+  `browser.open`. После возврата видимости и управления вкладкой доступен
+  повтор ранее отклонённых `browser.reload` и `browser.close`.
+
 ### 17.12.86-dev
 
 - В Browser клик по наблюдаемой кнопке работает при обновлении соседнего

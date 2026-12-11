@@ -53,9 +53,12 @@ namespace RNAssistant.Office.Tools
                 ". " + ResourceFindToolHandler.WorkspaceBrowserSourceHint(_session), "browser_source_unavailable");
             var selected = targets[0]; var reference = ExternalBrowserResourceProvider.SourceReference(_session, selected);
             if (!_session.Messages.Any(m => m.RunId == context.Execution.RunId && m.ProtocolMessage && m.Role == ToolResultRoles.User &&
-                m.ToolResultRole == ToolResultRoles.User && m.ToolName == ResourceToolCatalog.FindToolId &&
-                m.ResourceRefs != null && m.ResourceRefs.Any(r => r.Uri == reference.Uri)))
-                throw Error("The source must be delivered by core.find in the current run before opening.", "browser_discovery_required");
+                m.ToolResultRole == ToolResultRoles.User && m.ExecutionProgress?.Outcome == ToolExecutionOutcome.Ok &&
+                ResourceFindPage.DeliveredReferences(m.ToolName, m.ResourceRefs).Any(r => r.Uri == reference.Uri)))
+                return new ToolPreparationResult(RuntimeResult.Error("Discover this Browser source in the current run with " +
+                    DiscoveryHint(selected.Target.RelativePath ?? selected.Target.EntryPath) + " and open its returned target.",
+                    Code("browser_discovery_required")), recovery: new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect,
+                        ToolRetryPolicy.DiscoveryRequired, reference.Identity, semanticTarget: name));
             using (_documentAccess?.Invoke(_session)) { }
             token.ThrowIfCancellationRequested();
             var operation = "browser-open-" + TextPatternEngine.Sha256(_session.Id + "\n" + context.Execution.RunId + "\n" + context.Execution.StepId + "\n" + context.Execution.Call.Id);

@@ -149,8 +149,11 @@ namespace RNAssistant.Office.Tools
                         .OrderBy(evidence => evidence.ObservedAt).SelectMany(evidence => evidence.Dependencies).LastOrDefault(dependency =>
                             dependency.Kind == "immutable-snapshot" && dependency.View == (coordinate ? "media" : "text") &&
                             dependency.Resource.Uri == uri && dependency.Resource.IsExact)?.Resource;
-                    if (observation == null) throw Error(coordinate ? "Read the current viewport as media in this run before coordinate input; retained or omitted pixels do not authorize it." :
-                        "Read the current browser page in this conversation before acting; an omitted read does not authorize an action.", "browser_observation_required");
+                    if (observation == null)
+                        return new ToolPreparationResult(RuntimeResult.Error(coordinate ? "Read the current viewport as media in this run before coordinate input; retained or omitted pixels do not authorize it." :
+                            "Read the current browser page in this conversation before acting; an omitted read does not authorize an action.", Code("browser_observation_required")),
+                            recovery: new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
+                                new ResourceIdentity(uri), coordinate ? "media" : "text", target.Target));
                     using (DocumentAccessGate.BeginOperation()) using (_documentAccess?.Invoke(_session)) { }
                     prepared = new ExternalBrowserPrepared { Target = target, Observation = observation, Visual = coordinate,
                         PreparationId = Guid.NewGuid().ToString("N") };
@@ -196,9 +199,20 @@ namespace RNAssistant.Office.Tools
 
         private static ToolRecoveryContract RefusalRecovery(ResourceRequestException error, ExternalBrowserPrepared prepared)
         {
-            if (error.ErrorCode == "browser_target_ambiguous" && prepared?.Observation != null && !prepared.Visual)
-                return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
-                    prepared.Observation.Identity, "text", prepared.Target.Target);
+            if ((error.ErrorCode == "browser_page_unavailable" || error.ErrorCode == "browser_user_control") && prepared?.Observation != null)
+                return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.ControlRequired,
+                    prepared.Observation.Identity, semanticTarget: prepared.Target.Target);
+            if (prepared?.Observation != null)
+                switch (error.ErrorCode)
+                {
+                    case "browser_target_ambiguous" when !prepared.Visual:
+                    case "browser_observation_stale":
+                    case "browser_preparation_stale":
+                    case "browser_document_changed":
+                    case "browser_layout_changed":
+                        return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.RefreshRequired,
+                            prepared.Observation.Identity, prepared.Visual ? "media" : "text", prepared.Target.Target);
+                }
             return new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect,
                 error.ErrorCode == "browser_effect_unknown" ? ToolRetryPolicy.None : ToolRetryPolicy.Replan);
         }

@@ -1,4 +1,5 @@
 using RNAssistant.Application.Contracts;
+using RNAssistant.Core.Models;
 using System;
 using RNAssistant.Office.Contracts;
 
@@ -7,6 +8,17 @@ namespace RNAssistant.Office.Services
     public static class ExternalBrowserPolicy
     {
         public const string ProbeUrl = "https://rna-browser-probe.invalid/index.html";
+        internal const string HiddenPage = "The Browser tab is hidden or covered. Use browser.activate on this exact page and check input availability.";
+        internal const string UserControl = "The user controls this page. Wait for the user to return control, then inspect the page.";
+        internal const string UnknownEffect = "The previous Browser effect is unknown. The user must inspect the page and close its tab manually before further input.";
+
+        internal static ResourceRequestException StaleObservation() =>
+            new ResourceRequestException("The Browser observation expired. Inspect the current page or viewport with core.read.",
+                "browser_observation_stale", false);
+
+        internal static ResourceRequestException StalePreparation() =>
+            new ResourceRequestException("The Browser preparation expired. Inspect the current page or viewport with core.read.",
+                "browser_preparation_stale", false);
 
         internal static string SafeActionCode(string code)
         {

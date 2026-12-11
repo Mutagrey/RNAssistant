@@ -19,10 +19,23 @@ function ok(receipt) {
   return receipt;
 }
 
-async function* decisions(scenario, takeControl) {
+async function* decisions(scenario, setManualControl, hidePage) {
   ok(yield execute('core.tools.read', { id: scenario === 'key' ? 'browser.press_key' : 'browser.click' }));
   ok(yield execute('html.project.register', { entryPath: 'index.html', members: ['index.html'] }));
+  const source = 'Browser source: workspace · working · index.html';
+  if (scenario === 'discovery') {
+    const open = execute('browser.open', { target: source });
+    const missing = yield open;
+    assert.equal(missing.data?.code, 'browser_discovery_required', JSON.stringify(missing));
+    assert.match(missing.message, /"type":"browser","query":"index\.html"/);
+    const files = ok(yield execute('core.find', { type: 'file', query: 'index.html' }));
+    assert.ok(files.data.items.length);
+    const wrong = yield open;
+    assert.equal(wrong.data?.code, 'repeated_tool_failure', JSON.stringify(wrong));
+    assert.equal(wrong.data.dispatched, false);
+  }
   const found = ok(yield execute('core.find', { type: 'browser', query: 'index.html' }));
+  if (scenario === 'discovery') assert.equal(found.data.items[0].target, source);
   const opened = ok(yield execute('browser.open', { target: found.data.items[0].target }));
   const target = opened.data.target;
   const before = pageText(opened);
@@ -32,7 +45,42 @@ async function* decisions(scenario, takeControl) {
   const click = name => execute('browser.click', { target, name });
   const read = region => execute('core.read', { type: 'browser', target, region });
   let action;
-  if (scenario === 'region') {
+  if (scenario === 'visibility') {
+    ok(yield execute('core.read', { target: 'index.html' }));
+    ok(yield execute('core.patch', { targets: [{ target: 'index.html', edits: [
+      { old: '<button id="pause">Пауза</button>', new: '<button id="pause">Повтор</button>' }
+    ] }] }));
+    await hidePage();
+    const hidden = ok(yield read());
+    assert.equal(hidden.data.browser.semanticInputAvailable, false);
+    const reload = execute('browser.reload', { target });
+    const denied = yield reload;
+    assert.equal(denied.data?.code, 'browser_page_unavailable', JSON.stringify(denied));
+    const close = yield execute('browser.close', { target });
+    assert.equal(close.data?.code, 'browser_page_unavailable', JSON.stringify(close));
+    assert.equal(ok(yield read()).data.browser.semanticInputAvailable, false);
+    const blocked = yield reload;
+    assert.equal(blocked.data?.code, 'repeated_tool_failure', JSON.stringify(blocked));
+    const active = ok(yield execute('browser.activate', { target }));
+    assert.equal(active.data.observation.browser.semanticInputAvailable, true);
+    assert.match(pageText(active), /button: Пауза/);
+    const reloaded = ok(yield reload);
+    assert.equal(reloaded.data.code, 'browser_navigation_verified');
+    assert.match(pageText(reloaded), /button: Повтор/);
+    action = ok(yield click('Повтор'));
+  } else if (scenario === 'resume') {
+    await setManualControl(true);
+    const denied = yield click('Пауза');
+    assert.equal(denied.data?.code, 'browser_user_control', JSON.stringify(denied));
+    assert.match(pageText(ok(yield read())), /Clicks 0\/0\/0\/0/);
+    await setManualControl(false);
+    const reload = execute('browser.reload', { target });
+    const stale = yield reload;
+    assert.equal(stale.data?.code, 'browser_observation_stale', JSON.stringify(stale));
+    assert.equal(ok(yield read()).data.browser.semanticInputAvailable, true);
+    assert.equal(ok(yield reload).data.code, 'browser_navigation_verified');
+    action = ok(yield click('Пауза'));
+  } else if (scenario === 'region') {
     action = yield click('Заново');
     assert.equal(action.data?.code, 'browser_target_ambiguous');
     console.log('Unscoped click:', action.data.code);
@@ -46,7 +94,7 @@ async function* decisions(scenario, takeControl) {
   } else {
     if (scenario === 'counter') await delay(180);
     if (scenario === 'replacement' || scenario === 'overlay') await delay(1650);
-    if (scenario === 'takeover') await takeControl();
+    if (scenario === 'takeover') await setManualControl(true);
     action = yield click('Пауза');
   }
   // An independent read after the attempted input also observes rejected calls.
@@ -56,7 +104,14 @@ async function* decisions(scenario, takeControl) {
   assert.ok(counts, text);
   console.log(scenario, 'page handler counts (pause/west/east/cover)', counts[1], 'tool', action.status,
     action.data?.code || action.errorCode || action.message || '');
-  if (scenario === 'counter') {
+  if (scenario === 'discovery' || scenario === 'visibility' || scenario === 'resume') {
+    assert.equal(counts[1], '1/0/0/0');
+    ok(action);
+    if (scenario === 'visibility') {
+      const closed = ok(yield execute('browser.close', { target }));
+      assert.equal(closed.data.code, 'browser_page_closed');
+    }
+  } else if (scenario === 'counter') {
     assert.equal(counts[1], '1/0/0/0', JSON.stringify(action));
     const observedTick = Number(/text: Tick (\d+)/.exec(before)[1]);
     assert.ok(Number(counts[2]) > observedTick);
@@ -85,7 +140,12 @@ async function* decisions(scenario, takeControl) {
         assert.equal(retry.data?.code, 'repeated_unknown_tool_call', JSON.stringify(retry));
         assert.equal(retry.data?.dispatched, false);
       }
-      if (scenario === 'takeover') assert.equal(after.data.browser.pageState, 'manual');
+      if (scenario === 'takeover') {
+        assert.equal(after.data.browser.pageState, 'manual');
+        const retry = yield click('Пауза');
+        assert.equal(retry.data?.code, 'repeated_tool_failure', JSON.stringify(retry));
+        assert.equal(retry.data.dispatched, false);
+      }
     }
   }
   const refused = action.status !== 'ok';
@@ -107,13 +167,19 @@ function lastReceipt(request) {
 async function run(root, scenario) {
   let page, fail;
   const failed = new Promise((_, reject) => { fail = reject; });
-  const script = decisions(scenario, async () => {
+  const script = decisions(scenario, async manual => {
     const menu = page.getByRole('button', { name: 'Действия страницы', exact: true });
+    const take = 'Взять управление', resume = 'Вернуть управление агенту';
     await menu.click();
-    await page.getByRole('menuitem', { name: 'Взять управление', exact: true }).click();
+    await page.getByRole('menuitem', { name: manual ? take : resume, exact: true }).click();
     await menu.click();
-    await page.getByRole('menuitem', { name: 'Вернуть управление агенту', exact: true }).waitFor();
+    await page.getByRole('menuitem', { name: manual ? resume : take, exact: true }).waitFor();
     await page.keyboard.press('Escape');
+  }, async () => {
+    const canvas = page.locator('canvas[aria-label="Страница Chromium"]:visible');
+    const group = page.locator('.dv-groupview').filter({ has: page.locator('[data-tab-panel-id^="browser:"]') });
+    await group.getByRole('button', { name: 'Выбрать экран', exact: true }).click();
+    await canvas.waitFor({ state: 'hidden' });
   });
   const model = http.createServer(async (req, res) => {
     try {
@@ -138,6 +204,9 @@ async function run(root, scenario) {
       await page.waitForFunction(() => window.RNAssistantProjectChats?.snapshot()?.sessionId);
       const panel = page.locator('.conversation-panel:visible').last();
       const task = scenario === 'key' ? 'Проверь правую стрелку на кнопке «Пауза».' :
+        scenario === 'visibility' ? 'Переименуй кнопку «Пауза» в «Повтор», проверь новую кнопку в той же вкладке и закрой вкладку.' :
+        scenario === 'discovery' ? 'Открой рабочую страницу, проверь кнопку «Пауза» и сообщи число кликов.' :
+        scenario === 'resume' ? 'Дождись, когда я верну управление, обнови страницу и проверь кнопку «Пауза».' :
         scenario === 'region' ? 'Проверь кнопки «Заново». Перезапусти только Восток.' :
           'Открой дашборд и нажми «Пауза» один раз, если кнопка доступна. При отказе остановись. Проверь, сколько кликов получила страница.';
       await panel.locator('[data-chat-node=chatInput]').fill(task);
@@ -157,7 +226,7 @@ async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'rna-dashboard-'));
   try {
     const cases = process.argv.slice(2);
-    for (const scenario of cases.length ? cases : ['counter', 'replacement', 'overlay', 'hover', 'region', 'takeover', 'key'])
+    for (const scenario of cases.length ? cases : ['counter', 'replacement', 'overlay', 'hover', 'region', 'takeover', 'key', 'discovery', 'visibility', 'resume'])
       await run(path.join(temp, scenario), scenario);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }

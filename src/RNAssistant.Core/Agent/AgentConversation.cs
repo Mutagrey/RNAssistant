@@ -136,6 +136,7 @@ namespace RNAssistant.Core.Agent
         public ToolExecutionRecord Execution { get; private set; }
         public ToolExecutionProgress Progress { get; private set; }
         public IReadOnlyList<RNAssistant.Core.Models.ResourceEvidence> ResourceEvidence { get; private set; }
+        public IReadOnlyList<RNAssistant.Core.Models.ResourceRef> ResourceRefs { get; private set; }
         public RNAssistant.Core.Models.ResourceEffect ResourceEffect { get; private set; }
 
         private AgentMessage(AgentMessageKind kind, string text, IReadOnlyList<ToolCall> calls,
@@ -169,12 +170,12 @@ namespace RNAssistant.Core.Agent
         public static AgentMessage AcceptedToolResult(string callId, string message, string resultJson,
             ToolExecutionProgress progress = null,
             IEnumerable<RNAssistant.Core.Models.ResourceEvidence> evidence = null,
-            RNAssistant.Core.Models.ResourceEffect effect = null)
+            RNAssistant.Core.Models.ResourceEffect effect = null, IReadOnlyList<RNAssistant.Core.Models.ResourceRef> resourceRefs = null)
         {
             if (string.IsNullOrWhiteSpace(callId)) throw new ArgumentException("Call id is required.", nameof(callId));
             return new AgentMessage(AgentMessageKind.ToolResult, message, null, callId, resultJson) {
                 Progress = progress, ResourceEvidence = (evidence ?? new RNAssistant.Core.Models.ResourceEvidence[0]).ToArray(),
-                ResourceEffect = effect };
+                ResourceEffect = effect, ResourceRefs = resourceRefs };
         }
 
         public static AgentMessage ToolResult(ToolExecutionRecord execution)
@@ -183,7 +184,7 @@ namespace RNAssistant.Core.Agent
             return new AgentMessage(AgentMessageKind.ToolResult, execution.Message, null,
                 execution.Context.Call.Id, execution.ModelResultJson, execution) {
                     Progress = ToolExecutionProgress.Capture(execution), ResourceEvidence = execution.ResourceEvidence,
-                    ResourceEffect = execution.ResourceEffect };
+                    ResourceEffect = execution.ResourceEffect, ResourceRefs = execution.Result?.Resources };
         }
     }
 }

@@ -259,7 +259,8 @@ namespace RNAssistant.Office.Services
                 observed.ObservedAt, observed.SourceEventId, observed.Immutable, observed.ContentSha256,
                 new ResourceReadMetadata(ResourceCoverage.Whole(), sourceCoverage: observed.Coverage,
                     selectionComplete: result.Complete, representationComplete: result.Complete, sourceComplete: false,
-                    descriptorAtRead: ResourceReadDescriptorSnapshot.From(result.Resource)), browserOrigin: origin, workingPage: workingPage);
+                    descriptorAtRead: ResourceReadDescriptorSnapshot.From(result.Resource)), browserOrigin: origin, workingPage: workingPage,
+                browserInputAvailable: observed.View == "text" && result.Browser?.SemanticInputAvailable == true);
         }
 
         private ResourceReadSelection RetainText(ChatSession session, BrowserPageHandle target, BrowserObservation content, ResourceReadRequest request)

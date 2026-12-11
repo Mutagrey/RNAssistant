@@ -173,7 +173,8 @@ namespace RNAssistant.Core.Agent
                 record.WasCancelled || cancellationToken.IsCancellationRequested
                     ? state.Summary(RunLifecycle.Cancelled, "cancelled", "Run cancelled while waiting.") : state.Summary(),
                 context.StepId, execution: record)).ConfigureAwait(false);
-            state.Progress.Observe(context.Call, ToolExecutionProgress.Capture(record), record.Message, record.ResourceEvidence, record.ResourceEffect);
+            state.Progress.Observe(context.Call, ToolExecutionProgress.Capture(record), record.Message, record.ResourceEvidence,
+                record.ResourceEffect, record.Result?.Resources);
             if (completed.Summary.Lifecycle == RunLifecycle.Cancelled) return state.Result(completed.Summary);
             return await LoopAsync(state, cancellationToken).ConfigureAwait(false);
         }
@@ -769,7 +770,7 @@ namespace RNAssistant.Core.Agent
                 stepId, execution: record)).ConfigureAwait(false);
             state.Timing.JournalMs += journalTimer.ElapsedMilliseconds;
             state.Progress.Observe(call, ToolExecutionProgress.Capture(record), record.Message,
-                record.ResourceEvidence, record.ResourceEffect);
+                record.ResourceEvidence, record.ResourceEffect, record.Result?.Resources);
             if (stop.HasValue || cancellationToken.IsCancellationRequested)
             {
                 if (state.Pending != null)

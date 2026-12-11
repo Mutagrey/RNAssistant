@@ -29,7 +29,9 @@ namespace RNAssistant.Core.Tools
         RetryLater,
         ChangeRequired,
         FreshContinuation,
-        MatchingSearch
+        MatchingSearch,
+        DiscoveryRequired,
+        ControlRequired
     }
 
     [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
@@ -55,6 +57,7 @@ namespace RNAssistant.Core.Tools
     {
         public ToolFailureKind FailureKind { get; private set; }
         public ToolRetryPolicy RetryPolicy { get; private set; }
+        internal bool RequiresSameRun => RetryPolicy == ToolRetryPolicy.DiscoveryRequired || RetryPolicy == ToolRetryPolicy.ControlRequired;
         public ResourceIdentity ResourceIdentity { get; private set; }
         public string View { get; private set; }
         public string SemanticTarget { get; private set; }
@@ -94,6 +97,10 @@ namespace RNAssistant.Core.Tools
             if (retryPolicy == ToolRetryPolicy.Replan && resourceIdentity != null &&
                 string.IsNullOrWhiteSpace(semanticTarget))
                 throw new ArgumentException("State-dependent replanning requires a semantic target.");
+            if ((retryPolicy == ToolRetryPolicy.DiscoveryRequired || retryPolicy == ToolRetryPolicy.ControlRequired) &&
+                (failureKind != ToolFailureKind.RejectedNoEffect ||
+                resourceIdentity == null || string.IsNullOrWhiteSpace(semanticTarget)))
+                throw new ArgumentException("Recovery requires the exact target of the refused call.");
             if (currentContent != null && currentContent.Length > 16384)
                 throw new ArgumentException("Recovery content exceeds the bounded model projection.", nameof(currentContent));
             if (diff != null && diff.Length > 8192)
@@ -162,16 +169,25 @@ namespace RNAssistant.Core.Tools
 
         public bool IsSatisfiedBy(ResourceEvidence evidence)
         {
-            if (ResourceIdentity == null || evidence == null || evidence.View != View) return false;
-            if (RetryPolicy == ToolRetryPolicy.RefreshRequired && ResourceIdentity.Equals(evidence.ExplicitBrowserReadSource()?.Identity))
+            if (ResourceIdentity == null || evidence == null) return false;
+            if (RetryPolicy == ToolRetryPolicy.ControlRequired)
+                return evidence.BrowserInputAvailable && ResourceIdentity.Equals(evidence.BrowserObservationSource()?.Identity);
+            if (RetryPolicy == ToolRetryPolicy.DiscoveryRequired || evidence.View != View) return false;
+            if (RetryPolicy == ToolRetryPolicy.RefreshRequired && evidence.BrowserOrigin == BrowserObservationOrigin.ExplicitRead &&
+                ResourceIdentity.Equals(evidence.BrowserObservationSource()?.Identity))
                 return true;
             return (evidence.Complete && evidence.Coverage.Kind == ResourceCoverageKinds.Whole ||
                     ReadScope == ToolRecoveryReadScope.RelevantLines && evidence.Coverage.Kind == ResourceCoverageKinds.CharacterRange) &&
                 ResourceIdentity.Equals(evidence.Resource.Identity);
         }
 
-        public bool IsSatisfiedBy(IEnumerable<ResourceEvidence> observations, ResourceEffect effect)
+        public bool IsSatisfiedBy(IEnumerable<ResourceEvidence> observations, ResourceEffect effect,
+            IEnumerable<ResourceRef> discovered = null)
         {
+            if (RetryPolicy == ToolRetryPolicy.DiscoveryRequired)
+                return discovered != null && discovered.Any(reference => reference?.IsExact == true && reference.Uri == ResourceIdentity.Uri);
+            if (RetryPolicy == ToolRetryPolicy.ControlRequired)
+                return observations != null && observations.Any(IsSatisfiedBy);
             if (RetryPolicy == ToolRetryPolicy.ChangeRequired)
             {
                 // A fresh read, unrelated write, no-op or uncertain effect is not

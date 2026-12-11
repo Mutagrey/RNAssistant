@@ -136,21 +136,20 @@ namespace RNAssistant.Office.WebView
                 throw new ResourceRequestException("Состояние управления Browser изменилось. Проверьте страницу перед передачей управления.",
                     "browser_control_stale", false);
             if (Manual.Failed) throw new InvalidOperationException("Resume the paused run explicitly in its chat, then reopen the page.");
-            if (_actionsBlocked) throw new ResourceRequestException("The previous Browser effect is unknown. Close and reopen this Browser tab before another action.",
+            if (_actionsBlocked) throw new ResourceRequestException(ExternalBrowserPolicy.UnknownEffect,
                 "browser_effect_unknown", false);
             State.ManualControl = false; State.ControlRevision++; InvalidateAutomation(); Manual.Resume?.Invoke(); Manual.Resume = null; Publish();
         }
         private void RequireAction()
         {
-            if (_yieldingInput) throw new InvalidOperationException("The Browser is transferring control to the user.");
-            if (_actionsBlocked) throw new ResourceRequestException("The previous Browser effect is unknown. Close and reopen this Browser tab before another action.",
+            if (_actionsBlocked) throw new ResourceRequestException(ExternalBrowserPolicy.UnknownEffect,
                 "browser_effect_unknown", false);
+            if (State.ManualControl || _yieldingInput) throw new ResourceRequestException(ExternalBrowserPolicy.UserControl,
+                "browser_user_control", false);
             if (!Ready) throw new ResourceRequestException("Browser input is unavailable for the current page. Reopen the exact page before acting.",
                 "browser_execution_unavailable", false);
-            if (!HasUnobstructedViewport) throw new ResourceRequestException("The Browser page is hidden or covered. Show the exact page before acting.",
+            if (!HasUnobstructedViewport) throw new ResourceRequestException(ExternalBrowserPolicy.HiddenPage,
                 "browser_page_unavailable", false);
-            if (State.ManualControl) throw new ResourceRequestException("The user controls this page. Wait for explicit Resume agent; do not retry browser actions.",
-                "browser_user_control", false);
             Content.Validate();
         }
         internal async Task<BrowserObservation> ReadAsync(CancellationToken token, string region = null)
@@ -213,7 +212,7 @@ namespace RNAssistant.Office.WebView
             var coordinate = request.Point != null || request.Strokes != null;
             if (coordinate ? _mediaCapture == null || revision != _mediaCapture.CaptureRevision || !_mediaCapture.Page.Matches(Handle) ||
                 _mediaCapture.ViewportRevision != State.ViewportRevision || _mediaCapture.ControlRevision != State.ControlRevision || _mediaCapture.Zoom != Controller.ZoomFactor :
-                revision != _observationRevision || string.IsNullOrEmpty(_observationId)) throw new InvalidOperationException("Read the current page or viewport before native input.");
+                revision != _observationRevision || string.IsNullOrEmpty(_observationId)) throw ExternalBrowserPolicy.StaleObservation();
             if (request.Locator != null) throw new InvalidOperationException("Local navigation must be dispatched by the Browser session owner.");
             _preparedImage = coordinate ? _mediaCapture : null;
             _visualTargets = null;
@@ -259,7 +258,7 @@ namespace RNAssistant.Office.WebView
         internal void PrepareNavigation(string revision, string id, BrowserActionRequest request)
         {
             RequireAction();
-            if (revision != _observationRevision || string.IsNullOrEmpty(_observationId)) throw new InvalidOperationException("Read the current page before navigation.");
+            if (revision != _observationRevision || string.IsNullOrEmpty(_observationId)) throw ExternalBrowserPolicy.StaleObservation();
             _request = request; _preparationId = id; _point = null; _preparedAt = DateTime.UtcNow;
             _preparedViewport = State.ViewportRevision; _preparedControl = State.ControlRevision;
         }
@@ -267,7 +266,7 @@ namespace RNAssistant.Office.WebView
         {
             RequireAction(); token.ThrowIfCancellationRequested();
             if (id != _preparationId || DateTime.UtcNow - _preparedAt > TimeSpan.FromSeconds(10) || _preparedViewport != State.ViewportRevision ||
-                _preparedControl != State.ControlRevision) throw new InvalidOperationException("The navigation preparation expired.");
+                _preparedControl != State.ControlRevision) throw ExternalBrowserPolicy.StalePreparation();
             string locator = _request.Locator;
             if (locator == null) {
                 await InvokeAutomation<bool>("admit", id);
@@ -289,7 +288,7 @@ namespace RNAssistant.Office.WebView
             token.ThrowIfCancellationRequested();
             if (id != _preparationId || DateTime.UtcNow - _preparedAt > TimeSpan.FromSeconds(10) ||
                 _preparedViewport != State.ViewportRevision || _preparedControl != State.ControlRevision)
-                throw new InvalidOperationException("The Browser page command is stale.");
+                throw ExternalBrowserPolicy.StalePreparation();
             InvalidateAutomation();
         }
         internal async Task PresentResult(string id, BrowserActionEffect effect)
@@ -310,13 +309,13 @@ namespace RNAssistant.Office.WebView
         {
             RequireAction(); token.ThrowIfCancellationRequested();
             if (id != _preparationId || DateTime.UtcNow - _preparedAt > TimeSpan.FromSeconds(10) ||
-                _preparedViewport != InputViewportRevision(_request) || _preparedControl != State.ControlRevision) throw new InvalidOperationException("The native preparation or viewport expired.");
+                _preparedViewport != InputViewportRevision(_request) || _preparedControl != State.ControlRevision) throw ExternalBrowserPolicy.StalePreparation();
             await AcquireAgentInputAsync();
             if (_visualTargets != null) await VerifyVisualTargetsAsync(_preparedImage, _visualTargets, token);
             await InvokeAutomation<bool>("admit", id);
             token.ThrowIfCancellationRequested(); RequireAction();
             if (id != _preparationId || _preparedViewport != InputViewportRevision(_request) || _preparedControl != State.ControlRevision)
-                throw new InvalidOperationException("The native preparation or viewport changed before input.");
+                throw ExternalBrowserPolicy.StalePreparation();
             var request = _request; var point = _point; _preparationId = null;
             var region = request.Surface ?? _preparedImage?.Region ?? _observationRegion;
             _preparedImage = null; _visualTargets = null;

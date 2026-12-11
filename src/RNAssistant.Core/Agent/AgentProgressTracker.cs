@@ -131,7 +131,7 @@ namespace RNAssistant.Core.Agent
         }
 
         internal void Observe(ToolCall call, ToolExecutionProgress progress, string message,
-            IEnumerable<ResourceEvidence> evidence, ResourceEffect effect)
+            IEnumerable<ResourceEvidence> evidence, ResourceEffect effect, IEnumerable<ResourceRef> resources = null)
         {
             if (progress == null || progress.Outcome == ToolExecutionOutcome.AwaitingConfirmation) return;
             if (progress.Outcome == ToolExecutionOutcome.NotDispatched) { _stepRejected = true; return; }
@@ -246,8 +246,10 @@ namespace RNAssistant.Core.Agent
                         (pending.View == null || string.Equals(pending.View, observation.View, StringComparison.Ordinal)) &&
                         !observation.Immutable && observation.ObservedAt > pending.AfterUtc.Value &&
                         observation.Complete && observation.Coverage.Kind == ResourceCoverageKinds.Whole));
+            var discovered = progress.Outcome == ToolExecutionOutcome.Ok ? ResourceFindPage.DeliveredReferences(call.Name, resources) : null;
             foreach (var pair in _failures.ToArray())
-                if (pair.Value.Recovery?.IsSatisfiedBy(observations, effect) == true)
+                if ((progress.Outcome == ToolExecutionOutcome.Ok || pair.Value.Recovery?.RequiresSameRun != true) &&
+                    pair.Value.Recovery?.IsSatisfiedBy(observations, effect, discovered) == true)
                     _failures.Remove(pair.Key);
             if (effect != null && (effect.Outcome == ResourceEffectOutcome.VerifiedChanged ||
                 effect.Outcome == ResourceEffectOutcome.Restored || effect.Outcome == ResourceEffectOutcome.ExternalDriftObserved))
@@ -305,7 +307,7 @@ namespace RNAssistant.Core.Agent
                 foreach (var call in message.ToolCalls) calls[call.Id] = call;
                 ToolCall completed;
                 if (message.Kind == AgentMessageKind.ToolResult && calls.TryGetValue(message.ToolCallId, out completed))
-                    Observe(completed, message.Progress, message.Text, message.ResourceEvidence, message.ResourceEffect);
+                    Observe(completed, message.Progress, message.Text, message.ResourceEvidence, message.ResourceEffect, message.ResourceRefs);
             }
         }
 

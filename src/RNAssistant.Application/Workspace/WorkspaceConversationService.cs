@@ -741,7 +741,7 @@ namespace RNAssistant.Runtime
                     if (!ToolResultHistoryReader.TryRead(item, out parsed, out error))
                         throw new InvalidOperationException("Stored workspace tool result is invalid: " + error);
                     history.Add(AgentMessage.AcceptedToolResult(item.ToolCallId, parsed.Result.Message,
-                        item.Content, item.ExecutionProgress, item.ResourceEvidence, item.ResourceEffect));
+                        item.Content, item.ExecutionProgress, item.ResourceEvidence, item.ResourceEffect, item.ResourceRefs));
                 }
             }
             ConversationResponseHistoryReader.RequireCompleteBatch(previousAccepted);

@@ -336,6 +336,17 @@ namespace RNAssistant.Core.Storage
         private void ResolveContextRecovery(SqliteConnection db, SqliteTransaction tx, string chat, ChatMessage result, string operation)
         {
             ResolveNativeOperation(db, tx, chat, result, operation);
+            var discovered = ResourceFindPage.DeliveredReferences(result.ToolName, result.ResourceRefs).Select(r => r.Uri).ToArray();
+            // Keep catalog pages below the parameter limit of the system SQLite.
+            for (var offset = 0; offset < discovered.Length; offset += 256)
+            {
+                var keys = Enumerable.Range(0, Math.Min(256, discovered.Length - offset)).Select(i => "$uri" + i).ToArray();
+                ClearContextRecovery(db, tx, chat, "run=$run AND retry=$discovery AND uri IN (" + string.Join(",", keys) + ")", command => {
+                    command.Parameters.AddWithValue("$run", result.RunId);
+                    command.Parameters.AddWithValue("$discovery", (int)ToolRetryPolicy.DiscoveryRequired);
+                    for (var i = 0; i < keys.Length; i++) command.Parameters.AddWithValue(keys[i], discovered[offset + i]);
+                });
+            }
             void Refreshed(string uri, string view, bool whole)
             {
                 ClearContextRecovery(db, tx, chat, "retry=$refresh AND uri=$uri AND view=$view" +
@@ -350,8 +361,15 @@ namespace RNAssistant.Core.Storage
                 var whole = evidence.Complete && evidence.Coverage.Kind == ResourceCoverageKinds.Whole;
                 if (whole || evidence.Coverage.Kind == ResourceCoverageKinds.CharacterRange)
                     Refreshed(evidence.Resource.Uri, evidence.View, whole);
-                var live = evidence.ExplicitBrowserReadSource();
-                if (live != null) Refreshed(live.Uri, evidence.View, true);
+                var live = evidence.BrowserObservationSource();
+                if (live == null) continue;
+                if (evidence.BrowserOrigin == BrowserObservationOrigin.ExplicitRead) Refreshed(live.Uri, evidence.View, true);
+                if (evidence.BrowserInputAvailable)
+                    ClearContextRecovery(db, tx, chat, "run=$run AND retry=$control AND uri=$uri", command => {
+                        command.Parameters.AddWithValue("$run", result.RunId);
+                        command.Parameters.AddWithValue("$control", (int)ToolRetryPolicy.ControlRequired);
+                        command.Parameters.AddWithValue("$uri", live.Uri);
+                    });
             }
             var effect = result.ResourceEffect;
             if (effect == null) return;

@@ -8,7 +8,7 @@ namespace RNAssistant.Office.Tools
     // runtime handlers, not to model arguments.
     internal static class ResourceToolCatalog
     {
-        public const string FindToolId = "core.find";
+        public const string FindToolId = ResourceFindPage.ToolId;
         public const string ReadToolId = "core.read";
         public const string SearchToolId = "core.search";
         public const string OutlineToolId = "resources.outline";

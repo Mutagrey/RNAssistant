@@ -65,7 +65,9 @@ namespace RNAssistant.Core.Services
                 if (message.RunId == runId && recovery != null && recovery.RetryPolicy != ToolRetryPolicy.None &&
                     message.ExecutionProgress.Outcome == ToolExecutionOutcome.Error &&
                     !(recovery.RetryPolicy == ToolRetryPolicy.RefreshRequired && recovery.IsSatisfiedBy(message.ResourceEvidence, null)) &&
-                    !laterSuccesses.Any(later => recovery.IsSatisfiedBy(later.ResourceEvidence, later.ResourceEffect))) mandatory = true;
+                    !laterSuccesses.Any(later => (!recovery.RequiresSameRun || later.RunId == runId) &&
+                        recovery.IsSatisfiedBy(later.ResourceEvidence, later.ResourceEffect,
+                            ResourceFindPage.DeliveredReferences(later.ToolName, later.ResourceRefs)))) mandatory = true;
                 // Keep the latest receipt for an exact call, including resumed runs.
                 if (!selected.Add(wire.ToolCallId)) continue;
                 calls.TryGetValue(wire.ToolCallId, out call);

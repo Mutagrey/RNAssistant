@@ -172,7 +172,7 @@ namespace RNAssistant.Office.Services
                         if (message.ExecutionProgress == null)
                             throw HistoryFailure("Continuation lacks typed terminal progress; the previous effects cannot be safely replayed.");
                         history.Add(AgentMessage.AcceptedToolResult(message.ToolCallId, wire.Result.Message, message.Content,
-                            message.ExecutionProgress, message.ResourceEvidence, message.ResourceEffect));
+                            message.ExecutionProgress, message.ResourceEvidence, message.ResourceEffect, message.ResourceRefs));
                     }
                 }
             }

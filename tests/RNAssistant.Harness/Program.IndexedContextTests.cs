@@ -180,6 +180,21 @@ namespace RNAssistant.Harness
                     AssertEqual(!recovery.IsSatisfiedBy(candidate.ResourceEvidence, candidate.ResourceEffect), pending, "indexed reduction agrees with typed recovery contract");
                     AssertEqual(pending, journal.ReadContextOperation(chat, failed.Result.OperationId).RecoveryRequired, "addressed detail distinguishes terminal history from unresolved recovery");
                 }
+                var source = new ResourceRef("rna://browser/chat/source/local", "catalog");
+                var missing = new ToolRecoveryContract(ToolFailureKind.RejectedNoEffect, ToolRetryPolicy.DiscoveryRequired,
+                    source.Identity, semanticTarget: "Browser source");
+                var refused = AppendIndexedContext(journal, "browser", "open", "run",
+                    new ToolResultMaterialization(ToolResult.Error("Discover the source")) {
+                        ExecutionProgress = new ToolExecutionProgress(ToolExecutionOutcome.Error, missing) }, "browser.open");
+                var delivery = new ToolResultMaterialization(ToolResult.Ok("Found", resources: new[] { source })) {
+                    ExecutionProgress = new ToolExecutionProgress(ToolExecutionOutcome.Ok) };
+                AppendIndexedContext(journal, "browser", "read", "run", delivery);
+                AppendIndexedContext(journal, "browser", "prior-find", "other-run", delivery, ResourceFindPage.ToolId);
+                AssertTrue(journal.ReadContextOperation("browser", refused.Result.OperationId).RecoveryRequired,
+                    "another tool or run cannot satisfy discovery");
+                AppendIndexedContext(journal, "browser", "find", "run", delivery, ResourceFindPage.ToolId);
+                AssertTrue(!journal.ReadContextOperation("browser", refused.Result.OperationId).RecoveryRequired,
+                    "issuing the exact source in this run resolves the indexed refusal");
                 using (var db = JournalIndex.Open(paths)) using (var command = db.CreateCommand())
                 {
                     command.CommandText = "SELECT COUNT(*) FROM context_dependency d LEFT JOIN context_required r ON r.stream=d.stream AND r.operation=d.operation WHERE r.operation IS NULL OR r.retry=0";

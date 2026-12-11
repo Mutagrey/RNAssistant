@@ -162,9 +162,9 @@ namespace RNAssistant.Harness
 
             internal void RequireControl()
             {
-                if (Blocked) throw ExternalBrowserResourceProvider.Error("The previous Browser effect is unknown.", "browser_effect_unknown");
-                if (Manual) throw ExternalBrowserResourceProvider.Error("The user controls this page.", "browser_user_control");
-                if (!Visible) throw ExternalBrowserResourceProvider.Error("The Browser page is hidden or covered.", "browser_page_unavailable");
+                if (Blocked) throw ExternalBrowserResourceProvider.Error(ExternalBrowserPolicy.UnknownEffect, "browser_effect_unknown");
+                if (Manual) throw ExternalBrowserResourceProvider.Error(ExternalBrowserPolicy.UserControl, "browser_user_control");
+                if (!Visible) throw ExternalBrowserResourceProvider.Error(ExternalBrowserPolicy.HiddenPage, "browser_page_unavailable");
             }
 
             internal void RequirePreparation(string id, bool navigation)
@@ -172,7 +172,7 @@ namespace RNAssistant.Harness
                 RequireControl();
                 if (string.IsNullOrEmpty(id) || id != Prepared || navigation != PreparedCommand.HasValue ||
                     DateTime.UtcNow - PreparedAt > TimeSpan.FromSeconds(10))
-                    throw new InvalidOperationException("Stale preparation.");
+                    throw ExternalBrowserPolicy.StalePreparation();
             }
 
             internal async Task Resize(int width, int height, CancellationToken token)
@@ -376,7 +376,7 @@ namespace RNAssistant.Harness
                 page.PreparedCommand = null;
                 page.RequireControl();
                 if (page.Read == null || revision != ExternalBrowserResourceProvider.Revision(target, page.Read))
-                    throw new InvalidOperationException("Read the current Browser page before acting.");
+                    throw ExternalBrowserPolicy.StaleObservation();
                 switch (request.Action)
                 {
                     case "reload": page.PreparedCommand = BrowserCommandKind.Reload; break;

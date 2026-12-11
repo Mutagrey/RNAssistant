@@ -280,6 +280,17 @@ is being replaced by actual native delivery, not relabeled as a completed featur
 this exact run. The mutation journal prepares a new attachment operation by its
 exact identity. Runtime reuses a live page with the same bound owner, exact source,
 version and current address. Concurrent calls can share the tab and session.
+A refused open can be proposed again after a successful `core.find` delivers the
+exact catalog source in the same run. Workspace uses `type:"browser"` and Office
+uses `scope:"browser"`. For an existing hidden tab, `browser.activate` attaches
+and inspects that exact page. A refusal due to visibility or human control clears
+when a subsequent inspection in that run observes agent input available on the
+same page. Returning from manual control requires an explicit user action. If the
+old observation expired before dispatch, a fresh live read of the required view
+lets the agent propose the command again.
+Every new proposal goes through preparation and the live dispatch checks.
+[MockDemo scenarios](05_TEST_MATRIX.md#browser-recovery)
+
 `browserOpenRequested` carries the typed origin. An agent request carries its
 operation ID and exact page snapshot. A link carries the originating tab, session
 and document generation. Each agent call completes on its own `Attach` after

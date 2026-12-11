@@ -8,6 +8,14 @@ namespace RNAssistant.Core.Models
     // metadata; a candidate target is the only address the model may copy to read.
     public sealed class ResourceFindPage
     {
+        public const string ToolId = "core.find";
+
+        public static IEnumerable<ResourceRef> DeliveredReferences(string tool, IEnumerable<ResourceRef> references)
+        {
+            return tool == ToolId && references != null
+                ? references.Where(reference => reference?.IsExact == true) : Enumerable.Empty<ResourceRef>();
+        }
+
         [JsonProperty("scope")] public string Scope { get; set; }
         [JsonProperty("query")] public string Query { get; set; }
         [JsonProperty("items")] public List<ResourceFindCandidate> Items { get; set; } = new List<ResourceFindCandidate>();
@@ -431,7 +439,8 @@ namespace RNAssistant.Core.Models
                 item.View == Result.Representation
                     ? new ResourceEvidence(item.EvidenceId, item.ScopeId, item.Resource, item.View, item.Coverage,
                         item.Complete, item.AuthorityGeneration, item.Payload, item.Dependencies, item.ObservedAt,
-                        item.SourceEventId, item.Immutable, item.ContentSha256, metadata, item.OperationObservation, item.BrowserOrigin)
+                        item.SourceEventId, item.Immutable, item.ContentSha256, metadata, item.OperationObservation, item.BrowserOrigin,
+                        item.WorkingPage, item.BrowserInputAvailable)
                     : item).ToArray());
         }
 

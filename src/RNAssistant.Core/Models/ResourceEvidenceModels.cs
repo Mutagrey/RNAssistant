@@ -46,14 +46,15 @@ namespace RNAssistant.Core.Models
         public ToolOperationObservation OperationObservation { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public BrowserObservationOrigin? BrowserOrigin { get; private set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool BrowserInputAvailable { get; private set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public WorkspacePageSource WorkingPage { get; private set; }
 
-        // A live Browser read delivers an immutable snapshot. Only its exact
-        // text dependency can satisfy a request to inspect the same page again.
-        internal ResourceRef ExplicitBrowserReadSource()
+        // Live inspections point back from the delivered snapshot to the exact page.
+        internal ResourceRef BrowserObservationSource()
         {
-            if (BrowserOrigin != BrowserObservationOrigin.ExplicitRead || View != "text" || Dependencies.Count != 1 ||
+            if (!BrowserOrigin.HasValue || Dependencies.Count != 1 ||
                 ReadMetadata?.RequestedCoverage?.Kind != ResourceCoverageKinds.Whole || ReadMetadata.RepresentationComplete != true)
                 return null;
             var source = Dependencies[0];
@@ -68,7 +69,7 @@ namespace RNAssistant.Core.Models
             IEnumerable<ResourceDependency> dependencies = null, DateTime? observedAt = null,
             string sourceEventId = null, bool immutable = false, string contentSha256 = null,
             ResourceReadMetadata readMetadata = null, ToolOperationObservation operationObservation = null,
-            BrowserObservationOrigin? browserOrigin = null, WorkspacePageSource workingPage = null)
+            BrowserObservationOrigin? browserOrigin = null, WorkspacePageSource workingPage = null, bool browserInputAvailable = false)
         {
             if (string.IsNullOrWhiteSpace(evidenceId) || scopeId == null || resource == null || !resource.IsExact)
                 throw new ArgumentException("Evidence requires an id, authority scope and exact resource revision.");
@@ -97,6 +98,9 @@ namespace RNAssistant.Core.Models
                 view != "text" && view != "media" || payload == null || contentSha256 != payload.Sha256))
                 throw new ArgumentException("Browser origin requires an exact native observation view.", nameof(browserOrigin));
             BrowserOrigin = browserOrigin;
+            if (browserInputAvailable && (!browserOrigin.HasValue || view != "text"))
+                throw new ArgumentException("Browser input availability requires an observed semantic page.", nameof(browserInputAvailable));
+            BrowserInputAvailable = browserInputAvailable;
             WorkingPage = workingPage;
         }
     }
